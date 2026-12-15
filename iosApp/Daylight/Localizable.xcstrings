@@ -1,1 +1,632 @@
-{"sourceLanguage":"en","strings":{},"version":"1.0"}
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "%@ in %lld lists" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ in %2$lld lists"
+          }
+        }
+      }
+    },
+    "%@ in 1 list" : {
+
+    },
+    "%@ · %lld sections" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ · %2$lld sections"
+          }
+        }
+      }
+    },
+    "%@ · 1 section" : {
+
+    },
+    "%lld ITEMS" : {
+
+    },
+    "%lld days left" : {
+
+    },
+    "%lld items" : {
+
+    },
+    "%lld items · kept 30 days" : {
+
+    },
+    "%lld of %lld" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$lld of %2$lld"
+          }
+        }
+      }
+    },
+    "%lld of %lld tasks done" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$lld of %2$lld tasks done"
+          }
+        }
+      }
+    },
+    "%lld open" : {
+
+    },
+    "%lld private lists hidden" : {
+
+    },
+    "%lld private tasks" : {
+
+    },
+    "%lld results" : {
+
+    },
+    "%lld selected" : {
+
+    },
+    "%lld steps" : {
+
+    },
+    "%lld unfiled" : {
+
+    },
+    "1 ITEM" : {
+
+    },
+    "1 day left" : {
+
+    },
+    "1 item · kept 30 days" : {
+
+    },
+    "1 private list hidden" : {
+
+    },
+    "1 result" : {
+
+    },
+    "1 step" : {
+
+    },
+    "A clear day" : {
+
+    },
+    "About" : {
+
+    },
+    "Add" : {
+
+    },
+    "Add notes" : {
+
+    },
+    "Add step" : {
+
+    },
+    "Add task" : {
+
+    },
+    "Add your first task" : {
+
+    },
+    "Allow Speech Recognition and Microphone in Settings to dictate tasks." : {
+
+    },
+    "Anchor date" : {
+
+    },
+    "Any" : {
+
+    },
+    "Appearance" : {
+
+    },
+    "Apply" : {
+
+    },
+    "Archive" : {
+
+    },
+    "Archived" : {
+
+    },
+    "Archived lists keep their tasks and history." : {
+
+    },
+    "Archived · %lld lists" : {
+
+    },
+    "Archived · Read only" : {
+
+    },
+    "Calendar" : {
+
+    },
+    "Cancel" : {
+
+    },
+    "Capture a task" : {
+
+    },
+    "Capture anything. It stays on this iPhone — no account, no sign-up." : {
+
+    },
+    "Capture your first task" : {
+
+    },
+    "Capture…" : {
+
+    },
+    "Check the spelling or change your filters." : {
+
+    },
+    "Choose a task" : {
+
+    },
+    "Clear" : {
+
+    },
+    "Clear %@ filter, %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Clear %1$@ filter, %2$@"
+          }
+        }
+      }
+    },
+    "Clear date filter" : {
+
+    },
+    "Clear filters" : {
+
+    },
+    "Clear recent searches" : {
+
+    },
+    "Clear search" : {
+
+    },
+    "Collapse" : {
+
+    },
+    "Colour" : {
+
+    },
+    "Complete" : {
+
+    },
+    "Complete %@" : {
+
+    },
+    "Complete all" : {
+
+    },
+    "Complete all unfinished steps?" : {
+
+    },
+    "Completed" : {
+
+    },
+    "Completion history" : {
+
+    },
+    "Couldn’t start the microphone. Try again or type your task." : {
+
+    },
+    "Couldn’t unlock. Try again using your device passcode." : {
+
+    },
+    "Create a reusable checklist" : {
+
+    },
+    "Data" : {
+
+    },
+    "Date" : {
+
+    },
+    "Daylight" : {
+
+    },
+    "Deadline" : {
+
+    },
+    "Deadlines move with this date. Each step starts unchecked." : {
+
+    },
+    "Delete" : {
+
+    },
+    "Delete all" : {
+
+    },
+    "Delete list" : {
+
+    },
+    "Delete now" : {
+
+    },
+    "Delete template" : {
+
+    },
+    "Deleted items stay here for 30 days." : {
+
+    },
+    "Details" : {
+
+    },
+    "Dictate" : {
+
+    },
+    "Dictate task" : {
+
+    },
+    "Dictation stopped. Try again or type your task." : {
+
+    },
+    "Done" : {
+
+    },
+    "Due today · %lld" : {
+
+    },
+    "Edit" : {
+
+    },
+    "Edit list" : {
+
+    },
+    "Every unfinished step will be marked done. You can undo this." : {
+
+    },
+    "Expand" : {
+
+    },
+    "File" : {
+
+    },
+    "File or nest" : {
+
+    },
+    "First day of week" : {
+
+    },
+    "From" : {
+
+    },
+    "Go back" : {
+
+    },
+    "Inbox" : {
+
+    },
+    "Inbox · 0" : {
+
+    },
+    "Items are removed after 30 days. Swipe to restore or delete now." : {
+
+    },
+    "Last used %@" : {
+
+    },
+    "Links" : {
+
+    },
+    "Links, one per line" : {
+
+    },
+    "List" : {
+
+    },
+    "List menu" : {
+
+    },
+    "List name" : {
+
+    },
+    "List · %lld tasks · deleted %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "List · %1$lld tasks · deleted %2$@"
+          }
+        }
+      }
+    },
+    "List · 1 task · deleted %@" : {
+
+    },
+    "Lists" : {
+
+    },
+    "Lists · %lld" : {
+
+    },
+    "Manage %@" : {
+
+    },
+    "More" : {
+
+    },
+    "Move %@" : {
+
+    },
+    "Move or nest" : {
+
+    },
+    "New from task" : {
+
+    },
+    "New list" : {
+
+    },
+    "New step" : {
+
+    },
+    "New task" : {
+
+    },
+    "No archived lists." : {
+
+    },
+    "No microphone is available." : {
+
+    },
+    "No recent searches" : {
+
+    },
+    "No results" : {
+
+    },
+    "Not used yet" : {
+
+    },
+    "Notes" : {
+
+    },
+    "Nothing in Recently Deleted" : {
+
+    },
+    "OK" : {
+
+    },
+    "On-device dictation isn’t available. Type the task instead." : {
+
+    },
+    "One link per line" : {
+
+    },
+    "Overdue · %lld" : {
+
+    },
+    "Parent task" : {
+
+    },
+    "Priority" : {
+
+    },
+    "Privacy" : {
+
+    },
+    "Private" : {
+
+    },
+    "Private lists stay hidden until you unlock." : {
+
+    },
+    "Private lock delay" : {
+
+    },
+    "Recent searches" : {
+
+    },
+    "Recently Deleted" : {
+
+    },
+    "Redo" : {
+
+    },
+    "Remove parsed date" : {
+
+    },
+    "Rename" : {
+
+    },
+    "Rename template" : {
+
+    },
+    "Reopen" : {
+
+    },
+    "Reopen %@" : {
+
+    },
+    "Reopened" : {
+
+    },
+    "Replace" : {
+
+    },
+    "Replace the existing preset?" : {
+
+    },
+    "Restore" : {
+
+    },
+    "Reusable tasks with their steps. Using one makes a fresh copy." : {
+
+    },
+    "Save" : {
+
+    },
+    "Save any task with its steps as a template from Task detail." : {
+
+    },
+    "Save as preset" : {
+
+    },
+    "Save as template" : {
+
+    },
+    "Schedule" : {
+
+    },
+    "Search" : {
+
+    },
+    "Search tasks and notes" : {
+
+    },
+    "Select" : {
+
+    },
+    "Select %@" : {
+
+    },
+    "Select all" : {
+
+    },
+    "Select tasks" : {
+
+    },
+    "Separate with commas" : {
+
+    },
+    "Set a device passcode to use Private." : {
+
+    },
+    "Set a time" : {
+
+    },
+    "Settings" : {
+
+    },
+    "Start from a template" : {
+
+    },
+    "Steps · %lld of %lld" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Steps · %1$lld of %2$lld"
+          }
+        }
+      }
+    },
+    "Steps, one per line" : {
+
+    },
+    "Swipe left on any item for Restore or Delete now." : {
+
+    },
+    "Swipe right to file · Left to schedule" : {
+
+    },
+    "Tags" : {
+
+    },
+    "Tags, separated by commas" : {
+
+    },
+    "Task menu" : {
+
+    },
+    "Task · %lld steps · deleted %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Task · %1$lld steps · deleted %2$@"
+          }
+        }
+      }
+    },
+    "Task · 1 step · deleted %@" : {
+
+    },
+    "Task · deleted %@" : {
+
+    },
+    "Template name" : {
+
+    },
+    "Templates" : {
+
+    },
+    "This can’t be undone." : {
+
+    },
+    "Through" : {
+
+    },
+    "Time" : {
+
+    },
+    "Time format" : {
+
+    },
+    "Title" : {
+
+    },
+    "Today" : {
+
+    },
+    "Top level" : {
+
+    },
+    "Try “Book train tickets tomorrow 3pm”" : {
+
+    },
+    "Unarchive" : {
+
+    },
+    "Undo" : {
+
+    },
+    "Unlock" : {
+
+    },
+    "Unlock private lists" : {
+
+    },
+    "Unlock private templates" : {
+
+    },
+    "Unlock your private lists in Daylight." : {
+
+    },
+    "Use" : {
+
+    },
+    "Use %@" : {
+
+    },
+    "Version" : {
+
+    },
+    "View all" : {
+
+    },
+    "What needs doing?" : {
+
+    },
+    "Works offline · no account" : {
+
+    }
+  },
+  "version" : "1.0"
+}

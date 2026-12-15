@@ -1,0 +1,196 @@
+import SwiftUI
+import DaylightShared
+
+struct TaskFolder: Decodable, Identifiable {
+    let id, name, color, icon: String
+    let isPrivate, archived: Bool
+    let deletedAt: Int64?
+}
+struct Item: Decodable, Identifiable {
+    struct Change: Decodable { let at: Int64; let done: Bool }
+    let id, title, notes, priority: String
+    let links, tags: [String]
+    let listId, parentId: String?
+    let order, total, completed: Int
+    let done, trashRoot: Bool
+    let history: [Change]
+    let deletedAt: Int64?
+    let deadline: Due?
+}
+struct Due: Codable, Equatable {
+    let date: String
+    var time: String?
+    var zone: String?
+    var epochMillis: Int64?
+    var fields: [String: Any] {
+        var d = ["date": date]
+        d["time"] = time
+        d["zone"] = zone
+        return d
+    }
+    var localDate: Date {
+        if let epochMillis { return Date(timeIntervalSince1970: Double(epochMillis)/1000) }
+        return Dates.format("yyyy-MM-dd HH:mm").date(from: date + " " + (time ?? "00:00")) ?? .distantFuture
+    }
+    func overdue(at now: Date) -> Bool {
+        time == nil ? date < Dates.day(now) : localDate <= now
+    }
+    func label(_ now: Date, _ mode: String) -> String {
+        let cal = Calendar.current
+        let day = cal.isDate(localDate, inSameDayAs: now) ? "Today" :
+            cal.isDate(localDate, inSameDayAs: cal.date(byAdding: .day, value: 1, to: now) ?? now) ? "Tomorrow" :
+            localDate.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
+        guard time != nil else { return day }
+        let clock = mode == "system" ? localDate.formatted(date: .omitted, time: .shortened) :
+            Dates.format(mode == "24" ? "HH:mm" : (cal.component(.minute, from: localDate) == 0 ? "h a" : "h:mm a")).string(from: localDate)
+        return day + " " + clock
+    }
+}
+enum Dates {
+    static func format(_ pattern: String) -> DateFormatter {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.calendar = Calendar(identifier: .gregorian)
+        f.dateFormat = pattern
+        return f
+    }
+    static func day(_ value: Date) -> String { format("yyyy-MM-dd").string(from: value) }
+    static func due(_ value: Date, timed: Bool) -> Due {
+        Due(date: day(value), time: timed ? format("HH:mm").string(from: value) : nil,
+            zone: timed ? TimeZone.autoupdatingCurrent.identifier : nil)
+    }
+}
+struct Recipe: Decodable, Identifiable { let id, name: String; let count: Int; var lastUsedAt: Int64?; var sections: [String]? }
+struct Suggestion: Decodable, Identifiable {
+    let id, name, priority: String
+    let tags, steps: [String]
+    let listId: String?
+}
+struct CaptureResult: Decodable { let title: String; let deadline: Due?; let suggestions: [Suggestion] }
+struct DisplayOptions: Decodable {
+    var appearance = "system", firstWeekday = 0, timeFormat = "system", lockDelay = 0
+}
+struct LibraryState: Decodable {
+    var lists: [TaskFolder] = []
+    var tasks: [Item] = []
+    var templates: [Recipe] = []
+    var presets: [Suggestion] = []
+    var settings = DisplayOptions()
+    var canUndo = false, canRedo = false, unlocked = false, privateCount = 0
+    var folders: [TaskFolder] { lists.filter { $0.deletedAt == nil && !$0.archived } }
+    func folder(_ id: String?) -> TaskFolder? { lists.first { $0.id == id } }
+    func item(_ id: String) -> Item? { tasks.first { $0.id == id && $0.deletedAt == nil } }
+    var visible: [Item] {
+        let valid = Set(folders.map(\.id))
+        return tasks.filter { $0.deletedAt == nil && ($0.listId.map(valid.contains) ?? true) }
+    }
+    func children(_ id: String) -> [Item] { tasks.filter { $0.parentId == id && $0.deletedAt == nil } }
+    func roots(_ list: String?) -> [Item] { tasks.filter { $0.parentId == nil && $0.deletedAt == nil && $0.listId == list } }
+}
+enum Page: Hashable {
+    case folder(String), item(String), settings, trash, search, templates, archive
+}
+enum Modal: Identifiable {
+    case capture(String?, String?, Bool), folder(String?), schedule([String]), move([String]), tags([String])
+    case template(Recipe), pickTemplate, edit(Item)
+    var id: String { String(describing: self) }
+}
+enum SectionTab: String, CaseIterable { case today = "Today", inbox = "Inbox", lists = "Lists" }
+
+@Observable @MainActor final class Planner {
+    private let store: DaylightStore
+    private let clock: () -> Date
+    var now: Date
+    var state = LibraryState()
+    var tab: SectionTab = .today
+    var path = [Page]()
+    var modal: Modal?
+    var error: String?
+    var toast: String?
+    var toConfirm = [String]()
+    var selected: Set<String> = []
+    var selecting = false
+    var lock = PrivateLock()
+    var speech = CaptureSpeech()
+    private var toastTask: _Concurrency.Task<Void, Never>?
+    struct Result: Decodable { let ok: Bool; let error, id: String? }
+    init(path: String, clock: @escaping () -> Date = { .now }) {
+        self.clock = clock
+        now = clock()
+        store = FactoryKt.openStore(path: path)
+        reload()
+    }
+    func reload() {
+        now = clock()
+        do { state = try JSONDecoder().decode(LibraryState.self, from: Data(store.snapshot().utf8)) }
+        catch { self.error = "Unable to read your lists. " + error.localizedDescription }
+    }
+    func listen() async {
+        for await _ in store.observe() { reload() }
+    }
+    func parse(_ value: String) -> CaptureResult {
+        (try? JSONDecoder().decode(CaptureResult.self, from: Data(store.parse(text: value).utf8))) ??
+            CaptureResult(title: value, deadline: nil, suggestions: [])
+    }
+    func unlock() async -> Bool {
+        guard await lock.unlock() else { return false }
+        syncPrivacy()
+        return true
+    }
+    func syncPrivacy() {
+        if !lock.isUnlocked && state.unlocked {
+            modal = nil
+            selected.removeAll()
+            selecting = false
+            toConfirm = []
+            path = []
+            toast = nil
+        }
+        store.setUnlocked(unlocked: lock.isUnlocked)
+        reload()
+    }
+    @discardableResult
+    func send(_ op: String, _ fields: [String: Any] = [:], toast: String? = nil) -> Bool {
+        do {
+            var payload = fields
+            payload["op"] = op
+            let data = try JSONSerialization.data(withJSONObject: payload)
+            let response = store.execute(command: String(decoding: data, as: UTF8.self))
+            let result = try JSONDecoder().decode(Result.self, from: Data(response.utf8))
+            guard result.ok else { error = result.error ?? "Unable to save changes."; return false }
+            reload()
+            self.toast = toast
+            toastTask?.cancel()
+            if toast != nil {
+                toastTask = _Concurrency.Task { [weak self] in
+                    try? await _Concurrency.Task.sleep(for: .seconds(5))
+                    if !_Concurrency.Task.isCancelled { self?.toast = nil }
+                }
+            }
+            if ["moveTasks","deleteTasks","completeTasks","scheduleTasks","tagTasks"].contains(op) { deselect() }
+            return true
+        } catch { self.error = error.localizedDescription; return false }
+    }
+    func deselect() { selecting = false; selected = [] }
+    func toggle(_ ids: [String], complete: Bool, confirmed: Bool = false) {
+        if complete && !confirmed && ids.contains(where: { !state.children($0).isEmpty && state.item($0)?.done == false }) {
+            toConfirm = ids
+            return
+        }
+        send("completeTasks", ["ids":ids, "done":complete], toast: (ids.count > 1 || confirmed || selecting) ? "Tasks updated" : nil)
+    }
+    func capture(mic: Bool = false) {
+        var list: String?, parent: String?
+        if case .folder(let id) = path.last { list = id }
+        if case .item(let id) = path.last { list = state.item(id)?.listId; parent = id }
+        modal = .capture(list, parent, mic)
+    }
+    var theme: ColorScheme? { state.settings.appearance == "dark" ? .dark : state.settings.appearance == "light" ? .light : nil }
+    var isArchived: Bool {
+        switch path.last {
+        case .folder(let id): return state.folder(id)?.archived == true
+        case .item(let id): return state.folder(state.item(id)?.listId)?.archived == true
+        default: return false
+        }
+    }
+}

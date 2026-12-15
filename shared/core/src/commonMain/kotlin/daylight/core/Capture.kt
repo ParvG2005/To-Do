@@ -1,0 +1,88 @@
+package daylight.core
+
+import kotlinx.datetime.*
+import kotlinx.serialization.Serializable
+import kotlin.time.Duration.Companion.minutes
+
+@Serializable data class ParsedCapture(
+    val title: String, val deadline: Deadline? = null, val phrase: String? = null, val suggestions: List<Preset> = emptyList()
+) {
+    fun command(listId: String? = null) = CreateTask(title = title, deadline = deadline, listId = listId)
+}
+
+private val weekdays = DayOfWeek.entries.flatMap { listOf(it.name, it.name.take(3)) }.joinToString("|")
+private val months = Month.entries.flatMap { listOf(it.name, it.name.take(3)) }.joinToString("|")
+private val weekday = Regex("(?:next\\s+)?(?:$weekdays)", RegexOption.IGNORE_CASE)
+private val dayPart = "(?:today|tonight|tomorrow|${weekday.pattern}|(?:$months)\\s+\\d{1,2}|\\d{1,2}\\s+(?:$months))"
+private val timePart = "(?:noon|(?:1[0-2]|0?[1-9])(?::[0-5]\\d)?\\s*[ap]m|(?:[01]?\\d|2[0-3]):[0-5]\\d)"
+private val relative = "in\\s+\\d+\\s+(?:minutes?|min|hours?|days?|weeks?)"
+private val grammar = Regex(
+    "\\b(?:(on|by|at|due)\\s+)?(?:($relative)|($dayPart)(?:\\s+(?:at\\s+)?($timePart))?|($timePart)(?:\\s+(?:on\\s+)?($dayPart))?)(?![\\w:])",
+    RegexOption.IGNORE_CASE
+)
+
+class DateParser(private val env: Environment) {
+    fun parse(input: String): ParsedCapture {
+        val text = input.trim()
+        val keep = ParsedCapture(text)
+        if (Regex("\\b(every|remind me)\\b", RegexOption.IGNORE_CASE).containsMatchIn(text)) return keep
+        val hits = grammar.findAll(text).toList()
+        if (hits.size != 1) return keep
+        val match = hits.single()
+        val (connector, offset, d1, t1, t2, d2) = match.destructured
+        val rest = text.substring(match.range.last + 1).trim()
+        if (rest.isNotEmpty() && connector.isEmpty()) return keep
+        if (rest.startsWith("for ", ignoreCase = true) || rest.startsWith(":", ignoreCase = true)) return keep
+        val day = d1.ifEmpty { d2 }
+        val time = t1.ifEmpty { t2 }
+        if (weekday.matches(day) && time.isEmpty() && rest.firstOrNull()?.isUpperCase() == true) return keep
+        val title = listOf(text.take(match.range.first).trim(), rest).filter(String::isNotBlank).joinToString(" ")
+        if (title.isBlank()) return keep
+        val deadline = runCatching { resolve(day.lowercase(), time.lowercase(), offset.lowercase()) }.getOrNull() ?: return keep
+        return ParsedCapture(title, deadline, match.value)
+    }
+
+    private fun resolve(day: String, time: String, offset: String): Deadline {
+        val zone = env.zone()
+        val now = env.now()
+        val today = env.dateAt(now, zone)
+        if (offset.isNotEmpty()) {
+            val (_, n, unit) = offset.split(Regex("\\s+"))
+            val count = n.toInt()
+            require(count in 1..999999)
+            if (unit.startsWith("d") || unit.startsWith("w")) {
+                return Deadline(today.plus(if (unit.startsWith("w")) count * 7 else count, DateTimeUnit.DAY).toString())
+            }
+            val instant = now + (if (unit.startsWith("h")) count * 60 else count).minutes
+            val local = instant.toLocalDateTime(zone)
+            return Deadline(local.date.toString(), local.time.toString().take(5), zone.id, instant.toEpochMilliseconds())
+        }
+        var date = when {
+            day == "tomorrow" -> today.plus(1, DateTimeUnit.DAY)
+            day in listOf("", "today", "tonight") -> today
+            weekday.matches(day) -> {
+                val index = DayOfWeek.entries.first { it.name.startsWith(day.substringAfterLast(' ').uppercase()) }.ordinal
+                today.plus((index - today.dayOfWeek.ordinal + 6) % 7 + 1, DateTimeUnit.DAY)
+            }
+            else -> {
+                val parts = day.split(Regex("\\s+"))
+                val month = Month.entries.first { it.name.startsWith(parts.first { word -> word.first().isLetter() }.uppercase()) }
+                val number = parts.first { it.first().isDigit() }.toInt()
+                (today.year..today.year + 8).mapNotNull { runCatching { LocalDate(it, month, number) }.getOrNull() }.first { it >= today }
+            }
+        }
+        val clock = when {
+            time == "noon" -> LocalTime(12, 0)
+            time.isEmpty() && day == "tonight" -> LocalTime(20, 0)
+            time.isEmpty() -> return Deadline(date.toString())
+            else -> {
+                val digits = time.takeWhile { it.isDigit() || it == ':' }.split(':')
+                val h = digits.first().toInt()
+                val hour = if (time.endsWith("m")) h % 12 + (if (time.endsWith("pm")) 12 else 0) else h
+                LocalTime(hour, digits.getOrNull(1)?.toInt() ?: 0)
+            }
+        }
+        if (day.isEmpty() && date.atTime(clock).toInstant(zone) < now) date = date.plus(1, DateTimeUnit.DAY)
+        return Deadline(date.toString(), clock.toString()).resolved(zone)
+    }
+}

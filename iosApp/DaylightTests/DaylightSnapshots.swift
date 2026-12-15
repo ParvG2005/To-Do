@@ -1,0 +1,158 @@
+import SnapshotTesting
+import SwiftUI
+import XCTest
+@testable import Daylight
+
+/// Record on the same simulator runtime used for comparison. Set SNAPSHOT_TESTING_RECORD=all
+/// in the test scheme, or touch DaylightTests/.record-snapshots for one run, then remove it.
+/// The first run without references still checks rendering, theme changes and fixture integrity.
+final class DaylightSnapshots: XCTestCase {
+    private enum Scene: String, CaseIterable {
+        case firstLaunch, today, inbox, bulk, lists, folder, detail, privateLock, search
+        case templates, archived, deleted, settings, capture, newList, editTask, undo
+    }
+
+    @MainActor
+    private func fixture(_ planner: Planner, scene: Scene) {
+        planner.deselect()
+        planner.path = []
+        planner.tab = .today
+        planner.toast = nil
+        planner.state = LibraryState()
+        guard scene != .firstLaunch else { return }
+        func item(_ id: String, _ title: String, list: String? = nil, parent: String? = nil,
+                  due: Due? = nil, done: Bool = false, priority: String = "none",
+                  total: Int = 1, completed: Int = 0, deleted: Bool = false) -> Item {
+            Item(id: id, title: title, notes: "", priority: priority, links: [], tags: [],
+                 listId: list, parentId: parent, order: 0, total: total, completed: done ? total : completed,
+                 done: done, trashRoot: deleted, history: [],
+                 deletedAt: deleted ? Int64(planner.now.timeIntervalSince1970 - 86400) * 1000 : nil, deadline: due)
+        }
+        planner.state.lists = [
+            TaskFolder(id: "work", name: "Work", color: "blue", icon: "briefcase", isPrivate: false, archived: false, deletedAt: nil),
+            TaskFolder(id: "personal", name: "Personal", color: "moss", icon: "house", isPrivate: false, archived: false, deletedAt: nil),
+            TaskFolder(id: "private", name: "Personal notes", color: "plum", icon: "lock", isPrivate: true, archived: false, deletedAt: nil),
+            TaskFolder(id: "archive", name: "Summer trip", color: "slate", icon: "airplane", isPrivate: false, archived: true, deletedAt: nil)
+        ]
+        planner.state.tasks = [
+            item("ticket", "Book train tickets", due: Due(date: "2026-12-14"), priority: "high"),
+            item("call", "Call Mum", due: Due(date: "2026-12-15", time: "15:00")),
+            item("fruit", "Restock fruit"),
+            item("deck", "Client presentation", list: "work", due: Due(date: "2026-12-15"), total: 3, completed: 1),
+            item("photos", "Choose photos", list: "work", parent: "deck", done: true),
+            item("slides", "Draft slides", list: "work", parent: "deck", total: 2),
+            item("cover", "Cover slide", list: "work", parent: "slides"),
+            item("chart", "Results chart", list: "work", parent: "slides"),
+            item("prints", "Pick up prints", list: "personal", due: Due(date: "2026-12-15", time: "16:00")),
+            item("old", "Review checklist", deleted: true)
+        ]
+        planner.state.templates = [Recipe(id: "packing", name: "Weekend trip", count: 8)]
+        planner.state.privateCount = 2
+        planner.state.canUndo = true
+        planner.state.settings.timeFormat = "12"
+        switch scene {
+        case .inbox, .bulk, .undo: planner.tab = .inbox
+        case .lists, .folder, .privateLock, .templates, .archived: planner.tab = .lists
+        default: break
+        }
+        switch scene {
+        case .bulk:
+            planner.selecting = true
+            planner.selected = ["ticket", "fruit"]
+        case .undo: planner.toast = "Task deleted"
+        case .folder: planner.path = [.folder("work")]
+        case .detail: planner.path = [.item("deck")]
+        case .privateLock: planner.path = [.folder("private")]
+        case .search: planner.path = [.search]
+        case .templates: planner.path = [.templates]
+        case .archived: planner.path = [.archive]
+        case .deleted: planner.path = [.trash]
+        case .settings: planner.path = [.settings]
+        default: break
+        }
+    }
+
+    // Render each destination directly. NavigationStack would otherwise launch the live
+    // store listener and overwrite the fixed reference data before the snapshot.
+    @MainActor @ViewBuilder
+    private func content(_ scene: Scene, model: Planner) -> some View {
+        switch scene {
+        case .firstLaunch, .today: TodayScreen()
+        case .inbox, .bulk, .undo: InboxScreen()
+        case .lists: FoldersScreen()
+        case .folder: FolderScreen(id: "work")
+        case .privateLock: FolderScreen(id: "private")
+        case .detail: DetailScreen(id: "deck")
+        case .search: SearchScreen()
+        case .templates: TemplatesScreen()
+        case .archived: ArchiveScreen()
+        case .deleted: TrashScreen()
+        case .settings: PreferencesScreen()
+        case .capture: CaptureSheet(list: nil, parent: nil, mic: false)
+        case .newList: FolderEditor(id: nil)
+        case .editTask:
+            if let task = model.state.item("deck") { EditItemSheet(item: task) }
+        }
+    }
+
+    @MainActor
+    func testPhaseOneScreens() throws {
+        let date = try XCTUnwrap(Dates.format("yyyy-MM-dd HH:mm").date(from: "2026-12-15 10:00"))
+        let workspace = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: workspace) }
+        let model = Planner(path: workspace.appendingPathComponent("snapshots.sqlite").path, clock: { date })
+        let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        let references = source.appendingPathComponent("__Snapshots__/DaylightSnapshots")
+        let record = ProcessInfo.processInfo.environment["SNAPSHOT_TESTING_RECORD"] == "all"
+            || FileManager.default.fileExists(atPath: source.appendingPathComponent(".record-snapshots").path)
+        if record { try FileManager.default.createDirectory(at: references, withIntermediateDirectories: true) }
+
+        for scene in Scene.allCases {
+            fixture(model, scene: scene)
+            var outputs = Set<Data>()
+            for dark in [false, true] {
+                for large in [false, true] {
+                    try autoreleasepool {
+                        let name = [scene.rawValue, dark ? "dark" : "light", large ? "AX5" : "standard"].joined(separator: "-")
+                        let traits = UITraitCollection {
+                            $0.displayScale = 2
+                            $0.userInterfaceStyle = dark ? .dark : .light
+                            $0.preferredContentSizeCategory = large ? .accessibilityExtraExtraExtraLarge : .large
+                            $0.horizontalSizeClass = .compact
+                            $0.verticalSizeClass = .regular
+                        }
+                        let view = content(scene, model: model)
+                            .safeAreaInset(edge: .bottom, spacing: 0) {
+                                if ![Scene.capture, .newList, .editTask].contains(scene) { BottomBar() }
+                            }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .background(Color.paper.ignoresSafeArea())
+                            .font(.bodyText()).foregroundStyle(Color.ink).tint(.blueInk)
+                            .environment(model)
+                            .environment(\.locale, Locale(identifier: "en_US"))
+                            .environment(\.colorScheme, dark ? .dark : .light)
+                            .environment(\.dynamicTypeSize, large ? .accessibility5 : .large)
+                        let strategy = Snapshotting<AnyView, UIImage>.image(
+                            layout: .fixed(width: 390, height: 844), traits: traits
+                        )
+                        var rendered: UIImage?
+                        strategy.snapshot(AnyView(view)).run { rendered = $0 }
+                        let image = try XCTUnwrap(rendered, name)
+                        let png = try XCTUnwrap(image.pngData(), name)
+                        XCTAssertEqual(image.size, CGSize(width: 390, height: 844), name)
+                        XCTAssertGreaterThan(png.count, 10_000, "Unexpectedly empty render: \(name)")
+                        outputs.insert(png)
+                        let baseline = references.appendingPathComponent("phase1.\(name).png")
+                        if record {
+                            try png.write(to: baseline, options: .atomic)
+                        } else if FileManager.default.fileExists(atPath: references.path) {
+                            assertSnapshot(of: image, as: .image(scale: 2), named: name, record: .never, testName: "phase1")
+                        }
+                    }
+                }
+            }
+            XCTAssertEqual(outputs.count, 4, "\(scene.rawValue) must react to both appearance and Dynamic Type")
+        }
+    }
+}

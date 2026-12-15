@@ -1,0 +1,121 @@
+package daylight.store
+
+import app.cash.sqldelight.coroutines.asFlow
+import daylight.core.*
+import daylight.db.DaylightDatabase
+import daylight.db.Operation
+import kotlinx.coroutines.flow.*
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+
+internal const val DAY = 86400000L
+
+@Serializable private data class Response(val ok: Boolean, val id: String? = null, val error: String? = null)
+
+class DaylightStore internal constructor(private val db: DaylightDatabase, private val env: Environment = Environment()) {
+    private val queries = db.recordsQueries
+    private val unlocked = MutableStateFlow(false)
+    private val parser = DateParser(env)
+
+    init {
+        db.transaction {
+            val now = env.now().toEpochMilliseconds()
+            queries.compact(now - 90 * DAY)
+            val rows = readRows()
+            val state = State(rows)
+            val expired = state.tasks.values.filter { it.trashRoot && it.deletedAt!! <= now - 30 * DAY }.map { it.id } +
+                state.lists.values.filter { it.deletedAt?.let { d -> d <= now - 30 * DAY } == true }.map { it.id }
+            if (expired.isNotEmpty()) {
+                val editor = Editor(state, env, true)
+                expired.forEach { editor.purge(it) }
+                commit(rows, state.records(), editor, "purge")
+            }
+        }
+    }
+
+    fun setUnlocked(unlocked: Boolean) { this.unlocked.value = unlocked }
+
+    fun snapshot(): String = db.transactionWithResult {
+        val history = queries.historyFlags(env.now().toEpochMilliseconds() - 30 * DAY).executeAsList()
+        codec.encodeToString(State(readRows()).snapshot(env, unlocked.value,
+            0L in history, 1L in history))
+    }
+
+    fun observe(): Flow<String> = combine(queries.allRecords().asFlow(), unlocked) { _, _ -> snapshot() }
+        .distinctUntilChanged()
+
+    fun parse(text: String): String {
+        val capture = parser.parse(text)
+        val inputs = queries.presetInputs().executeAsList().associate { it.key to it.payload }
+        val suggestions = State(inputs).availablePresets().filter { matchesPreset(it.name, capture.title) }.take(3)
+        return codec.encodeToString(capture.copy(suggestions = suggestions))
+    }
+
+    fun execute(command: String): String = try {
+        val json = codec.parseToJsonElement(command).jsonObject
+        val typed = codec.decodeFromJsonElement(Command.serializer(), json)
+        typed.validate()
+        val id = db.transactionWithResult {
+            when (typed) {
+                Undo, Redo -> { rewind(typed == Redo); null }
+                else -> {
+                    val rows = readRows()
+                    val state = State(rows)
+                    val editor = Editor(state, env, unlocked.value)
+                    val id = editor.applyCommand(typed)
+                    commit(rows, state.records(), editor, json.getValue("op").jsonPrimitive.content)
+                    id
+                }
+            }
+        }
+        codec.encodeToString(Response(true, id))
+    } catch (e: Exception) {
+        codec.encodeToString(Response(false, error = if (e is IllegalArgumentException)
+            e.message?.take(120) ?: "Invalid command" else "Unable to save changes"))
+    }
+
+    private fun readRows() = queries.allRecords().executeAsList().associate { it.key to it.payload }
+    private fun operations() = queries.history(env.now().toEpochMilliseconds() - 30 * DAY).executeAsList()
+
+    private fun rewind(redo: Boolean) {
+        val history = operations()
+        val op: Operation = requireNotNull(if (redo) history.lastOrNull { it.undone == 1L }
+            else history.firstOrNull { it.undone == 0L }) { "No history available" }
+        val journal = codec.decodeFromString<Journal>(op.changes)
+        require(!journal.privateAccess || unlocked.value) { "Unlock Private first" }
+        journal.changes.forEach { write(it.key, if (redo) it.after else it.before) }
+        queries.toggleOperation(if (redo) 0L else 1L, op.seq)
+    }
+
+    private fun write(key: String, value: String?) {
+        if (value == null) queries.removeRecord(key) else queries.putRecord(key, value)
+        if (key.startsWith("task:")) {
+            val id = key.substringAfter(':')
+            queries.deleteTags(id)
+            if (value != null) codec.decodeFromString<Task>(value).tags.forEach { queries.addTag(id, it) }
+        }
+    }
+
+    private fun commit(before: Map<String, String>, after: Map<String, String>, editor: Editor, label: String) {
+        val changed = (before.keys + after.keys).filter { before[it] != after[it] }
+        if (changed.isEmpty()) return
+        val changes = changed.map { Change(it, before[it], after[it]) }
+        changes.forEach { write(it.key, it.after) }
+        if (editor.purged.isNotEmpty()) {
+            for (op in queries.allOperations().executeAsList()) {
+                val journal = codec.decodeFromString<Journal>(op.changes)
+                if (journal.changes.any { change ->
+                    change.key in changed || editor.purged.any { id ->
+                        change.before?.contains(id) == true || change.after?.contains(id) == true
+                    }
+                }) queries.discard(op.seq)
+            }
+        } else {
+            queries.discardRedo()
+            queries.appendOperation(env.now().toEpochMilliseconds(), label,
+                codec.encodeToString(Journal(changes, editor.privateAccess)))
+        }
+    }
+}

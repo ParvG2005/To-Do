@@ -1,17 +1,160 @@
 import SwiftUI
-import DaylightShared
 
 @main struct DaylightApp: App {
+    @State private var model: Planner
+    init() {
+        let files = FileManager.default
+        let group = Bundle.main.object(forInfoDictionaryKey: "DaylightGroup") as? String
+        let folder = group.flatMap { files.containerURL(forSecurityApplicationGroupIdentifier:$0) } ??
+            files.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0]
+        try? files.createDirectory(at:folder,withIntermediateDirectories:true,
+                                   attributes:[.protectionKey:FileProtectionType.completeUntilFirstUserAuthentication])
+        let name = ProcessInfo.processInfo.arguments.contains("-ui-testing") ? "ui-\(UUID()).sqlite" : "Daylight.sqlite"
+        _model = State(initialValue:Planner(path:folder.appending(path:name).path))
+    }
     var body: some Scene {
-        WindowGroup { FoundationView() }
+        WindowGroup { RootScreen().environment(model).preferredColorScheme(model.theme) }
     }
 }
+extension UIWindow {
+    open override func motionEnded(_ motion: UIEvent.EventSubtype, with event: UIEvent?) {
+        if motion == .motionShake { NotificationCenter.default.post(name:.daylightShake,object:nil) }
+        else { super.motionEnded(motion,with:event) }
+    }
+}
+extension Notification.Name { static let daylightShake = Notification.Name("Daylight.shake") }
 
-struct FoundationView: View {
+struct RootScreen: View {
+    @Environment(Planner.self) var model
+    @Environment(\.scenePhase) var phase
     var body: some View {
-        ZStack {
-            Color.paper.ignoresSafeArea()
-            Label("Daylight", systemImage: "sunrise").font(.head()).foregroundStyle(Color.blueInk)
+        @Bindable var model = model
+        NavigationStack(path:$model.path) {
+            Group {
+                switch model.tab {
+                case .today: TodayScreen()
+                case .inbox: InboxScreen()
+                case .lists: FoldersScreen()
+                }
+            }
+            .toolbar(.hidden,for:.navigationBar)
+            .navigationDestination(for:Page.self) { route in
+                Group {
+                    switch route {
+                    case .folder(let id): FolderScreen(id:id)
+                    case .item(let id): DetailScreen(id:id)
+                    case .settings: PreferencesScreen()
+                    case .trash: TrashScreen()
+                    case .archive: ArchiveScreen()
+                    case .templates: TemplatesScreen()
+                    case .search: SearchScreen()
+                    }
+                }.background(Color.paper.ignoresSafeArea()).toolbar(.hidden,for:.navigationBar)
+            }
+            .background(Color.paper.ignoresSafeArea())
+        }
+        .safeAreaInset(edge:.bottom, spacing:0) { BottomBar() }
+        .frame(maxWidth:760).frame(maxWidth:.infinity)
+        .background(Color.paper.ignoresSafeArea())
+        .font(.bodyText()).foregroundStyle(Color.ink).tint(.blueInk)
+        .sheet(item:$model.modal) { modal in
+            Group {
+                switch modal {
+                case let .capture(list,parent,mic): CaptureSheet(list:list,parent:parent,mic:mic)
+                case .folder(let id): FolderEditor(id:id)
+                case .edit(let item): EditItemSheet(item:item)
+                default: ActionSheetContent(modal:modal)
+                }
+            }.font(.bodyText()).foregroundStyle(Color.ink).tint(.blueInk)
+                .presentationBackground(Color.paper).presentationDragIndicator(.visible)
+                .privacyShield(phase).errorAlert(model,active:true)
+        }
+        .errorAlert(model,active:model.modal == nil)
+        .confirmationDialog("Complete all unfinished steps?",isPresented:Binding(get:{ !model.toConfirm.isEmpty }, set:{ if !$0 { model.toConfirm = [] } }),titleVisibility:.visible, presenting:model.toConfirm) { ids in
+            Button("Complete all") { model.toggle(ids,complete:true,confirmed:true) }
+            Button("Cancel",role:.cancel) {}
+        } message: { _ in Text("Every unfinished step will be marked done. You can undo this.") }
+        .onChange(of:model.path) { model.deselect() }
+        .onChange(of:model.lock.isUnlocked) { model.syncPrivacy() }
+        .onChange(of:phase,initial:true) {
+            model.lock.sceneChanged(phase,delaySeconds:model.state.settings.lockDelay)
+            if phase == .active { model.reload() }
+        }
+        .privacyShield(phase)
+        .onReceive(NotificationCenter.default.publisher(for:.daylightShake)) { _ in
+            if model.state.canUndo && model.modal == nil { model.send("undo") }
+        }
+        .onReceive(NotificationCenter.default.publisher(for:UIApplication.significantTimeChangeNotification)) { _ in model.reload() }
+        .task { await model.listen() }
+        .task { while !Task.isCancelled {
+            do { try await Task.sleep(for:.seconds(30)) } catch { break }
+            if phase == .active { model.reload() }
+        }}
+    }
+}
+extension View {
+    func errorAlert(_ model: Planner, active: Bool) -> some View {
+        alert("Daylight",isPresented:Binding(get:{ active && model.error != nil },set:{ if !$0 {model.error = nil} })) {
+            Button("OK") { model.error = nil }
+        } message: { Text(model.error ?? "") }
+    }
+}
+struct HistoryButtons: View {
+    @Environment(Planner.self) var model
+    var body: some View {
+        Button { model.send("undo") } label: { Label("Undo",systemImage:"arrow.uturn.backward") }.disabled(!model.state.canUndo)
+        Button { model.send("redo") } label: { Label("Redo",systemImage:"arrow.uturn.forward") }.disabled(!model.state.canRedo)
+    }
+}
+struct BottomBar: View {
+    @Environment(Planner.self) var model
+    var body: some View {
+        VStack(spacing:0) {
+            if let toast = model.toast, model.state.canUndo {
+                HStack { Text(toast).foregroundStyle(.white).lineLimit(1); Spacer()
+                    Button("Undo") { model.send("undo") }.foregroundStyle(.white).padding(.horizontal,14).frame(minHeight:38).background(Color.action,in:Capsule())
+                }.padding(.leading,18).padding(.trailing,6).padding(.vertical,6)
+                    .background(Color.toast,in:Capsule()).padding(.horizontal,20).padding(.bottom,6)
+            }
+            if model.selecting { BatchBar() }
+            else if showCapture {
+                HStack {
+                    Button { model.capture() } label: {
+                        Text("Capture…").frame(maxWidth:.infinity,minHeight:50,alignment:.leading).foregroundStyle(Color.muted).contentShape(Rectangle())
+                    }.accessibilityIdentifier("Capture")
+                    if model.speech.isAvailable {
+                        Button { model.capture(mic:true) } label: { Image(systemName:"mic").frame(width:44,height:48) }.foregroundStyle(Color.blueInk).accessibilityLabel("Dictate task")
+                    }
+                }.padding(.leading,20).padding(.trailing,6).background(Color.sheet,in:Capsule())
+                    .overlay(Capsule().stroke(Color.line)).padding(.horizontal,20).padding(.vertical,10)
+            }
+            if showTabs {
+                HStack {
+                    ForEach(SectionTab.allCases,id:\.self) { tab in
+                        let active = model.tab == tab
+                        Button {
+                            model.path = []; model.tab = tab; model.deselect()
+                        } label: {
+                            VStack(spacing:4) {
+                                Image(systemName:tab == .today ? "calendar" : tab == .inbox ? "tray" : "checklist").font(.system(size:18))
+                                Text(tab.rawValue).font(.bodyText(11,bold:true))
+                            }.frame(minWidth:56,minHeight:48).background(active ? Color.wash : Color.clear,in:RoundedRectangle(cornerRadius:12))
+                                .foregroundStyle(active ? Color.blueInk : Color.muted).frame(maxWidth:.infinity).contentShape(Rectangle())
+                        }.accessibilityIdentifier(tab.rawValue).accessibilityAddTraits(active ? .isSelected : [])
+                    }
+                }.padding(.vertical,6).overlay(alignment:.top) { Divider() }
+            }
+        }.background(Color.paper)
+    }
+    var showCapture: Bool {
+        if model.isArchived { return false }
+        if case .folder(let id) = model.path.last { return model.state.folder(id)?.isPrivate != true || model.state.unlocked }
+        return model.path.isEmpty
+    }
+    var showTabs: Bool {
+        switch model.path.last {
+        case .settings, .trash, .archive, .item: false
+        default: true
         }
     }
 }

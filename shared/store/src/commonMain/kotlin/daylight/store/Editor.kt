@@ -1,0 +1,309 @@
+package daylight.store
+
+import daylight.core.*
+import kotlinx.datetime.*
+import kotlin.uuid.ExperimentalUuidApi
+import kotlin.uuid.Uuid
+
+@OptIn(ExperimentalUuidApi::class)
+private fun freshId() = Uuid.random().toString()
+
+private fun List<String>.clean() = map { it.trim() }.filter { it.isNotBlank() }.distinctBy { it.lowercase() }
+
+internal class Editor(private val state: State, private val env: Environment, private val unlocked: Boolean) {
+    private val tasks = state.tasks
+    private val lists = state.lists
+    private val edges = state.edges
+    private val now = env.now().toEpochMilliseconds()
+    val purged = mutableSetOf<String>()
+    var privateAccess = false
+        private set
+
+    private fun requireUnlocked() {
+        require(unlocked) { "Unlock Private first" }
+        privateAccess = true
+    }
+
+    private fun list(id: String, allowArchived: Boolean = false): TaskList {
+        val list = requireNotNull(lists[id]) { "Unknown list" }
+        if (list.isPrivate) requireUnlocked()
+        require(list.deletedAt == null && (allowArchived || !list.archived)) { "List unavailable" }
+        return list
+    }
+
+    private fun task(id: String): Task {
+        val item = requireNotNull(tasks[id]) { "Unknown task" }
+        require(item.deletedAt == null) { "Task was deleted" }
+        item.listId?.let { list(it) }
+        return item
+    }
+
+    private fun template(id: String): Template {
+        val entry = requireNotNull(state.templates[id]) { "Unknown template" }
+        if (entry.privateListId != null) requireUnlocked()
+        return entry
+    }
+
+    private fun destination(parentId: String?, listId: String?): String? {
+        if (parentId != null) {
+            val owner = task(parentId).listId
+            require(listId == null || listId == owner) { "The parent belongs to a different list" }
+            return owner
+        }
+        listId?.let { list(it) }
+        return listId
+    }
+
+    private fun insert(items: List<Task>, parent: String?, listId: String?, index: Int?) {
+        val movingIds = items.mapTo(mutableSetOf()) { it.id }
+        val siblings = tasks.values.filter {
+            it.parentId == parent && it.listId == listId && it.deletedAt == null && it.id !in movingIds
+        }.sortedBy { it.order }.toMutableList()
+        // Give newly captured Inbox items lower order values. A single capture should
+        // never rewrite every prior task or make its undo depend on unrelated rows.
+        if (index == null) {
+            val first = if (listId == null && parent == null)
+                (siblings.firstOrNull()?.order ?: items.size) - items.size
+            else (siblings.lastOrNull()?.order ?: -1) + 1
+            items.forEachIndexed { i, t ->
+                tasks[t.id] = t.copy(parentId = parent, listId = listId, order = first + i)
+            }
+            return
+        }
+        val position = index
+        require(position in 0..siblings.size) { "Invalid position" }
+        siblings.addAll(position, items.map { it.copy(parentId = parent, listId = listId) })
+        siblings.forEachIndexed { i, t -> tasks[t.id] = t.copy(order = i) }
+    }
+
+    private fun create(c: CreateTask): String {
+        val owner = destination(c.parentId, c.listId)
+        val id = freshId()
+        val root = Task(id, c.title.trim(), c.notes, c.links.clean(), c.tags.clean(),
+            c.priority, owner, c.parentId, deadline = c.deadline?.resolved(env.zone()))
+        insert(listOf(root), c.parentId, owner, null)
+        c.steps.forEachIndexed { index, title ->
+            val step = Task(freshId(), title.trim(), listId = owner, parentId = id, order = index)
+            tasks[step.id] = step
+        }
+        return id
+    }
+
+    private fun changeTask(c: EditTask) {
+        val t = task(c.id)
+        tasks[t.id] = t.copy(
+            title = c.title?.trim() ?: t.title, notes = c.notes ?: t.notes, links = c.links?.clean() ?: t.links,
+            priority = c.priority ?: t.priority, tags = c.tags?.clean() ?: t.tags,
+            deadline = if (c.clearDeadline) null else c.deadline?.resolved(env.zone()) ?: t.deadline
+        )
+    }
+
+    private fun editList(c: EditList) {
+        val item = list(c.id, true)
+        if (c.isPrivate == true) requireUnlocked()
+        require(!item.archived || c.archived == false) { "Unarchive the list first" }
+        lists[c.id] = item.copy(name = c.name?.trim() ?: item.name, icon = c.icon ?: item.icon,
+            color = c.color ?: item.color, isPrivate = c.isPrivate ?: item.isPrivate, archived = c.archived ?: item.archived)
+        c.index?.let { index ->
+            val all = lists.values.filter { it.id != c.id && it.deletedAt == null }.sortedBy { it.order }.toMutableList()
+            require(index in 0..all.size)
+            all.add(index, lists.getValue(c.id))
+            all.forEachIndexed { i, l -> lists[l.id] = l.copy(order = i) }
+        }
+    }
+
+    private fun roots(ids: List<String>, tree: Tree): List<Task> {
+        val selected = ids.toSet()
+        return ids.map(::task).filter { tree.ancestors(it.id).none { id -> id in selected } }
+    }
+
+    private fun move(c: MoveTasks) {
+        val tree = Tree(tasks)
+        val owner = destination(c.parentId, c.listId)
+        val selected = roots(c.ids, tree)
+        for (root in selected) {
+            val branch = tree.branch(root.id)
+            require(branch.none { it.id == c.parentId }) { "Cannot move a task inside itself" }
+            branch.forEach { tasks[it.id] = it.copy(listId = owner) }
+        }
+        insert(selected, c.parentId, owner, c.index)
+        val updated = Tree(tasks)
+        edges.entries.removeAll { updated.related(it.value.from, it.value.to) }
+    }
+
+    private fun deleteTasks(ids: List<String>) {
+        val tree = Tree(tasks)
+        for (root in roots(ids, tree)) {
+            for (t in tree.branch(root.id)) {
+                tasks[t.id] = t.copy(deletedAt = now, trashRoot = root.id == t.id, deletedBy = root.id)
+            }
+        }
+    }
+
+    private fun deleteList(id: String) {
+        val l = list(id, true)
+        lists[id] = l.copy(deletedAt = now)
+        tasks.values.filter { it.listId == id && it.deletedAt == null }.forEach {
+            tasks[it.id] = it.copy(deletedAt = now, deletedBy = id)
+        }
+    }
+
+    private fun restore(id: String) {
+        val l = lists[id]
+        val root = tasks[id]
+        if (l != null) {
+            require(l.deletedAt != null) { "List is not in trash" }
+            if (l.isPrivate) requireUnlocked()
+            lists[id] = l.copy(deletedAt = null)
+        } else {
+            require(root != null && root.trashRoot) { "Task is not in trash" }
+            root.listId?.let { list(it) }
+            root.parentId?.let { task(it) }
+        }
+        tasks.values.filter { it.deletedBy == id }.forEach {
+            tasks[it.id] = it.copy(deletedAt = null, deletedBy = null, trashRoot = false)
+        }
+        if (root != null) {
+            val siblings = tasks.values.filter { it.id != root.id && it.parentId == root.parentId &&
+                it.listId == root.listId && it.deletedAt == null }
+            if (siblings.any { it.order == root.order }) {
+                insert(listOf(tasks.getValue(id)), root.parentId, root.listId, siblings.count { it.order < root.order })
+            }
+        }
+    }
+
+    fun purge(id: String) {
+        val l = lists[id]
+        val root = tasks[id]
+        require(l?.deletedAt != null || root?.trashRoot == true) { "Item is not in trash" }
+        if (l?.isPrivate == true || lists[root?.listId]?.isPrivate == true) requireUnlocked()
+        val removed = tasks.values.filter { it.deletedBy == id || it.listId == id }.mapTo(mutableSetOf()) { it.id }
+        purged.addAll(removed)
+        purged.add(id)
+        lists.remove(id)
+        removed.forEach(tasks::remove)
+        tasks.values.filter { it.parentId in removed }.forEach { tasks[it.id] = it.copy(parentId = null) }
+        edges.entries.removeAll { it.value.from in removed || it.value.to in removed }
+        state.presets.entries.removeAll { it.value.listId == id }
+        state.templates.entries.removeAll { it.value.privateListId == id }
+    }
+
+    private fun saveTemplate(c: SaveTemplate): String {
+        val root = task(c.id)
+        val branch = Tree(tasks).branch(root.id)
+        val ids = branch.mapTo(mutableSetOf()) { it.id }
+        val id = freshId()
+        val anchor = root.deadline?.date ?: env.today().toString()
+        val saved = branch.map { it.copy(history = emptyList(), done = false, completed = 0) }
+        state.templates[id] = Template(id, c.name?.trim() ?: root.title, saved,
+            edges.values.filter { it.from in ids && it.to in ids }, anchor, root.listId?.takeIf { lists[it]?.isPrivate == true })
+        return id
+    }
+
+    private fun applyTemplate(c: ApplyTemplate): String {
+        val template = template(c.id)
+        val owner = destination(null, c.listId)
+        val anchor = c.anchor?.let { LocalDate.parse(it) } ?: env.today()
+        val oldAnchor = LocalDate.parse(template.anchor)
+        val mapping = template.tasks.associate { it.id to freshId() }
+        for (t in template.tasks) {
+            val deadline = t.deadline?.let {
+                val day = anchor.plus(oldAnchor.daysUntil(LocalDate.parse(it.date)), DateTimeUnit.DAY)
+                Deadline(day.toString(), it.time).resolved(env.zone())
+            }
+            val copy = t.copy(id = mapping.getValue(t.id), listId = owner,
+                parentId = mapping[t.parentId], deadline = deadline)
+            if (copy.parentId == null) insert(listOf(copy), null, owner, null)
+            else tasks[copy.id] = copy
+        }
+        template.dependencies.forEach { link ->
+            val edge = Dependency(mapping.getValue(link.from), mapping.getValue(link.to), now)
+            edges[edge.from + "/" + edge.to] = edge
+        }
+        state.templates[template.id] = template.copy(lastUsedAt = now)
+        return mapping.getValue(template.tasks.first().id)
+    }
+
+    private fun savePreset(c: SavePreset): String {
+        val t = task(c.id)
+        require(lists[t.listId]?.isPrivate != true) { "Private tasks cannot be suggested" }
+        val key = normalizedWords(t.title).joinToString(" ")
+        require(key.isNotBlank()) { "Choose a more descriptive task name" }
+        require(c.confirmed || (builtInPresets + state.presets.values).none {
+            normalizedWords(it.name).joinToString(" ") == key
+        }) { "Confirm replacement" }
+        val id = state.presets.values.firstOrNull { normalizedWords(it.name).joinToString(" ") == key }?.id ?: freshId()
+        state.presets[id] = Preset(id, t.title, t.listId, t.tags, t.priority,
+            Tree(tasks).childrenOf(t.id).map { it.title }, "user")
+        return id
+    }
+
+    private fun replaceTag(old: String, new: String?) {
+        tasks.values.filter { t -> t.tags.any { it.equals(old, true) } }.forEach { t ->
+            if (lists[t.listId]?.isPrivate == true) requireUnlocked()
+            val tags = t.tags.mapNotNull { if (it.equals(old, true)) new else it }.clean()
+            tasks[t.id] = t.copy(tags = tags)
+        }
+    }
+
+    fun applyCommand(c: Command): String? {
+        var result: String? = null
+        when (c) {
+            is CreateTask -> result = create(c)
+            is EditTask -> changeTask(c)
+            is MoveTasks -> move(c)
+            is CompleteTasks -> {
+                val tree = Tree(tasks)
+                for (t in roots(c.ids, tree)) {
+                    tree.branch(t.id).forEach { tasks[it.id] = it.mark(c.done, now) }
+                }
+            }
+            is ScheduleTasks -> c.ids.forEach { tasks[it] = task(it).copy(deadline = c.deadline?.resolved(env.zone())) }
+            is TagTasks -> c.ids.map(::task).forEach { tasks[it.id] = it.copy(tags = (it.tags + c.tags).clean()) }
+            is DeleteTasks -> deleteTasks(c.ids)
+            is CreateList -> {
+                if (c.isPrivate) requireUnlocked()
+                val id = freshId()
+                lists[id] = TaskList(id, c.name.trim(), c.color, c.icon, c.isPrivate, order = lists.size)
+                result = id
+            }
+            is EditList -> editList(c)
+            is DeleteList -> deleteList(c.id)
+            is Restore -> {
+                val tree = Tree(tasks)
+                (listOf(c.id) + c.moreIds).distinct()
+                    .sortedBy { if (it in lists) -1 else tree.ancestors(it).count() }.forEach(::restore)
+            }
+            is DeleteNow -> (listOf(c.id) + c.moreIds).distinct().sortedBy { it in lists }.forEach(::purge)
+            is DeleteAll -> {
+                tasks.values.filter { it.trashRoot }.map { it.id }.forEach(::purge)
+                lists.values.filter { it.deletedAt != null }.map { it.id }.forEach(::purge)
+            }
+            is SaveTemplate -> result = saveTemplate(c)
+            is ApplyTemplate -> result = applyTemplate(c)
+            is RenameTemplate -> state.templates[c.id] = template(c.id).copy(name = c.name.trim())
+            is DeleteTemplate -> state.templates.remove(template(c.id).id)
+            is SavePreset -> result = savePreset(c)
+            is RenameTag -> replaceTag(c.name, c.newName)
+            is DeleteTag -> replaceTag(c.name, null)
+            is AddDependency -> {
+                task(c.from); task(c.to)
+                Tree(tasks).checkDependency(c.from, c.to, edges.values)
+                val key = c.from + "/" + c.to
+                require(key !in edges) { "Dependency already exists" }
+                edges[key] = Dependency(c.from, c.to, now)
+            }
+            is RemoveDependency -> {
+                task(c.from); task(c.to)
+                require(edges.remove(c.from + "/" + c.to) != null) { "Unknown dependency" }
+            }
+            is Settings -> state.preferences = state.preferences.let {
+                Preferences(c.appearance ?: it.appearance, c.firstWeekday ?: it.firstWeekday,
+                    c.timeFormat ?: it.timeFormat, c.lockDelay ?: it.lockDelay)
+            }
+            Undo, Redo -> error("Handled by journal")
+        }
+        Tree(tasks).recompute(tasks, now)
+        return result
+    }
+}

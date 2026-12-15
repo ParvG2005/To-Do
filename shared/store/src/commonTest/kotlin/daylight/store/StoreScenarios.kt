@@ -1,0 +1,181 @@
+package daylight.store
+
+import daylight.core.*
+import daylight.db.DaylightDatabase
+import kotlinx.datetime.*
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.*
+import kotlin.test.*
+
+internal class Rig(val db: DaylightDatabase) {
+    var now = Instant.parse("2026-12-15T04:30:00Z")
+    private val environment = Environment({ now }, { TimeZone.of("Asia/Kolkata") })
+    private var store = DaylightStore(db, environment)
+    fun restart() { store = DaylightStore(db, environment) }
+    fun snapshot(): Snapshot = codec.decodeFromString(store.snapshot())
+    fun task(id: String) = snapshot().tasks.single { it.id == id }
+    fun unlock(value: Boolean) = store.setUnlocked(value)
+    fun run(command: Command, expected: Boolean = true): String {
+        val json = store.execute(codec.encodeToString(command))
+        val response = codec.parseToJsonElement(json).jsonObject
+        assertEquals(expected, response.getValue("ok").jsonPrimitive.boolean, "$command $json")
+        return response["id"]?.jsonPrimitive?.contentOrNull.orEmpty()
+    }
+}
+
+internal fun Rig.checkCapture() {
+    val travel = run(CreateList("Travel"))
+    val first = run(CreateTask("Book tickets", deadline = Deadline("2026-12-16", "15:00"), tags = listOf("travel")))
+    val second = run(CreateTask("Pack"))
+    val a = run(CreateTask("Photos", parentId = first))
+    val b = run(CreateTask("Draft slides", parentId = first))
+    run(CreateTask("Review", parentId = first))
+    val c = run(CreateTask("Cover", parentId = b))
+    val d = run(CreateTask("Chart", parentId = b))
+    run(CompleteTasks(listOf(a, c), true))
+    assertEquals(2, task(first).completed)
+    assertEquals(4, task(first).total)
+    assertEquals(1, task(b).completed)
+    run(MoveTasks(listOf(first), parentId = d), false)
+    run(MoveTasks(listOf(first, second), listId = travel))
+    assertTrue(snapshot().tasks.all { it.listId == travel })
+    restart()
+    run(Undo)
+    assertTrue(snapshot().tasks.all { it.listId == null })
+    run(Redo)
+    run(DeleteList(travel))
+    assertTrue(snapshot().tasks.all { it.deletedAt != null })
+    run(Restore(travel))
+    assertEquals(listOf("Cover", "Chart"), snapshot().tasks.filter { it.parentId == b }.map { it.title })
+    run(CompleteTasks(listOf(first), true))
+    assertTrue(task(first).done)
+    run(Undo)
+    assertTrue(task(a).done)
+    assertFalse(task(d).done)
+    run(CompleteTasks(listOf(d), true))
+    assertTrue(task(b).done)
+    run(CreateTask("New", parentId = b))
+    assertFalse(task(b).done)
+    run(RenameTag("travel", "trip"))
+    assertEquals(listOf("trip"), task(first).tags)
+    run(DeleteTag("trip"))
+    assertTrue(task(first).tags.isEmpty())
+    run(EditList(travel, archived = true))
+    run(CreateTask("Fail", listId = travel), false)
+    run(EditList(travel, archived = false))
+    run(DeleteTasks(listOf(b)))
+    run(Restore(b))
+    assertEquals(b, task(d).parentId)
+}
+
+internal fun Rig.checkTemplatesAndDependencies() {
+    val root = run(CreateTask("Presentation", deadline = Deadline("2026-12-18", "17:00")))
+    val a = run(CreateTask("Print", parentId = root, deadline = Deadline("2026-12-20")))
+    val b = run(CreateTask("Send", parentId = root))
+    run(CreateTask("Calibrate printer", parentId = a))
+    val x = run(CreateTask("External"))
+    run(AddDependency(a, b))
+    run(AddDependency(b, x))
+    run(AddDependency(x, a), false)
+    run(AddDependency(a, root), false)
+    run(MoveTasks(listOf(b), parentId = a))
+    assertEquals(1, snapshot().dependencies.size)
+    run(Undo)
+    assertEquals(2, snapshot().dependencies.size)
+    run(CompleteTasks(listOf(root), true))
+    val saved = run(SaveTemplate(root))
+    assertNull(snapshot().templates.single().lastUsedAt)
+    assertEquals(listOf("Print"), snapshot().templates.single().sections)
+    val copy = run(ApplyTemplate(saved, anchor = "2027-01-04"))
+    restart()
+    assertEquals(now.toEpochMilliseconds(), snapshot().templates.single().lastUsedAt)
+    run(Undo)
+    assertNull(snapshot().templates.single().lastUsedAt)
+    run(Redo)
+    assertEquals(now.toEpochMilliseconds(), snapshot().templates.single().lastUsedAt)
+    assertNotEquals(root, copy)
+    assertFalse(task(copy).done)
+    assertEquals("2027-01-04", task(copy).deadline?.date)
+    assertEquals("17:00", task(copy).deadline?.time)
+    val children = snapshot().tasks.filter { it.parentId == copy }
+    assertEquals("2027-01-06", children.first().deadline?.date)
+    assertEquals(3, snapshot().dependencies.size)
+    assertTrue(snapshot().dependencies.any { it.from == children.first().id && it.to == children.last().id })
+    run(SavePreset(root))
+    run(SavePreset(root), false)
+    val preset = snapshot().presets.single { it.name == "Presentation" }
+    val applied = run(CreateTask(preset.name, steps = preset.steps, tags = preset.tags))
+    assertEquals(2, task(applied).total)
+    run(Undo)
+    assertFalse(snapshot().tasks.any { it.id == applied || it.parentId == applied })
+}
+
+internal fun Rig.checkPrivacy() {
+    run(CreateList("Safe", isPrivate = true), false)
+    unlock(true)
+    val id = run(CreateList("Safe", isPrivate = true))
+    val t = run(CreateTask("Sensitive", listId = id, deadline = Deadline("2026-12-15")))
+    run(SavePreset(t), false)
+    unlock(false)
+    assertEquals(1, snapshot().privateCount)
+    assertTrue(snapshot().tasks.isEmpty())
+    run(Undo, false)
+    run(EditTask(t, title = "Changed"), false)
+    unlock(true)
+    run(DeleteTasks(listOf(t)))
+    restart()
+    assertEquals("Private task", task(t).title)
+    run(DeleteAll(true), false)
+    unlock(true)
+    run(Restore(t))
+    assertEquals("Sensitive", task(t).title)
+    run(DeleteTasks(listOf(t)))
+    run(DeleteNow(t, false), false)
+    run(DeleteNow(t, true))
+    assertTrue(snapshot().tasks.isEmpty())
+    run(Undo)
+    assertTrue(snapshot().tasks.isEmpty())
+}
+
+internal fun Rig.checkBulkRecovery() {
+    val first = run(CreateTask("First"))
+    val second = run(CreateTask("Second"))
+    val newer = run(CreateTask("Newer"))
+    val branch = run(CreateTask("Child", parentId = second))
+    val order = listOf(newer, second, first)
+    fun roots() = snapshot().tasks.filter { it.parentId == null && it.deletedAt == null }.map { it.id }
+    assertEquals(order, roots())
+    run(DeleteTasks(listOf(branch)))
+    run(DeleteTasks(listOf(second, newer)))
+    run(Restore(branch, listOf(newer, second)))
+    assertEquals(order, roots())
+    assertEquals(second, task(branch).parentId)
+    run(Undo)
+    assertEquals(listOf(first), roots())
+    run(Redo)
+    assertEquals(order, roots())
+    run(TagTasks(listOf(first, second), listOf("home","home")))
+    assertEquals(listOf("home"), task(first).tags)
+    run(ScheduleTasks(listOf(first, second), Deadline("2026-12-15")))
+    run(ScheduleTasks(listOf(first, "missing"), Deadline("2026-12-16")), false)
+    assertEquals("2026-12-15", task(first).deadline?.date)
+    run(Settings(appearance = "dark", firstWeekday = 3, timeFormat = "24", lockDelay = 60))
+    restart()
+    assertEquals(Preferences("dark", 3, "24", 60), snapshot().settings)
+}
+
+internal fun Rig.checkPresetBridge() {
+    val store = DaylightStore(db, Environment({ now }, { TimeZone.of("Asia/Kolkata") }))
+    val capture = codec.decodeFromString<ParsedCapture>(store.parse("Lau tomorrow 3pm"))
+    assertEquals("Laundry", capture.suggestions.single().name)
+    assertEquals("15:00", capture.deadline?.time)
+    val response = store.execute("""{"title":"Laundry","steps":["Wash","Dry","Fold"],"op":"createTask"}""")
+    assertTrue(codec.parseToJsonElement(response).jsonObject.getValue("ok").jsonPrimitive.boolean)
+    val root = snapshot().tasks.single { it.parentId == null }
+    run(SavePreset(root.id), false)
+    run(SavePreset(root.id, confirmed = true))
+    assertEquals("user", snapshot().presets.single { it.name == "Laundry" }.source)
+    run(Undo)
+    run(Undo)
+    assertTrue(snapshot().tasks.isEmpty())
+}

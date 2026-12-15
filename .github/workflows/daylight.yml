@@ -21,6 +21,10 @@ jobs:
         with:
           python-version: '3.12'
       - uses: gradle/actions/setup-gradle@v4
+      - name: Validate commands, schema, example bank and frozen eval set
+        run: |
+          python3 -m pip install jsonschema==4.26.0
+          python3 tools/generate.py --check
       - uses: android-actions/setup-android@v3
       - name: Install shared library SDK
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0"

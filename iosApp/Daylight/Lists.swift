@@ -1,0 +1,229 @@
+import SwiftUI
+
+struct FoldersScreen: View {
+    @Environment(Planner.self) var model
+    var body: some View {
+        ScrollView {
+            VStack(alignment:.leading,spacing:18) {
+                HStack {
+                    Text("Lists").font(.head()).tracking(-0.6)
+                    Spacer()
+                    Button { model.path.append(.search) } label: { Image(systemName:"magnifyingglass").frame(width:44,height:44) }.accessibilityLabel("Search")
+                    Button { model.modal = .folder(nil) } label: { Image(systemName:"plus").foregroundStyle(.white).frame(width:44,height:44).background(Color.action,in:Circle()) }.accessibilityLabel("New list")
+                    Menu {
+                        HistoryButtons()
+                        Button("Templates") { model.path.append(.templates) }
+                        Button("Archived") { model.path.append(.archive) }
+                        Button("Recently Deleted") { model.path.append(.trash) }
+                        Button("Select tasks") { model.path.append(.search); Task { await Task.yield(); model.selecting = true } }.disabled(model.state.visible.isEmpty)
+                    } label: { Image(systemName:"ellipsis").frame(width:44,height:44) }.accessibilityLabel("More")
+                }
+                Button { model.path.append(.search) } label: {
+                    Label("Search tasks and notes",systemImage:"magnifyingglass").foregroundStyle(Color.muted)
+                        .padding(.horizontal,16).frame(maxWidth:.infinity,minHeight:44,alignment:.leading).background(Color.tray,in:Capsule())
+                }
+                Text("Lists · \(model.state.folders.count)").sectionLabel()
+                if model.state.folders.isEmpty {
+                    NoTasks(icon:"checklist",title:"Your lists",message:"Keep related tasks together in a list.",button:"New list") { model.modal = .folder(nil) }.surface()
+                } else {
+                    VStack(spacing:0) {
+                        ForEach(model.state.folders) { folder in
+                            if folder.id != model.state.folders.first?.id { Divider() }
+                            FolderRow(folder:folder)
+                                .draggable("folder:" + folder.id)
+                                .dropDestination(for:String.self) { values,_ in
+                                    guard let raw = values.first, raw.hasPrefix("folder:") else { return false }
+                                    return model.send("editList",["id":String(raw.dropFirst(7)), "index":model.state.lists.filter { $0.deletedAt == nil }.firstIndex { $0.id == folder.id } ?? 0])
+                                }
+                        }
+                    }.surface()
+                }
+                HStack { Text("Templates").sectionLabel(); Spacer(); Button("View all") { model.path.append(.templates) } }
+                if model.state.templates.isEmpty {
+                    Button { model.path.append(.templates) } label: {
+                        Label("Create a reusable checklist",systemImage:"doc.on.doc").frame(maxWidth:.infinity,alignment:.leading).padding().surface()
+                    }
+                } else {
+                    VStack(spacing:0) {
+                        ForEach(model.state.templates.prefix(3)) { template in
+                            Button { model.modal = .template(template) } label: {
+                                HStack { Image(systemName:"doc.on.doc"); Text(template.name); Spacer(); Text("\(template.count) items").foregroundStyle(Color.muted) }.padding()
+                            }.foregroundStyle(Color.ink)
+                        }
+                    }.surface()
+                }
+                Button { model.path.append(.archive) } label: {
+                    HStack { Text("Archived · \(model.state.lists.filter { $0.archived && $0.deletedAt == nil }.count) lists"); Spacer(); Image(systemName:"chevron.right") }
+                        .foregroundStyle(Color.muted).frame(minHeight:44)
+                }
+            }.padding(20)
+        }.background(Color.paper)
+    }
+}
+struct FolderRow: View {
+    @Environment(Planner.self) var model
+    let folder: TaskFolder
+    var body: some View {
+        let locked = folder.isPrivate && !model.state.unlocked
+        let tasks = model.state.roots(folder.id)
+        let left = tasks.reduce(0) { $0 + $1.total - $1.completed }
+        HStack {
+            Button { model.path.append(.folder(folder.id)) } label: {
+                HStack(spacing:12) {
+                    RoundedRectangle(cornerRadius:6).fill(Color.folder(folder.color)).frame(width:28,height:28)
+                    VStack(alignment:.leading,spacing:4) {
+                        Text(folder.name).font(.bodyText(16,bold:true))
+                        if !locked { Text("\(left) open").font(.bodyText(13)).foregroundStyle(Color.muted) }
+                    }
+                    Spacer()
+                    if locked { Image(systemName:"lock") }
+                    else if !folder.archived { Image(systemName:"chevron.right").foregroundStyle(Color.muted) }
+                }.contentShape(Rectangle())
+            }.foregroundStyle(Color.ink)
+            if folder.archived && !locked {
+                Button("Unarchive") { model.send("editList",["id":folder.id,"archived":false],toast:"List restored") }
+            }
+        }.padding(.horizontal,16).frame(minHeight:68)
+    }
+}
+struct ArchiveScreen: View {
+    @Environment(Planner.self) var model
+    var body: some View {
+        let folders = model.state.lists.filter { $0.archived && $0.deletedAt == nil }
+        ScrollView {
+            VStack(alignment:.leading,spacing:20) {
+                PageHeader(back:"Lists",title:"Archived")
+                if folders.isEmpty { Text("No archived lists.").foregroundStyle(Color.muted) }
+                VStack(spacing:0) {
+                    ForEach(folders) { folder in FolderRow(folder:folder) }
+                }.surface()
+                Label("Archived lists keep their tasks and history.",systemImage:"info.circle").font(.bodyText(14)).foregroundStyle(Color.muted)
+            }.padding(20)
+        }.background(Color.paper)
+    }
+}
+struct FolderScreen: View {
+    @Environment(Planner.self) var model
+    let id: String
+    var body: some View {
+        if let folder = model.state.folder(id), folder.deletedAt == nil {
+            if folder.isPrivate && !model.state.unlocked { LockScreen() }
+            else { FolderContent(folder:folder) }
+        } else { MissingRecord() }
+    }
+}
+struct MissingRecord: View {
+    @Environment(\.dismiss) var dismiss
+    var body: some View { Button("Go back") { dismiss() }.onAppear { dismiss() } }
+}
+struct LockScreen: View {
+    @Environment(Planner.self) var model
+    var body: some View {
+        VStack(alignment:.leading) {
+            NavBack(title:"Back")
+            Spacer()
+            VStack(spacing:18) {
+                Image(systemName:"lock").font(.title).foregroundStyle(Color.blueInk).frame(width:68,height:68).background(Color.wash,in:Circle())
+                Text("Private").font(.head(24))
+                Text(model.lock.message ?? "Unlock with biometrics or your device passcode.").foregroundStyle(Color.muted).multilineTextAlignment(.center)
+                Button { Task { await model.unlock() } } label: { Text("Unlock").fullButton() }.disabled(model.lock.isAuthenticating)
+            }.padding(28).surface()
+            Text("Private lists stay hidden until you unlock.").font(.bodyText(13)).foregroundStyle(Color.muted).frame(maxWidth:.infinity)
+            Spacer()
+        }.padding(20).frame(maxWidth:.infinity).background(Color.paper)
+    }
+}
+struct FolderContent: View {
+    @Environment(Planner.self) var model
+    var folder: TaskFolder
+    var body: some View {
+        let roots = model.state.roots(folder.id)
+        let count = roots.reduce(0) { $0 + $1.total }
+        let done = roots.reduce(0) { $0 + $1.completed }
+        ScrollView {
+            VStack(alignment:.leading,spacing:16) {
+                if model.selecting { SelectionHeader(items:model.state.visible.filter { $0.listId == folder.id }) }
+                else {
+                    HStack {
+                        NavBack(title:folder.archived ? "Archived" : "Lists")
+                        Spacer()
+                        Menu {
+                            if !folder.archived {
+                                Button("Edit list") { model.modal = .folder(folder.id) }
+                                Button("Select tasks") { model.selecting = true }.disabled(roots.isEmpty)
+                                HistoryButtons()
+                                Button("Delete list",role:.destructive) {
+                                    if model.send("deleteList",["id":folder.id],toast:"List deleted") { model.path.removeLast() }
+                                }
+                            }
+                            Button(folder.archived ? "Unarchive" : "Archive") {
+                                if model.send("editList",["id":folder.id,"archived":!folder.archived],toast:folder.archived ? "List restored":"List archived") { model.path.removeLast() }
+                            }
+                        } label: { Image(systemName:"ellipsis").frame(width:44,height:44) }.accessibilityLabel("List menu")
+                    }
+                }
+                Text(folder.name).font(.head()).tracking(-0.6)
+                HStack {
+                    if count > 0 { ProgressView(value:Double(done),total:Double(count)).tint(.moss) }
+                    Text("\(done) of \(count) tasks done").font(.bodyText(14)).foregroundStyle(Color.muted)
+                }
+                if folder.archived { Label("Archived · Read only",systemImage:"archivebox").foregroundStyle(Color.muted) }
+                if !roots.isEmpty { TaskGroup(items:roots,nested:true) }
+                if !folder.archived && !model.selecting {
+                    Button { model.modal = .capture(folder.id,nil,false) } label: {
+                        Label(roots.isEmpty ? "Add your first task" : "Add task",systemImage:"plus")
+                            .frame(maxWidth:.infinity,minHeight:48,alignment:.leading)
+                    }.dropDestination(for:String.self) { values,_ in
+                        guard let first = values.first else { return false }
+                        return model.send("moveTasks",["ids":[first],"listId":folder.id],toast:"Task moved")
+                    }
+                }
+            }.padding(20)
+        }.background(Color.paper)
+    }
+}
+struct Branch: View {
+    @Environment(Planner.self) var model
+    let item: Item
+    let depth: Int
+    @State private var expanded = true
+    @State private var target = false
+    var body: some View {
+        let children = model.state.children(item.id)
+        VStack(spacing:0) {
+            HStack(spacing:0) {
+                if !children.isEmpty {
+                    Button { expanded.toggle() } label: { Image(systemName:expanded ? "chevron.down":"chevron.right").font(.caption).frame(width:38,height:44) }
+                        .accessibilityLabel(expanded ? "Collapse":"Expand")
+                }
+                TaskLine(item:item)
+                if !model.isArchived && !model.selecting {
+                    Image(systemName:"circle.grid.2x2.fill").font(.caption).foregroundStyle(Color.muted)
+                        .frame(width:36,height:44).draggable(item.id).accessibilityLabel("Move \(item.title)")
+                }
+            }
+            .padding(.leading,CGFloat(min(depth,4))*12)
+            .background(target ? Color.wash : Color.clear)
+            .dropDestination(for:String.self) { values, location in
+                guard !model.isArchived, let id = values.first, id != item.id, let source = model.state.item(id) else { return false }
+                var fields: [String:Any] = ["ids":[id]]
+                fields["listId"] = item.listId
+                if location.x > 92 && location.y > 13 && location.y < 45 {
+                    fields["parentId"] = item.id
+                    expanded = true
+                } else {
+                    fields["parentId"] = item.parentId
+                    let siblings = model.state.tasks.filter { $0.listId == item.listId && $0.parentId == item.parentId && $0.deletedAt == nil && $0.id != source.id }
+                    fields["index"] = (siblings.firstIndex { $0.id == item.id } ?? 0) + (location.y > 28 ? 1:0)
+                }
+                return model.send("moveTasks",fields,toast:"Task moved")
+            } isTargeted: { target = $0 }
+            if expanded && !children.isEmpty {
+                ForEach(children) { child in
+                    Divider().padding(.leading,20)
+                    Branch(item:child,depth:depth+1)
+                }
+            }
+        }
+    }
+}

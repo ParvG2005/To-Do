@@ -1,0 +1,163 @@
+import SwiftUI
+
+struct DetailScreen: View {
+    @Environment(Planner.self) var model
+    let id: String
+    @State private var replace = false
+    var body: some View {
+        if let item = model.state.item(id) {
+            ScrollView {
+                VStack(alignment:.leading,spacing:18) {
+                    HStack {
+                        NavBack(title:"Back")
+                        Spacer()
+                        if !model.isArchived {
+                            Button("Edit") { model.modal = .edit(item) }
+                            Menu {
+                                Button("Move or nest",systemImage:"folder") { model.modal = .move([id]) }
+                                Button("Save as template",systemImage:"doc.on.doc") { model.send("saveTemplate",["id":id],toast:"Template saved") }
+                                if model.state.folder(item.listId)?.isPrivate != true {
+                                    Button("Save as preset",systemImage:"bookmark") {
+                                        if !model.send("savePreset",["id":id],toast:"Preset saved"), model.error == "Confirm replacement" {
+                                            model.error = nil; replace = true
+                                        }
+                                    }
+                                }
+                                HistoryButtons()
+                                Button("Delete",systemImage:"trash",role:.destructive) {
+                                    model.send("deleteTasks",["ids":[id]],toast:"Task deleted")
+                                }
+                            } label: { Image(systemName:"ellipsis").frame(width:44,height:44) }.accessibilityLabel("Task menu")
+                        }
+                    }
+                    HStack(alignment:.top) {
+                        Button { model.toggle([id],complete:!item.done) } label: {
+                            Image(systemName:item.done ? "checkmark.circle.fill":"circle").font(.title).foregroundStyle(item.done ? Color.moss:Color.blueInk).frame(width:44,height:44)
+                        }.accessibilityLabel(item.done ? "Reopen":"Complete").disabled(model.isArchived)
+                        Text(item.title).font(.head(28)).strikethrough(item.done).padding(.top,4)
+                    }
+                    HStack {
+                        Text(model.state.folder(item.listId)?.name ?? "Inbox").chip()
+                        if item.priority != "none" { PriorityBars(value:item.priority); Text(item.priority.capitalized) }
+                    }
+                    if !item.tags.isEmpty { Text(item.tags.map {"#" + $0}.joined(separator:"   ")).foregroundStyle(Color.muted) }
+                    Text("Deadline").sectionLabel()
+                    Button { model.modal = .schedule([id]) } label: {
+                        HStack {
+                            Image(systemName:"flag")
+                            Text(item.deadline?.label(model.now,model.state.settings.timeFormat) ?? "Set deadline")
+                            Spacer()
+                            if !model.isArchived { Image(systemName:"chevron.right") }
+                        }.padding().surface()
+                    }.disabled(model.isArchived)
+                    let children = model.state.children(id)
+                    if !children.isEmpty {
+                        Text("Steps · \(item.completed) of \(item.total)").sectionLabel()
+                        TaskGroup(items:children,nested:true)
+                    }
+                    if !model.isArchived {
+                        Button { model.modal = .capture(item.listId,item.id,false) } label: { Label("Add step",systemImage:"plus").frame(minHeight:44) }
+                    }
+                    if !item.notes.isEmpty {
+                        Text("Notes").sectionLabel()
+                        Text(item.notes).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading).padding().surface()
+                    }
+                    ForEach(item.links,id:\.self) { link in
+                        if let url = URL(string:link), ["https","http"].contains(url.scheme?.lowercased()) {
+                            Link(destination:url) { Label(link,systemImage:"link") }
+                        } else { Text(link).textSelection(.enabled) }
+                    }
+                    if !item.history.isEmpty {
+                        DisclosureGroup("Completion history") {
+                            ForEach(Array(item.history.reversed().enumerated()),id:\.offset) { _, value in
+                                HStack {
+                                    Text(value.done ? "Completed" : "Reopened")
+                                    Spacer()
+                                    Text(Date(timeIntervalSince1970:Double(value.at)/1000).formatted(date:.abbreviated,time:.shortened))
+                                }.font(.bodyText(14)).padding(.vertical,6)
+                            }
+                        }
+                    }
+                }.padding(20)
+            }.background(Color.paper)
+            .confirmationDialog("Replace the existing preset?",isPresented:$replace,titleVisibility:.visible) {
+                Button("Replace") { model.send("savePreset",["id":id,"confirmed":true],toast:"Preset updated") }
+            }
+        } else { MissingRecord() }
+    }
+}
+
+struct ActionSheetContent: View {
+    @Environment(Planner.self) var model
+    @Environment(\.dismiss) var dismiss
+    let modal: Modal
+    @State private var list: String?
+    @State private var parent: String?
+    @State private var due: Due?
+    @State private var anchor: Date?
+    @State private var tags = ""
+    @State private var query = ""
+    @State private var newList = false
+    var body: some View {
+        Group {
+            switch modal {
+            case .schedule(let ids):
+                EditorForm(title:"Schedule",enabled:true,save:{
+                    var fields:[String:Any] = ["ids":ids]
+                    fields["deadline"] = due?.fields
+                    return model.send("scheduleTasks",fields,toast:due == nil ? "Deadline cleared":"Deadline updated")
+                }) { DeadlineControls(due:$due) }
+                .onAppear { due = (ids.count == 1 ? model.state.item(ids[0])?.deadline : nil) ?? Dates.due(model.now,timed:false) }
+            case .tags(let ids):
+                EditorForm(title:"Add tags",enabled:!tags.wordsByComma.isEmpty,save:{
+                    model.send("tagTasks",["ids":ids,"tags":tags.wordsByComma],toast:"Tags added")
+                }) { TextField("Separate with commas",text:$tags) }
+            case .move(let ids):
+                EditorForm(title:"File or nest",enabled:true,save:{
+                    var fields:[String:Any] = ["ids":ids]
+                    fields["listId"] = list
+                    fields["parentId"] = parent
+                    return model.send("moveTasks",fields,toast:"Tasks moved")
+                }) {
+                    DestinationPicker(selection:$list).onChange(of:list) { parent = nil }
+                    Picker("Parent task",selection:$parent) {
+                        Text("Top level").tag(nil as String?)
+                        ForEach(model.state.visible.filter { $0.listId == list && !ids.contains($0.id) }) { item in
+                            Text(item.title).tag(Optional(item.id))
+                        }
+                    }
+                    if model.state.folders.contains(where: { $0.isPrivate }) && !model.state.unlocked {
+                        Button("Unlock private lists") { Task { await model.unlock() } }
+                    }
+                }.onAppear { list = ids.first.flatMap { model.state.item($0)?.listId } }
+            case .pickTemplate:
+                NavigationStack {
+                    List(model.state.visible.filter { query.isEmpty || $0.title.localizedStandardContains(query) }) { item in
+                        Button(item.title) {
+                            if model.send("saveTemplate",["id":item.id],toast:"Template saved") { dismiss() }
+                        }
+                    }.searchable(text:$query).navigationTitle("Choose a task")
+                        .toolbar { Button("Cancel") { dismiss() } }
+                }
+            case .template(let recipe):
+                EditorForm(title:"Use template",enabled:true,save:{
+                    var fields:[String:Any] = ["id":recipe.id,"anchor":Dates.day(anchor ?? model.now)]
+                    fields["listId"] = list
+                    if model.send("applyTemplate",fields,toast:"Checklist created") {
+                        if let list { model.tab = .lists; model.path = [.folder(list)] }
+                        else { model.tab = .inbox; model.path = [] }
+                        return true
+                    }
+                    return false
+                }) {
+                    Text(recipe.name).font(.head(24))
+                    DestinationPicker(selection:$list)
+                    Button("New list") { newList = true }
+                    DatePicker("Anchor date",selection:Binding(get:{ anchor ?? model.now },set:{anchor = $0}),displayedComponents:.date)
+                    Text("Deadlines move with this date. Each step starts unchecked.").font(.bodyText(14)).foregroundStyle(Color.muted)
+                }.sheet(isPresented:$newList) { FolderEditor(id:nil) }
+            default: EmptyView()
+            }
+        }.presentationDetents([.medium,.large])
+    }
+}
