@@ -49,30 +49,6 @@ struct DefaultReminders: Codable {
         return result
     }
 }
-struct DeviceReminder: Codable, Sendable {
-    let ownerId, occurrenceId, alertId, title, category: String
-    let fireAt: Int64
-    let isPrivate, urgent, ready, silent, snoozed: Bool
-    var key: String { "dl:\(occurrenceId)/\(alertId)" }
-    var date: Date { Date(timeIntervalSince1970: Double(fireAt) / 1000) }
-
-    func request(timeSensitive: Bool) throws -> UNNotificationRequest {
-        let content = UNMutableNotificationContent()
-        content.title = isPrivate ? "Daylight reminder" : title
-        content.categoryIdentifier = category == "task" ? (isPrivate ? "dl.private" : "dl.task") :
-            (isPrivate || category == "log" ? "dl.log" : "dl.quickLog")
-        content.userInfo = ["delivery": String(decoding: try JSONEncoder().encode(self), as: UTF8.self)]
-        content.interruptionLevel = urgent && timeSensitive ? .timeSensitive : silent ? .passive : .active
-        if !silent { content.sound = .default }
-        var calendar = Calendar(identifier: .gregorian)
-        // Pin to the intended instant. Floating routines are recomputed when the zone changes.
-        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
-        let parts = calendar.dateComponents([.calendar, .timeZone, .year, .month, .day, .hour, .minute, .second], from: date)
-        return UNNotificationRequest(identifier: key, content: content,
-            trigger: ready ? nil : UNCalendarNotificationTrigger(dateMatching: parts, repeats: false))
-    }
-}
-
 struct ReminderReport: Decodable {
     var revision: Int64 = 0
     var remove: [String] = []

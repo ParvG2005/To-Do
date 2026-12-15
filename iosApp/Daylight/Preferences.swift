@@ -33,6 +33,8 @@ struct PreferencesScreen: View {
                     Button { model.path.append(.healthAccess) } label: { row("Apple Health", "") }
                 }
                 group("Data") {
+                    Button { model.path.append(.backup) } label: { row("Export and restore", "") }
+                    Divider()
                     Button { model.path.append(.trash) } label: {
                         row("Recently Deleted", trashSummary)
                     }

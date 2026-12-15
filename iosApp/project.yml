@@ -32,6 +32,7 @@ targets:
     type: application
     platform: iOS
     sources:
+      - path: Surfaces
       - path: Daylight
         excludes: [Info.plist, Daylight.entitlements]
     settings:
@@ -40,16 +41,53 @@ targets:
         INFOPLIST_FILE: Daylight/Info.plist
         CODE_SIGN_ENTITLEMENTS: Daylight/Daylight.entitlements
         OTHER_LDFLAGS: "$(inherited) -framework DaylightShared -lsqlite3"
-    preBuildScripts:
-      - name: Build shared Kotlin modules
-        basedOnDependencyAnalysis: false
-        script: |
-          set -eu
-          cd "$SRCROOT/.."
-          export JAVA_HOME="${JAVA_HOME:-$(/usr/libexec/java_home -v 17)}"
-          export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
-          if [ "$PLATFORM_NAME" = iphonesimulator ]; then TARGET=IosSimulatorArm64; else TARGET=IosArm64; fi
-          ./gradlew ":shared:scheduler:link${CONFIGURATION}Framework${TARGET}"
+    dependencies:
+      - target: SharedModules
+      - target: DaylightWidgets
+        embed: true
+      - target: DaylightShare
+        embed: true
+  DaylightWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Widgets
+        excludes: [Info.plist]
+      - path: Surfaces
+      - path: Daylight/Fonts
+        includes: ["*.ttf"]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: "$(DAYLIGHT_ID).widgets"
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DAYLIGHT_WIDGET"
+        INFOPLIST_FILE: Widgets/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Extensions.entitlements
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+        OTHER_LDFLAGS: "$(inherited) -framework DaylightShared -lsqlite3"
+    dependencies:
+      - target: SharedModules
+  DaylightShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Share
+        excludes: [Info.plist]
+      - path: Daylight/Design.swift
+      - path: Surfaces/SharePayload.swift
+      - path: Surfaces/SurfaceReminders.swift
+      - path: Daylight/Fonts
+        includes: ["*.ttf"]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: "$(DAYLIGHT_ID).share"
+        INFOPLIST_FILE: Share/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Extensions.entitlements
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+        OTHER_LDFLAGS: "$(inherited) -framework DaylightShared -lsqlite3"
+    dependencies:
+      - target: SharedModules
   DaylightTests:
     type: bundle.unit-test
     platform: iOS
@@ -80,3 +118,16 @@ schemes:
       targets:
         - DaylightTests
         - DaylightUITests
+aggregateTargets:
+  SharedModules:
+    targets: []
+    buildScripts:
+      - name: Build shared Kotlin modules
+        basedOnDependencyAnalysis: false
+        script: |
+          set -eu
+          cd "$SRCROOT/.."
+          export JAVA_HOME="${JAVA_HOME:-$(/usr/libexec/java_home -v 17)}"
+          export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
+          if [ "$PLATFORM_NAME" = iphonesimulator ]; then TARGET=IosSimulatorArm64; else TARGET=IosArm64; fi
+          ./gradlew ":shared:scheduler:link${CONFIGURATION}Framework${TARGET}"

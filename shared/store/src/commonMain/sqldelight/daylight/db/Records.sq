@@ -64,3 +64,12 @@ DELETE FROM operation WHERE undone = 1;
 
 compact:
 DELETE FROM operation WHERE created <= ?;
+
+clearUndo:
+DELETE FROM operation;
+
+clearLibrary:
+DELETE FROM entity;
+
+clearTagIndex:
+DELETE FROM task_tag;

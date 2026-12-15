@@ -67,6 +67,13 @@ class DaylightStore internal constructor(internal val db: DaylightDatabase, inte
         codec.encodeToString(listOf(due.count { it.id in recorded }, due.size))
     }
 
+    fun exportBackup(includePrivate: Boolean, appVersion: String): String =
+        makeBackup(includePrivate, unlocked.value, appVersion)
+
+    fun inspectBackup(data: String): String = readBackup(data, replace = false, confirmed = false)
+
+    fun restoreBackup(data: String, confirmed: Boolean): String = readBackup(data, replace = true, confirmed = confirmed)
+
     fun snapshot(): String = db.transactionWithResult {
         val history = queries.historyFlags(env.now().toEpochMilliseconds() - 30 * DAY).executeAsList()
         codec.encodeToString(State(readRows()).snapshot(env, unlocked.value,

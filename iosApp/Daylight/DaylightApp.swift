@@ -1,6 +1,7 @@
 import SwiftUI
 
 @main struct DaylightApp: App {
+    @UIApplicationDelegateAdaptor(DaylightDelegate.self) private var delegate
     @State private var model: Planner
     init() {
         let files = FileManager.default
@@ -13,6 +14,15 @@ import SwiftUI
         let planner = Planner(path:folder.appending(path:name).path)
         _model = State(initialValue:planner)
         planner.reminders.connect(planner)
+        planner.publishesSystemData = name == "Daylight.sqlite" && ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
+        SurfaceBridge.databasePath = folder.appending(path:name).path
+        SurfaceBridge.open = { [weak planner] url in planner?.openSurface(url) }
+        SurfaceBridge.didMutate = { [weak planner] in
+            guard let planner else { return }
+            planner.reload()
+            planner.updateSurfaces()
+            await planner.reminders.refresh()
+        }
     }
     var body: some Scene {
         WindowGroup { RootScreen().environment(model).preferredColorScheme(model.theme) }
@@ -24,7 +34,9 @@ extension UIWindow {
         else { super.motionEnded(motion,with:event) }
     }
 }
-extension Notification.Name { static let daylightShake = Notification.Name("Daylight.shake") }
+extension Notification.Name {
+    static let daylightShake = Notification.Name("Daylight.shake")
+}
 
 struct RootScreen: View {
     @Environment(Planner.self) var model
@@ -48,6 +60,7 @@ struct RootScreen: View {
                     case .folder(let id): FolderScreen(id:id)
                     case .item(let id): DetailScreen(id:id)
                     case .settings: PreferencesScreen()
+                    case .backup: BackupScreen()
                     case .notifications: NotificationSettings()
                     case .healthAccess: HealthAccessScreen()
                     case .memory: MemoryScreen()
@@ -101,8 +114,9 @@ struct RootScreen: View {
         .onChange(of:model.lock.isUnlocked) { model.syncPrivacy() }
         .onChange(of:phase,initial:true) {
             model.lock.sceneChanged(phase,delaySeconds:model.state.settings.lockDelay)
-            if phase == .active { model.reload(); model.reminders.requestRefresh() }
+            if phase == .active { model.reload(); model.reminders.requestRefresh(); model.updateSurfaces(); model.pendingRoutes() }
         }
+        .modifier(SystemActions())
         .privacyShield(phase)
         .onReceive(NotificationCenter.default.publisher(for:.daylightShake)) { _ in
             if model.state.canUndo && model.modal == nil { model.send("undo") }
@@ -132,6 +146,7 @@ struct HistoryButtons: View {
     }
 }
 struct BottomBar: View {
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(Planner.self) var model
     var body: some View {
         VStack(spacing:0) {
@@ -142,6 +157,15 @@ struct BottomBar: View {
                     .background(Color.toast,in:Capsule()).padding(.horizontal,20).padding(.bottom,6)
             }
             if model.selecting { BatchBar() }
+            else if showCapture && sizeClass == .regular {
+                HStack {
+                    Spacer()
+                    Button { model.capture() } label: {
+                        Label("Capture",systemImage:"plus").font(.bodyText(16,bold:true)).foregroundStyle(.white)
+                            .padding(.horizontal,24).frame(minHeight:50).background(Color.action,in:Capsule())
+                    }.accessibilityIdentifier("Capture")
+                }.padding(.horizontal,20).padding(.vertical,14)
+            }
             else if showCapture {
                 HStack {
                     Button { model.capture() } label: {
@@ -167,7 +191,7 @@ struct BottomBar: View {
                                 .foregroundStyle(active ? Color.blueInk : Color.muted).frame(maxWidth:.infinity).contentShape(Rectangle())
                         }.accessibilityIdentifier(tab.rawValue).accessibilityAddTraits(active ? .isSelected : [])
                     }
-                }.padding(.vertical,6).overlay(alignment:.top) { Divider() }
+                }.frame(maxWidth:sizeClass == .regular ? 420 : .infinity).padding(.vertical,6).frame(maxWidth:.infinity).overlay(alignment:.top) { Divider() }
             }
         }.background(Color.paper)
     }
@@ -178,7 +202,7 @@ struct BottomBar: View {
     }
     var showTabs: Bool {
         switch model.path.last {
-        case .notifications, .healthAccess, .settings, .trash, .archive, .item, .capacity, .memory: false
+        case .notifications, .healthAccess, .backup, .settings, .trash, .archive, .item, .capacity, .memory: false
         default: true
         }
     }

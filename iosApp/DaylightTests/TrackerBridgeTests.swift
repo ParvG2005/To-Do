@@ -10,7 +10,6 @@ struct TrackerBridgeTests {
     private func withPlanner(_ test: (Planner) throws -> Void) throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
         let model = Planner(path: folder.appending(path: "trackers.sqlite").path)
         try test(model)
     }

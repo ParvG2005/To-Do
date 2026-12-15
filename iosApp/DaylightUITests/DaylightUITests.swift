@@ -93,4 +93,61 @@ final class DaylightUITests: XCTestCase {
         tap(app.buttons["Track"])
         XCTAssertTrue(log.waitForExistence(timeout:5))
     }
+
+    @MainActor
+    func testBackupNavigation() {
+        let app = start()
+        tap(app.buttons["Settings"])
+        let data = app.buttons["Export and restore"]
+        XCTAssertTrue(data.waitForExistence(timeout:6))
+        if !data.isHittable { app.swipeUp() }
+        tap(data)
+        XCTAssertTrue(app.buttons["Export all data"].waitForExistence(timeout:6))
+        XCTAssertTrue(app.buttons["Restore from file…"].exists)
+        XCTAssertTrue(app.switches.firstMatch.exists)
+        XCTAssertEqual(app.switches.firstMatch.value as? String,"0")
+        tap(app.buttons["Export all data"])
+        let cancel = app.descendants(matching:.any)["Cancel"].firstMatch
+        XCTAssertTrue(cancel.waitForExistence(timeout:10),app.debugDescription)
+        cancel.tap()
+        tap(app.buttons["Restore from file…"])
+        XCTAssertTrue(cancel.waitForExistence(timeout:10),app.debugDescription)
+        cancel.tap()
+        XCTAssertTrue(app.buttons["Export all data"].waitForExistence(timeout:6))
+    }
+
+    @MainActor
+    func testHardwareKeyboard() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad,"iPad hardware keyboard test")
+        let app = start()
+        app.typeKey("2",modifierFlags:.command)
+        XCTAssertTrue(app.staticTexts["Inbox zero"].waitForExistence(timeout:6))
+        app.typeKey("3",modifierFlags:.command)
+        XCTAssertTrue(app.staticTexts["Your lists"].waitForExistence(timeout:6))
+        app.typeKey("4",modifierFlags:.command)
+        XCTAssertTrue(app.segmentedControls.buttons["Week"].firstMatch.waitForExistence(timeout:6))
+        app.typeKey("5",modifierFlags:.command)
+        XCTAssertTrue(app.buttons["New tracker"].waitForExistence(timeout:6))
+        app.typeKey("1",modifierFlags:.command)
+        XCTAssertTrue(app.buttons["FirstCapture"].waitForExistence(timeout:6))
+        app.typeKey("f",modifierFlags:.command)
+        XCTAssertTrue(app.textFields["TaskSearch"].waitForExistence(timeout:6))
+        tap(app.buttons["Cancel"])
+        app.typeKey("n",modifierFlags:.command)
+        let title = app.descendants(matching:.any)["TaskTitle"].firstMatch
+        tap(title)
+        title.typeText("Pack bag today")
+        tap(app.buttons["Add"])
+        tap(app.buttons.matching(NSPredicate(format:"label BEGINSWITH %@", "Pack bag")).firstMatch)
+        XCTAssertTrue(app.buttons["Complete"].waitForExistence(timeout:6))
+        // Send a line feed. The simulator maps XCUIKeyboardKey.return to a control sequence.
+        app.typeKey("\n",modifierFlags:.command)
+        XCTAssertTrue(app.buttons["Reopen"].waitForExistence(timeout:6),app.debugDescription)
+        app.typeKey("1",modifierFlags:.command)
+        XCTAssertTrue(app.buttons["Reopen Pack bag"].waitForExistence(timeout:6))
+        app.typeKey("z",modifierFlags:.command)
+        XCTAssertTrue(app.buttons["Complete Pack bag"].waitForExistence(timeout:6))
+        app.typeKey("z",modifierFlags:[.command,.shift])
+        XCTAssertTrue(app.buttons["Reopen Pack bag"].waitForExistence(timeout:6))
+    }
 }

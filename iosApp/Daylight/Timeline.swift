@@ -2,13 +2,27 @@ import SwiftUI
 
 struct DayContent: View {
     @Environment(Planner.self) var model
+    @Environment(\.horizontalSizeClass) private var sizeClass
     let day:PlanDay
     var today = false
+    var overdue = [PlanEvent]()
     var body: some View {
         let strip = day.events.filter { $0.start.time == nil || $0.kind == "deadline" }
             .filter { !(today && !$0.done && $0.kind == "deadline" && $0.start.overdue(at:model.now)) }
         let timed = day.events.filter { $0.start.time != nil && $0.kind != "deadline" }
-        if !strip.isEmpty {
+        let wide = today && sizeClass == .regular
+        let rows = wide ? overdue + strip : strip
+        if wide && !rows.isEmpty {
+            VStack(spacing:10) {
+                HStack { Text("Due today"); Spacer(); Text("\(rows.count)") }.sectionLabel()
+                VStack(spacing:0) {
+                    ForEach(rows) { event in
+                        EventRow(event:event,wide:true)
+                        if event.id != rows.last?.id { Divider() }
+                    }
+                }.surface()
+            }
+        } else if !strip.isEmpty {
             Text("All day & due · \(strip.count)").sectionLabel()
             VStack(spacing:0) {
                 ForEach(strip) { event in EventRow(event:event) }
@@ -22,6 +36,7 @@ struct DayContent: View {
         }
         if today { TrackerCheckIns() }
         if !timed.isEmpty || !today {
+            if wide { Text("Schedule").sectionLabel() }
             Timeline(day:day,events:timed)
         }
     }
@@ -31,6 +46,7 @@ struct EventRow: View {
     @Environment(Planner.self) var model
     var event: PlanEvent
     var compact = false
+    var wide = false
     @State private var deleting = false
     @State private var offset:CGFloat = 0
     var body: some View {
@@ -41,19 +57,35 @@ struct EventRow: View {
                         .foregroundStyle(event.done ? Color.moss : Color.muted).frame(width:40,height:44)
                 }.accessibilityLabel((event.done ? "Reopen " : "Complete ") + task.title)
                 Button { model.path.append(.item(task.id)) } label: {
-                    VStack(alignment:.leading,spacing:2) {
-                        Text(task.title).font(.bodyText(compact ? 14 : 16,bold:compact)).foregroundStyle(Color.ink).strikethrough(event.done).lineLimit(compact ? 1 : 3)
-                        HStack(spacing:4) {
-                            if event.kind == "deadline" { Image(systemName:"flag") }
-                            if event.occurrenceId != nil { Image(systemName:"repeat").foregroundStyle(Color.plum) }
-                            if event.missed > 0 { Text("\(event.missed) missed").foregroundStyle(Color.signal) }
-                            if !event.blockedBy.isEmpty { Label("\(event.blockedBy.count)",systemImage:"link") }
-                            if event.overlap { Text("Overlap").foregroundStyle(Color.signal) }
-                            if compact { Text(event.start.localDate.label(model.state.settings.timeFormat == "24" ? "HH:mm" : "h:mm a")) }
-                            else { Text(event.start.label(model.now,model.state.settings.timeFormat)) }
-                            if event.minutes > 0 { Text("· \(event.minutes.durationLabel)") }
-                        }.font(.bodyText(12)).lineLimit(1).foregroundStyle(Color.muted)
-                    }.frame(maxWidth:.infinity,minHeight:44,alignment:.leading).contentShape(Rectangle())
+                    if wide {
+                        HStack {
+                            Text(task.title).font(.bodyText(17)).foregroundStyle(event.done ? Color.muted : Color.ink).strikethrough(event.done)
+                            if !event.blockedBy.isEmpty { Image(systemName:"link").foregroundStyle(Color.muted) }
+                            Spacer()
+                            if !event.done && event.start.overdue(at:model.now) {
+                                Text("Overdue · " + event.start.localDate.label("EEE")).font(.bodyText(13,bold:true)).foregroundStyle(Color.signal)
+                                    .padding(.horizontal,10).padding(.vertical,5).background(Color.signal.opacity(0.09),in:Capsule())
+                            } else if event.start.time != nil {
+                                Text(event.start.label(model.now,model.state.settings.timeFormat)).font(.bodyText(14)).foregroundStyle(Color.muted)
+                            } else if let folder = model.state.folder(task.listId) {
+                                Text(folder.name).chip()
+                            } else { Text("All day").font(.bodyText(14)).foregroundStyle(Color.muted) }
+                        }.padding(.trailing,8).frame(maxWidth:.infinity,minHeight:44,alignment:.leading).contentShape(Rectangle())
+                    } else {
+                        VStack(alignment:.leading,spacing:2) {
+                            Text(task.title).font(.bodyText(compact ? 14 : 16,bold:compact)).foregroundStyle(Color.ink).strikethrough(event.done).lineLimit(compact ? 1 : 3)
+                            HStack(spacing:4) {
+                                if event.kind == "deadline" { Image(systemName:"flag") }
+                                if event.occurrenceId != nil { Image(systemName:"repeat").foregroundStyle(Color.plum) }
+                                if event.missed > 0 { Text("\(event.missed) missed").foregroundStyle(Color.signal) }
+                                if !event.blockedBy.isEmpty { Label("\(event.blockedBy.count)",systemImage:"link") }
+                                if event.overlap { Text("Overlap").foregroundStyle(Color.signal) }
+                                if compact { Text(event.start.localDate.label(model.state.settings.timeFormat == "24" ? "HH:mm" : "h:mm a")) }
+                                else { Text(event.start.label(model.now,model.state.settings.timeFormat)) }
+                                if event.minutes > 0 { Text("· \(event.minutes.durationLabel)") }
+                            }.font(.bodyText(12)).lineLimit(1).foregroundStyle(Color.muted)
+                        }.frame(maxWidth:.infinity,minHeight:44,alignment:.leading).contentShape(Rectangle())
+                    }
                 }
                 if event.occurrenceId != nil || event.block != nil {
                     Menu { actions } label: { Image(systemName:"ellipsis").frame(width:38,height:44) }.accessibilityLabel("Options for \(task.title)")

@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct TodayScreen: View {
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(Planner.self) var model
     @State private var expanded = true
     var body: some View {
@@ -10,30 +11,39 @@ struct TodayScreen: View {
         ScrollView {
             VStack(alignment:.leading,spacing:22) {
                 HStack(alignment:.top) {
-                    VStack(alignment:.leading,spacing:4) {
-                        Text(model.now.label("EEEE")).sectionLabel()
-                        Text(model.now.label("d MMMM"))
-                            .font(.head()).tracking(-0.6).fixedSize(horizontal:false,vertical:true)
-                        Text("\(report.minutes.durationLabel) planned · \(report.deadlines) due").font(.bodyText(14)).foregroundStyle(Color.muted)
+                    if sizeClass == .regular {
+                        VStack(alignment:.leading,spacing:6) {
+                            Text("Today").font(.head(34))
+                            Text(model.now.label("EEE d MMM")).font(.bodyText(15)).foregroundStyle(Color.muted)
+                        }
+                        Spacer()
+                        Button { model.capture() } label: { Text("⌘N  New task").chip() }
+                    } else {
+                        VStack(alignment:.leading,spacing:4) {
+                            Text(model.now.label("EEEE")).sectionLabel()
+                            Text(model.now.label("d MMMM"))
+                                .font(.head()).tracking(-0.6).fixedSize(horizontal:false,vertical:true)
+                            Text("\(report.minutes.durationLabel) planned · \(report.deadlines) due").font(.bodyText(14)).foregroundStyle(Color.muted)
+                        }
+                        Spacer()
                     }
-                    Spacer()
                     Menu { HistoryButtons() } label: { Image(systemName:"ellipsis").frame(width:44,height:44) }.accessibilityLabel("More")
                     Button { model.path.append(.settings) } label: { Image(systemName:"gearshape").font(.title3).frame(width:44,height:44) }.accessibilityLabel("Settings")
                 }.foregroundStyle(Color.ink)
-                if !late.isEmpty {
+                if sizeClass != .regular && !late.isEmpty {
                     Button { expanded.toggle() } label: {
                         HStack { Text("Overdue · \(late.count)"); Spacer(); Image(systemName:expanded ? "chevron.up":"chevron.down") }
                             .font(.bodyText(13,bold:true)).textCase(.uppercase).foregroundStyle(Color.signal)
                     }
                     if expanded { ForEach(late) { EventRow(event:$0).surface() } }
                 }
-                if let day { DayContent(day:day,today:true) }
+                if let day { DayContent(day:day,today:true,overdue:late) }
                 UnscheduledTray(ids:report.unscheduled)
                 if day?.events.isEmpty != false && late.isEmpty && (day?.privateCount ?? 0) == 0 && report.unscheduled.isEmpty && !model.state.tracking.progress.contains(where:{ $0.due }) {
                     VStack(spacing:16) {
                         Image(systemName:"sunrise").font(.system(size:32)).foregroundStyle(Color.blueInk).frame(width:64,height:64).background(Color.wash,in:Circle())
                         Text("A clear day").font(.head(24))
-                        Text("Capture anything. It stays on this iPhone — no account, no sign-up.")
+                        Text(sizeClass == .regular ? "Capture anything. It stays on this device — no account, no sign-up." : "Capture anything. It stays on this iPhone — no account, no sign-up.")
                             .multilineTextAlignment(.center).foregroundStyle(Color.muted).lineSpacing(3)
                         Button { model.capture() } label: {
                             Label(model.state.tasks.isEmpty ? "Capture your first task" : "Capture a task",systemImage:"plus").fullButton()

@@ -11,3 +11,6 @@ INSERT OR REPLACE INTO health_import(trackerId, throughMillis) VALUES (?, ?);
 
 clear:
 DELETE FROM health_import WHERE trackerId = ?;
+
+clearCursors:
+DELETE FROM health_import;

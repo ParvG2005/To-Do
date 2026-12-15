@@ -117,7 +117,7 @@ struct LibraryState: Decodable {
 }
 enum Page: Hashable {
     case tracker(String), trackExcuses(String)
-    case notifications, healthAccess
+    case notifications, healthAccess, backup
     case folder(String), item(String), settings, trash, search, templates, archive, memory, capacity
 }
 enum Modal: Identifiable {
@@ -132,6 +132,8 @@ enum SectionTab: String, CaseIterable { case today = "Today", inbox = "Inbox", l
 
 @Observable @MainActor final class Planner {
     let store: DaylightStore
+    let searchPublisher = SearchPublisher()
+    var publishesSystemData = false
     let reminders = ReminderService()
     private let clock: () -> Date
     var now: Date
@@ -163,7 +165,14 @@ enum SectionTab: String, CaseIterable { case today = "Today", inbox = "Inbox", l
         catch { self.error = "Unable to read your lists. " + error.localizedDescription }
     }
     func listen() async {
-        for await _ in store.observe() { reload(); reminders.requestRefresh() }
+        for await json in store.observe() {
+            if let current = try? JSONDecoder().decode(LibraryState.self,from:Data(json.utf8)), current.unlocked == lock.isUnlocked {
+                state = current
+                now = clock()
+            } else { reload() }
+            reminders.requestRefresh()
+            updateSurfaces()
+        }
     }
     func parse(_ value: String, list:String? = nil) -> CaptureResult {
         (try? JSONDecoder().decode(CaptureResult.self, from: Data(store.parseInList(text:value,listId:list).utf8))) ??

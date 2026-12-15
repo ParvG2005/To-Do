@@ -12,7 +12,7 @@ final class DaylightSnapshots: XCTestCase {
         case planDay, planWeek, planMonth, planCustom, memory, capacity, repeatEditor, scheduling
         case permissionPrimer, reminderSettings, alertCoverage, alertEditor
         case firstLaunch, today, inbox, bulk, lists, folder, detail, privateLock, search
-        case templates, archived, deleted, settings, capture, newList, editTask, undo
+        case templates, archived, deleted, settings, backup, capture, newList, editTask, undo
     }
 
     @MainActor
@@ -82,6 +82,7 @@ final class DaylightSnapshots: XCTestCase {
         case .archived: planner.path = [.archive]
         case .deleted: planner.path = [.trash]
         case .settings: planner.path = [.settings]
+        case .backup: planner.path = [.settings, .backup]
         case .permissionPrimer: planner.reminders.permission = .notDetermined
         case .reminderSettings, .alertCoverage, .alertEditor:
             planner.path = [.settings, .notifications]
@@ -132,6 +133,7 @@ final class DaylightSnapshots: XCTestCase {
         case .archived: ArchiveScreen()
         case .deleted: TrashScreen()
         case .settings: PreferencesScreen()
+        case .backup: BackupScreen()
         case .permissionPrimer: NotificationPrimer()
         case .reminderSettings: NotificationSettings()
         case .alertCoverage:
@@ -150,7 +152,6 @@ final class DaylightSnapshots: XCTestCase {
         let date = try XCTUnwrap(Dates.format("yyyy-MM-dd HH:mm").date(from: "2026-12-15 10:00"))
         let workspace = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: workspace) }
         let model = Planner(path: workspace.appendingPathComponent("snapshots.sqlite").path, clock: { date })
         let populated = Planner(path:workspace.appendingPathComponent("populated.sqlite").path,clock:{date})
         populated.store.setUnlocked(unlocked:true)

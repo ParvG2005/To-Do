@@ -8,3 +8,6 @@ SELECT payload FROM notification_state WHERE key = ?;
 
 store:
 INSERT OR REPLACE INTO notification_state(key, payload) VALUES (?, ?);
+
+clearDeviceRequests:
+DELETE FROM notification_state;

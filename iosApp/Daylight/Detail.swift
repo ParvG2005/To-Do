@@ -34,6 +34,7 @@ struct DetailScreen: View {
                         Button { model.toggle([id],complete:!item.done) } label: {
                             Image(systemName:item.done ? "checkmark.circle.fill":"circle").font(.title).foregroundStyle(item.done ? Color.moss:Color.blueInk).frame(width:44,height:44)
                         }.accessibilityLabel(item.done ? "Reopen":"Complete").disabled(model.isArchived)
+                            .background { TaskKeyResponder { model.keyboardComplete() } }
                         Text(item.title).font(.head(28)).strikethrough(item.done).padding(.top,4)
                     }
                     HStack {

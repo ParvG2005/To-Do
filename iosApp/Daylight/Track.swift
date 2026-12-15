@@ -119,6 +119,7 @@ private struct TrackerTile: View {
 }
 
 struct TrackerCheckIns: View {
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(Planner.self) var model
     var body: some View {
         let book = model.state.tracking
@@ -136,7 +137,7 @@ struct TrackerCheckIns: View {
                                         Text(t.name).font(.bodyText(15,bold:true))
                                         if !t.locked { Text(t.goal == nil ? "\(p.todayCount) today" : t.amount(p.total) + " / " + t.amount(t.goal?.target ?? 0)).font(.bodyText(13)).foregroundStyle(Color.muted) }
                                     }
-                                }.padding(12).surface().contentShape(Rectangle())
+                                }.padding(12).frame(minWidth:sizeClass == .regular ? 225 : nil,alignment:.leading).surface().contentShape(Rectangle())
                                     .onTapGesture { model.trackLog(t,quick:true) }
                                     .onLongPressGesture { model.trackLog(t) }
                                     .accessibilityElement(children:.combine).accessibilityAddTraits(.isButton)

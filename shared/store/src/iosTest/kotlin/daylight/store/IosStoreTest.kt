@@ -11,6 +11,9 @@ class IosStoreTest {
     }
     @Test fun trackerLifecycle() = scenario { checkTrackerLifecycle() }
     @Test fun trackerLinks() = scenario { checkTrackerLinks() }
+    @Test fun backupRoundTrip() = scenario { checkBackupRoundTrip() }
+    @Test fun backupPrivacy() = scenario { checkBackupPrivacy() }
+    @Test fun backupValidation() = scenario { checkBackupRejection() }
     @Test fun capture() = scenario { checkCapture() }
     @Test fun reminders() = scenario { checkReminders() }
     @Test fun notificationActions() = scenario { checkAlertActions() }
