@@ -16,6 +16,7 @@ class JvmStoreTest {
         } finally { driver.close() }
     }
 
+    @Test fun androidLedger() = scenario { checkAndroidLedger() }
     @Test fun trackerLifecycle() = scenario { checkTrackerLifecycle() }
     @Test fun trackerLinks() = scenario { checkTrackerLinks() }
     @Test fun backupRoundTrip() = scenario { checkBackupRoundTrip() }

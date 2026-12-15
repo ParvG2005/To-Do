@@ -1,0 +1,248 @@
+package com.parvg.daylight
+
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.ui.*
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.*
+import daylight.core.*
+import java.time.*
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.*
+import com.parvg.daylight.alerts.DaylightAlerts
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextAlign
+import com.parvg.daylight.track.TrackerCheckIns
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+@Composable fun TodayScreen(model:Planner,provided:Plan?=null) {
+    val date=model.today
+    val plan by produceState<Plan?>(provided,date,model.state,model.now.toEpochSecond()/60,provided) {
+        if(provided!=null){value=provided;return@produceState}
+        value=withContext(Dispatchers.Default){model.schedule(date)}
+    }
+    val minutes=plan?.minutes?:0
+    val duration=listOfNotNull((minutes/60).takeIf{it>0}?.let{"$it h"},(minutes%60).takeIf{it>0}?.let{"$it min"}).joinToString(" ")
+    Column {
+        Header("Today",subtitle=date.format(DateTimeFormatter.ofPattern("EEE d MMM"))+if(duration.isBlank())"" else " · $duration planned") {
+            Action(Icons.Rounded.Settings,"Settings"){model.open("settings")}
+            Menu(options=listOf<Pair<String,()->Unit>>("Search" to {model.open("search")},"Start from template" to {model.open("templates")})+model.history())
+        }
+        plan?.let { DayAgenda(model,date,it,true) }
+    }
+}
+
+@Composable fun DayAgenda(model:Planner,date:LocalDate,plan:Plan,today:Boolean=false) {
+    val day=plan.days.firstOrNull{it.date==date.toString()}?:return
+    val all=day.events.filter { !it.locked && (it.start.time==null || it.kind=="deadline") }
+    var expanded by rememberSaveable(date.toString()){mutableStateOf(true)}
+    val timed=day.events.filter { it.start.time!=null }
+    val unscheduled=plan.unscheduled.mapNotNull(model::item)
+    LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(start=20.dp,end=20.dp,bottom=16.dp)){
+        if(today && plan.overdue.isNotEmpty()){
+            item {
+                Row(Modifier.fillMaxWidth().heightIn(min=48.dp).clickable {expanded=!expanded},verticalAlignment=Alignment.CenterVertically) {
+                    Text("OVERDUE · ",style=type.labelMedium,color=colors.secondary)
+                    Text(plan.overdue.size.toString(),style=type.labelMedium,color=colors.error)
+                    Spacer(Modifier.weight(1f))
+                    Icon(if(expanded)Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,if(expanded)"Collapse overdue" else "Expand overdue",tint=colors.secondary)
+                }
+            }
+            if(expanded)items(plan.overdue) { event-> EventCard(model,event,true) }
+        }
+        if(all.isNotEmpty())item {
+            Section("All day")
+            LazyRow(horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically) {
+                items(all) { e->
+                val title=model.item(e.taskId)?.title?:"Private"
+                val d=if(e.kind=="deadline")title+" due"+(e.start.time?.let{" "+model.time(localStart(e,model,date).toString())}?:"") else title
+                Row(Modifier.heightIn(min=48.dp).clip(CircleShape).clickable{model.visit(e)},verticalAlignment=Alignment.CenterVertically){
+                    Row(Modifier.background(colors.surfaceVariant,CircleShape).padding(horizontal=12.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically){
+                        if(e.kind=="deadline" || e.occurrenceId!=null)Icon(if(e.kind=="deadline")Icons.Rounded.Flag else Icons.Rounded.Repeat,
+                            null,Modifier.padding(end=6.dp).size(16.dp),tint=if(e.kind=="deadline")colors.onSurface else plum)
+                        Text(d,style=type.labelLarge,textDecoration=if(e.done)TextDecoration.LineThrough else null)
+                    }
+                }
+            } }
+        }
+        if(today)item { TrackerCheckIns(model) }
+        if(plan.privateCount>0 && !model.state.unlocked) item {
+            Line(if(plan.privateCount==1)"1 private task" else plan.privateCount.toString()+" private tasks",null,Icons.Rounded.Lock){model.unlock()}
+        }
+        if(today && day.events.isEmpty() && plan.overdue.isEmpty()) item {
+            ClearDay(model,unscheduled.isEmpty())
+        } else item { Rail(model,date,timed) }
+        if(unscheduled.isNotEmpty()){
+            item { Section("Unscheduled · "+unscheduled.size) }
+            items(unscheduled,key={it.id}) { task->
+                Row(Modifier.fillMaxWidth().background(colors.surfaceVariant),verticalAlignment=Alignment.CenterVertically){
+                    Box(Modifier.weight(1f)){TaskRow(model,task,includeChildren=false)}
+                    Action(Icons.Rounded.MoreTime,"Schedule "+task.title){model.selectedDate=date;model.sheet("schedule/"+task.id)}
+                }
+            }
+        }
+    }
+}
+@Composable private fun ClearDay(model:Planner,first:Boolean){
+    val rail=Brush.verticalGradient(listOf(Color(0xff8295ff).copy(.28f),plum.copy(.18f)))
+    Box(Modifier.padding(top=16.dp,bottom=10.dp).fillMaxWidth(),contentAlignment=Alignment.Center){
+        Column(Modifier.fillMaxWidth()){
+            for(hour in 8..18)Row(Modifier.height(43.dp),verticalAlignment=Alignment.Top){
+                Text(model.time(LocalTime.of(hour,0).toString()),Modifier.width(44.dp),style=type.labelMedium,color=colors.secondary,textAlign=TextAlign.End)
+                HorizontalDivider(Modifier.padding(start=21.dp,top=7.dp),color=colors.outlineVariant)
+            }
+        }
+        Box(Modifier.matchParentSize().padding(start=49.dp,top=7.dp,bottom=22.dp)){
+            Spacer(Modifier.fillMaxHeight().width(7.dp).clip(CircleShape).background(rail))
+        }
+        if(model.now.hour in 8..18) Row(Modifier.align(Alignment.TopStart)
+            .padding(top=(((model.now.hour-8)*60+model.now.minute)*43/60).dp),verticalAlignment=Alignment.CenterVertically){
+            Text(model.time(model.now.toLocalTime().toString()),Modifier.background(fillBlue,CircleShape).padding(horizontal=6.dp,vertical=2.dp),style=type.labelSmall,color=Color.White)
+            HorizontalDivider(color=colors.primary)
+        }
+        Panel(Modifier.padding(start=65.dp,top=32.dp)){
+            Column(Modifier.fillMaxWidth().padding(horizontal=18.dp,vertical=24.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(12.dp)){
+                Icon(Icons.Rounded.WbTwilight,null,Modifier.background(colors.primaryContainer,CircleShape).padding(15.dp).size(32.dp),tint=colors.primary)
+                Text("A clear day",style=type.headlineMedium,textAlign=TextAlign.Center)
+                Text(if(first)"Capture anything. It stays on this device — no account, no sign-up." else
+                    "Choose something from Unscheduled to plan your day.",style=type.bodyLarge,color=colors.secondary,textAlign=TextAlign.Center)
+                Primary(if(first)"Capture your first task" else "New task"){model.sheet("capture")}
+                TextButton({model.open("templates")}){Text("Start from template")}
+            }
+        }
+    }
+}
+private fun Planner.visit(event:PlanEvent) {
+    if(event.locked)unlock() else {nextId=event.occurrenceId;open("task/"+event.taskId)}
+}
+
+@Composable private fun EventCard(model:Planner,e:PlanEvent,late:Boolean=false,compact:Boolean=false){
+    val t=model.item(e.taskId)
+    val accent=when {late->colors.error;e.done->colors.tertiary;e.locked->colors.secondary;e.kind=="occurrence"->plum;else->colors.primary}
+    val label=if(e.locked)"Private" else t?.title?:return
+    var menu by remember(e){mutableStateOf(false)}
+    val delivery by DaylightAlerts.state.collectAsState()
+    val off=delivery.loaded && (!delivery.allowed || t?.alerts?.any { a->
+        val channel=if(a.anchor=="deadline" && model.state.settings.alertDefaults.urgent)"urgent" else "task"
+        channel in delivery.blocked || a.id in delivery.beyond[t.id].orEmpty()
+    }==true)
+    val detail=when{
+        late->listOfNotNull(model.folder(t?.listId)?.name,"due "+model.due(e.start),if(e.missed>0)e.missed.toString()+" missed" else null).joinToString(" · ")
+        e.overlap->listOfNotNull(e.start.time?.let{model.time(localStart(e,model,LocalDate.MIN).toString())},"Overlap").joinToString(" · ")
+        off && !t?.alerts.isNullOrEmpty()->"Alerts off"
+        e.blockedBy.isNotEmpty()->"Blocked"
+        e.missed>0->e.missed.toString()+" missed"
+        (t?.total?:1)>1->t?.completed.toString()+" of "+t?.total
+        else->null
+    }
+    val occ=e.occurrenceId
+    fun skip(){ if(occ!=null)model.send(EditOccurrence(e.taskId,occ,"skipped"),"Occurrence skipped") }
+    val swipe=if(occ!=null && !e.done)Modifier.pointerInput(e){
+        var travel=0f
+        detectHorizontalDragGestures(onDragStart={travel=0f},onDragEnd={if(travel < -72.dp.toPx())skip()}){change,amount->travel+=amount;change.consume()}
+    } else Modifier
+    Box {
+    Row(Modifier.fillMaxWidth().then(swipe).padding(vertical=2.dp).clip(shape).background(colors.surface)
+        .border(1.dp,colors.outlineVariant,shape).combinedClickable(onClick={model.visit(e)},onLongClick={
+            if(e.locked)model.unlock() else menu=true
+        }).height(IntrinsicSize.Min),verticalAlignment=Alignment.CenterVertically) {
+        if(!late)Spacer(Modifier.fillMaxHeight().width(4.dp).background(accent))
+        if(e.locked)Icon(Icons.Rounded.Lock,null,Modifier.padding(12.dp),tint=accent)
+        else if(!compact)IconButton({model.toggle(listOf(e.taskId),!e.done,e.occurrenceId)}) {
+            Icon(when {e.done->Icons.Rounded.CheckCircle; e.blockedBy.isNotEmpty()->Icons.Rounded.Link;else->Icons.Rounded.RadioButtonUnchecked},
+                if(e.done)"Reopen $label" else "Complete $label",tint=if(e.done)accent else colors.secondary)
+        }
+        Column(Modifier.weight(1f).padding(start=if(compact)8.dp else 0.dp,top=10.dp,bottom=10.dp,end=4.dp)) {
+            Text(label,style=if(compact)type.titleSmall else type.titleMedium,textDecoration=if(e.done)TextDecoration.LineThrough else null,maxLines=2,overflow=TextOverflow.Ellipsis)
+            if(detail!=null)Text(detail,style=type.bodySmall,color=if(late||e.overlap)accent else colors.secondary)
+            if(t!=null && t.total>1)LinearProgressIndicator(progress={t.completed.toFloat()/t.total},modifier=Modifier.padding(top=5.dp).fillMaxWidth())
+        }
+        if(!compact && !late && (t?.repeatRule!=null || !t?.alerts.isNullOrEmpty()))Icon(if(t?.repeatRule!=null)Icons.Rounded.Repeat else if(off)Icons.Rounded.NotificationsOff else Icons.Rounded.Notifications,
+            null,Modifier.padding(end=10.dp).size(17.dp),tint=if(t?.repeatRule!=null)plum else colors.secondary)
+    }
+    DropdownMenu(menu,{menu=false},containerColor=colors.surface){
+        DropdownMenuItem({Text(if(e.done)"Reopen" else "Complete")},{menu=false;model.toggle(listOf(e.taskId),!e.done,occ)})
+        e.block?.let{block->DropdownMenuItem({Text("Edit time block")},{menu=false;model.sheet("schedule/"+e.taskId+"/"+block.id+"/"+occ.orEmpty())})}
+        if(occ!=null && !e.done){
+            DropdownMenuItem({Text("Skip this occurrence")},{menu=false;skip()})
+            DropdownMenuItem({Text("Postpone")},{menu=false;model.sheet("postpone/"+e.taskId+"/"+occ)})
+        }
+    }
+    }
+}
+private fun localStart(e:PlanEvent,model:Planner,date:LocalDate):LocalTime {
+    val local=e.start.epochMillis?.let{Instant.ofEpochMilli(it).atZone(model.now.zone)}
+    return if(local!=null && local.toLocalDate()<date) LocalTime.MIDNIGHT else local?.toLocalTime()?:LocalTime.parse(e.start.time!!)
+}
+
+@Composable private fun Rail(model:Planner,date:LocalDate,events:List<PlanEvent>) {
+    fun clock(e:PlanEvent)=localStart(e,model,date)
+    val now=model.now.takeIf{date==model.today}
+    val byHour=events.sortedBy(::clock).groupBy{clock(it).hour}
+    val first=minOf(8,byHour.keys.minOrNull()?:8,now?.hour?:8)
+    val last=maxOf(17,byHour.keys.maxOrNull()?:17,now?.hour?:17)
+    Box(Modifier.padding(vertical=14.dp)){
+        Box(Modifier.matchParentSize().padding(start=48.dp)){
+            Spacer(Modifier.width(7.dp).fillMaxHeight().clip(CircleShape).background(Brush.verticalGradient(
+                listOf(Color(0xff8194ff).copy(.30f),Color(0xff7388f6).copy(.16f),plum.copy(.23f)))))
+        }
+        Column {
+            for(hour in first..last) {
+                val hourTime=LocalTime.of(hour,0)
+                Box(Modifier.fillMaxWidth()){
+                Row(Modifier.fillMaxWidth().heightIn(min=54.dp)){
+                    Text(model.time(hourTime.toString()),Modifier.width(44.dp),textAlign=TextAlign.End,style=type.labelMedium,color=colors.secondary)
+                    Spacer(Modifier.width(20.dp))
+                    Column(Modifier.weight(1f).heightIn(min=54.dp).combinedClickable(onClick={
+                        model.selectedDate=date;model.selectedTime=hourTime.toString();model.sheet("captureDate")
+                    },onLongClick={model.selectedDate=date;model.selectedTime=hourTime.toString();model.sheet("captureDate")})) {
+                        HorizontalDivider(color=colors.outlineVariant)
+                        val group=byHour[hour].orEmpty()
+                        val sideBySide=group.size==2 && group.all{it.overlap && it.kind=="block"} && LocalDensity.current.fontScale<=1.3f
+                        if(sideBySide){
+                            Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                                group.forEach { e-> Box(Modifier.weight(1f).padding(top=(clock(e).minute*.45f).dp)){EventCard(model,e,compact=true)} }
+                            }
+                        } else group.forEach{e->
+                            if(group.size==1 && clock(e).minute>0)Spacer(Modifier.height((clock(e).minute*.9f).dp))
+                            if(clock(e).minute!=0 && e.kind!="deadline")Text(model.time(clock(e).toString()),style=type.labelSmall,color=colors.secondary)
+                            if(e.kind=="deadline") {
+                                Row(Modifier.heightIn(min=48.dp).clickable {model.visit(e)},verticalAlignment=Alignment.CenterVertically){
+                                    Row(Modifier.background(colors.onSurface,CircleShape).padding(horizontal=10.dp,vertical=5.dp),verticalAlignment=Alignment.CenterVertically){
+                                        Icon(Icons.Rounded.Flag,null,Modifier.size(14.dp),tint=colors.surface)
+                                        Text(" "+(model.item(e.taskId)?.title?:"Private")+" · "+model.time(clock(e).toString()),color=colors.surface,style=type.labelMedium)
+                                    }
+                                }
+                            } else EventCard(model,e)
+                        }
+                    }
+                }
+                if(now?.hour==hour)BoxWithConstraints(Modifier.matchParentSize()){
+                    Row(Modifier.offset(y=(maxHeight-18.dp)*(now.minute/60f)),verticalAlignment=Alignment.CenterVertically){
+                        Text(model.time(now.toLocalTime().toString()),Modifier.background(fillBlue,CircleShape).padding(horizontal=6.dp,vertical=2.dp),color=Color.White,style=type.labelSmall)
+                        HorizontalDivider(color=colors.primary.copy(alpha=.68f))
+                    }
+                }
+                }
+            }
+        }
+    }
+}

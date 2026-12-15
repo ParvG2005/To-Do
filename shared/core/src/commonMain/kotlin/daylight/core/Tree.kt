@@ -21,7 +21,7 @@ class Tree(private val tasks: Map<String, Task>) {
         val stack = mutableListOf(to)
         val seen = mutableSetOf<String>()
         while (stack.isNotEmpty()) {
-            val node = stack.removeLast()
+            val node = stack.removeAt(stack.lastIndex)
             require(node != from) { "Dependency cycle" }
             if (seen.add(node)) stack.addAll(bySource[node].orEmpty().map { it.to })
         }

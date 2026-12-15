@@ -83,7 +83,9 @@ import kotlinx.serialization.Serializable
 )
 @Serializable data class Plan(
     val days: List<DayPlan>, val minutes: Int, val capacity: Int, val recurringMinutes: Int, val commitments: Int,
-    val completed: Int, val deadlines: Int, val taskCount: Int, val unscheduled: List<String>, val overdue: List<PlanEvent>
+    val completed: Int, val deadlines: Int, val taskCount: Int, val unscheduled: List<String>, val overdue: List<PlanEvent>,
+    /** Distinct locked tasks across the range and unscheduled tray, with no task identities. */
+    val privateCount: Int = 0
 )
 
 fun LocalDate.weekday() = (dayOfWeek.ordinal + 1) % 7 + 1

@@ -1,0 +1,17 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="capture" android:shortcutShortLabel="@string/surface_new_task"
+        android:icon="@drawable/surface_add">
+        <intent android:action="android.intent.action.VIEW" android:data="daylight://capture"
+            android:targetPackage="com.parvg.daylight" android:targetClass="com.parvg.daylight.MainActivity"/>
+    </shortcut>
+    <shortcut android:shortcutId="search" android:shortcutShortLabel="@string/surface_search"
+        android:icon="@drawable/surface_search">
+        <intent android:action="android.intent.action.VIEW" android:data="daylight://search"
+            android:targetPackage="com.parvg.daylight" android:targetClass="com.parvg.daylight.MainActivity"/>
+    </shortcut>
+    <shortcut android:shortcutId="today" android:shortcutShortLabel="@string/surface_today"
+        android:icon="@drawable/surface_today">
+        <intent android:action="android.intent.action.VIEW" android:data="daylight://today"
+            android:targetPackage="com.parvg.daylight" android:targetClass="com.parvg.daylight.MainActivity"/>
+    </shortcut>
+</shortcuts>

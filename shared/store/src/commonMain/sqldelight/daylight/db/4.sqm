@@ -1,0 +1,6 @@
+CREATE TABLE android_alarm (
+    alertKey TEXT NOT NULL PRIMARY KEY,
+    fireAt INTEGER NOT NULL,
+    exact INTEGER NOT NULL CHECK (exact IN (0, 1)),
+    requestCode INTEGER NOT NULL UNIQUE
+);

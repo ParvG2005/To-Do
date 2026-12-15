@@ -71,6 +71,7 @@ class PlanningEngine(
         val completed = dates.associateWith { mutableSetOf<String>() }
         val commitments = mutableSetOf<String>()
         val unscheduled = mutableListOf<String>()
+        val privateUnscheduled = mutableSetOf<String>()
         val included = mutableSetOf<String>()
         val overdue = mutableListOf<PlanEvent>()
         val today = env.today()
@@ -78,9 +79,12 @@ class PlanningEngine(
         val lastMs = end.shift(1).atStartOfDayIn(zone).toEpochMilliseconds()
 
         for (task in tasks.values) {
-            if (!active(task) || listId != null && task.listId != listId || tag != null && tag !in task.tags) continue
-            if (tree.ancestors(task.id).any { tasks[it]?.repeatRule != null }) continue
+            if (!active(task)) continue
             val locked = !unlocked && lists[task.listId]?.isPrivate == true
+            // A guessed tag or a previously selected private list must not reveal membership.
+            if (locked && (listId != null || tag != null)) continue
+            if (listId != null && task.listId != listId || tag != null && tag !in task.tags) continue
+            if (tree.ancestors(task.id).any { tasks[it]?.repeatRule != null }) continue
             var hasBlock = false
             var inRange = false
             val recurring = task.repeatRule != null || task.versions.isNotEmpty()
@@ -170,7 +174,9 @@ class PlanningEngine(
                 add(null)
                 task.history.lastOrNull()?.takeIf { it.done }?.let { completion(task.id, it.at) }
             }
-            if (!locked && !hasBlock && !task.done && (inRange || task.deadline == null && !recurring)) unscheduled.add(task.id)
+            if (!hasBlock && !task.done && (inRange || task.deadline == null && !recurring)) {
+                if (locked) privateUnscheduled.add(task.id) else unscheduled.add(task.id)
+            }
         }
         val days = dates.map { date ->
             val events = slots.getValue(date).sortedBy { it.start.moment(zone) }.map { e ->
@@ -189,6 +195,6 @@ class PlanningEngine(
         }
         return Plan(days, days.sumOf { it.minutes }, days.sumOf { it.capacity }, days.sumOf { it.recurringMinutes },
             commitments.size, days.sumOf { it.completed }, days.sumOf { it.deadlines }, included.size, unscheduled,
-            overdue.sortedBy { it.start.moment(zone) })
+            overdue.sortedBy { it.start.moment(zone) }, hidden.values.flatMapTo(privateUnscheduled) { it }.size)
     }
 }

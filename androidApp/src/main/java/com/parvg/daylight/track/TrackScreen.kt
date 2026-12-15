@@ -1,0 +1,279 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
+package com.parvg.daylight.track
+
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.parvg.daylight.Planner
+import com.parvg.daylight.R
+import daylight.core.*
+import java.time.*
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.material.icons.automirrored.rounded.ShowChart
+
+internal fun Planner.openLog(t:Tracker,quick:Boolean=false) {
+    if (t.locked) unlock { sheet("trackLog/${t.id}") }
+    else if (quick && t.quickField != null) send(LogEntry(t.id,quick=true),"Entry logged")
+    else sheet("trackLog/${t.id}")
+}
+internal fun Planner.viewTracker(t:Tracker) {
+    if (t.locked) unlock { open("tracker/${t.id}") }
+    else open("tracker/${t.id}")
+}
+
+@Composable fun TrackScreen(model:Planner) {
+    val data = model.state.tracking ?: return
+    val items = data.activeItems
+    val recent = remember(data.entries,model.today) {
+        val day=model.today.toString()
+        data.entries.asSequence().filter { it.deletedAt==null && it.day==day }
+            .groupBy { it.trackerId }.mapValues { (_,logs) -> logs.maxBy { it.at } }
+    }
+    val columns = if (LocalDensity.current.fontScale > 1.45f) 1 else 2
+    var menu by remember { mutableStateOf(false) }
+    LazyColumn(Modifier.fillMaxSize().testTag("tracker-grid"),contentPadding=PaddingValues(start=20.dp,end=20.dp,top=8.dp,bottom=24.dp),
+        verticalArrangement=Arrangement.spacedBy(12.dp)) {
+        item {
+            Row(verticalAlignment=Alignment.CenterVertically) {
+                Text(stringResource(R.string.track_title),style=fonts.headlineMedium,modifier=Modifier.weight(1f))
+                Box {
+                    IconButton({menu=true}) { Icon(Icons.Rounded.MoreVert,stringResource(R.string.track_options)) }
+                    DropdownMenu(menu,{menu=false}) {
+                        DropdownMenuItem({Text(stringResource(R.string.track_new))},{menu=false;model.sheet("trackNew")})
+                        DropdownMenuItem({Text(stringResource(R.string.track_all_excused))},{menu=false;model.sheet("trackExcuse")})
+                        DropdownMenuItem({Text(stringResource(R.string.track_archive))},{menu=false;model.open("archive")})
+                        DropdownMenuItem({Text(stringResource(R.string.track_settings))},{menu=false;model.open("settings")})
+                        HorizontalDivider()
+                        DropdownMenuItem({Text(stringResource(R.string.track_undo))},{menu=false;model.send(Undo)},enabled=model.state.canUndo)
+                        DropdownMenuItem({Text(stringResource(R.string.track_redo))},{menu=false;model.send(Redo)},enabled=model.state.canRedo)
+                    }
+                }
+            }
+        }
+        if (items.isEmpty()) item {
+            TrackBox {
+                Column(Modifier.fillMaxWidth().padding(horizontal=22.dp,vertical=36.dp),
+                    horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(12.dp)) {
+                    Icon(Icons.AutoMirrored.Rounded.ShowChart,null,Modifier.size(60.dp).background(palette.primaryContainer,CircleShape)
+                        .padding(15.dp),tint=palette.primary)
+                    Text(stringResource(R.string.track_empty),style=fonts.headlineMedium,textAlign=TextAlign.Center)
+                    Text(stringResource(R.string.track_start),color=palette.secondary,textAlign=TextAlign.Center)
+                }
+            }
+        } else item { TrackSection(stringResource(R.string.track_today)) }
+        items(items.chunked(columns),key={row-> row.first().id}) { row ->
+            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min),horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                for (tracker in row) TrackerTile(model,tracker,data.stats(tracker.id),recent[tracker.id],Modifier.weight(1f).fillMaxHeight())
+                if (row.size < columns) Spacer(Modifier.weight(1f))
+            }
+        }
+        if (items.any { !it.locked }) item { WeeklyOverview(model,data) }
+        item {
+            OutlinedButton(onClick={model.sheet("trackNew")},modifier=Modifier.fillMaxWidth().heightIn(min=54.dp),shape=panelShape,
+                border=BorderStroke(1.dp,palette.outlineVariant)) {
+                Icon(Icons.Rounded.Add,null)
+                Text(stringResource(R.string.track_new))
+            }
+        }
+    }
+}
+
+@Composable private fun TrackerTile(model:Planner,t:Tracker,p:TrackProgress,latest:TrackEntry?,modifier:Modifier) {
+    val action = stringResource(R.string.track_log,t.name)
+    val detail = "View ${t.name} details"
+    TrackBox(modifier.testTag("tracker-tile/"+t.id).clip(panelShape).combinedClickable(
+        onClickLabel=if(t.locked) "Unlock" else action,
+        onClick={model.openLog(t,true)},onLongClickLabel=action,onLongClick={model.openLog(t)}
+    )) {
+        Column(Modifier.fillMaxWidth().heightIn(min=144.dp).padding(start=12.dp,end=4.dp,top=5.dp,bottom=12.dp),
+            verticalArrangement=Arrangement.SpaceBetween) {
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                Icon(t.glyph,null,tint=if(t.locked) palette.secondary else trackerColor(t.color))
+                Spacer(Modifier.weight(1f))
+                if (p.met && t.goal!=null && !t.locked) {
+                    Icon(Icons.Rounded.CheckCircle,"Goal met",Modifier.size(18.dp),tint=palette.tertiary)
+                } else if (t.quickField != null) {
+                    Text(if (t.quickField?.type=="count") "+1" else "Yes",color=palette.primary,style=fonts.labelLarge,
+                        modifier=Modifier.background(palette.primaryContainer,CircleShape).padding(horizontal=9.dp,vertical=4.dp))
+                }
+                IconButton({model.viewTracker(t)}) {
+                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight,detail,tint=palette.secondary)
+                }
+            }
+            val ring = t.goal!=null
+            val stack = LocalDensity.current.fontScale > 1.2f
+            if (stack && ring) ProgressRing(t,p,34,false)
+            Row(Modifier.fillMaxWidth().padding(end=8.dp,top=10.dp),verticalAlignment=Alignment.CenterVertically,
+                horizontalArrangement=Arrangement.spacedBy(9.dp)) {
+                if (!stack && ring) ProgressRing(t,p,40)
+                Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)) {
+                    Text(t.name,style=fonts.titleMedium)
+                    if (!t.locked) {
+                        Hint(t.ratio(p))
+                        if(latest!=null && t.quickField==null) {
+                            Text(t.summary(model,latest.values),maxLines=2,
+                                overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                color=palette.secondary,style=fonts.bodySmall)
+                        }
+                        if (p.streak>0 && t.goal?.period!="custom") Hint("${p.streak} ${t.goal?.period}"+if(p.streak==1) " streak" else "s in a row")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable private fun WeeklyOverview(model:Planner,data:TrackData) {
+    val start = model.now.toLocalDate().beginningOfWeek(model)
+    val counts = remember(data.entries,start) { data.entries.filter { it.deletedAt==null && it.day>=start.toString() }
+        .groupBy { it.trackerId }.mapValues { (_,entries)->entries.groupBy { it.day } } }
+    TrackSection(stringResource(R.string.track_week))
+    Spacer(Modifier.height(10.dp))
+    TrackBox {
+        data.activeItems.filterNot { it.locked }.forEachIndexed { index,t ->
+            if(index>0) HorizontalDivider(color=palette.outlineVariant)
+            val entries = counts[t.id].orEmpty()
+            val p = data.stats(t.id)
+            TrackLine(t.name,if(t.goal?.period=="week") t.ratio(p) else "${entries.size} of 7 days logged",Modifier.clickable { model.viewTracker(t) }) {
+                Row(horizontalArrangement=Arrangement.spacedBy(4.dp)) {
+                    repeat(7) { i ->
+                        val key = start.plusDays(i.toLong()).toString()
+                        val recorded = entries.containsKey(key)
+                        Box(Modifier.size(9.dp).background(if(recorded) trackerColor(t.color) else palette.surfaceVariant,CircleShape))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable fun TrackerCheckIns(model:Planner) {
+    val data = model.state.tracking ?: return
+    val due = data.activeItems.filter { data.stats(it.id).due }
+    if (due.isEmpty()) return
+    Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+        TrackSection(stringResource(R.string.track_checkins))
+        Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            for (t in due) {
+                val p = data.stats(t.id)
+                Row(Modifier.heightIn(min=48.dp).clip(CircleShape)
+                    .combinedClickable(onClick={ model.openLog(t,true) },onLongClick={ model.openLog(t) })
+                    .background(palette.surface).border(1.dp,palette.outlineVariant,CircleShape)
+                    .padding(horizontal=12.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically,
+                    horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                    if(t.locked) Icon(Icons.Rounded.Lock,null,Modifier.size(18.dp))
+                    else if(t.goal!=null) ProgressRing(t,p,21,false)
+                    Text(t.name,style=fonts.labelLarge)
+                    if (!t.locked) Hint(t.goal?.let { "${t.amount(p.total)}/${t.amount(it.target)}" } ?: p.todayCount.toString())
+                }
+            }
+        }
+        due.filter { !it.locked && it.starterKind=="medication" }.forEach { t -> DoseRows(model,t,data.stats(t.id)) }
+    }
+}
+
+@Composable internal fun DoseRows(model:Planner,t:Tracker,p:TrackProgress) {
+    if (p.doses.isEmpty()) return
+    TrackBox {
+        p.doses.forEach { dose ->
+            TrackLine(t.name,model.clock(dose.time)) {
+                for (taken in listOf(true,false)) {
+                    TrackChip(stringResource(if(taken) R.string.track_taken else R.string.track_skipped),dose.taken==taken) {
+                        val inputs=t.fields.filterNot { it.hidden || it.type=="derived" }.mapNotNull { f->
+                            when(f.role) {
+                                "medicationTaken" -> TrackValue(f.id,taken.toString())
+                                "scheduledTime" -> TrackValue(f.id,dose.time)
+                                else -> f.defaultValue?.let { TrackValue(f.id,it) }
+                            }
+                        }
+                        if (runCatching { TrackMath.values(t,inputs) }.isFailure) {
+                            model.sheet("trackLog/${t.id}/${dose.occurrenceId}/${dose.alertId}/$taken")
+                        } else model.send(LogEntry(t.id,inputs,occurrenceId=dose.occurrenceId,alertId=dose.alertId),"Dose logged")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable fun TrackLinkEditor(model:Planner,taskId:String) {
+    val book = model.state.tracking ?: return
+    val link = book.links.find { it.taskId==taskId }
+    val linked = book.trackers.find { it.id==link?.trackerId }
+    var picking by remember { mutableStateOf(false) }
+    TrackSection("Tracker")
+    TrackBox {
+        TrackLine(when {
+            linked==null -> "Link a tracker"
+            linked.locked -> "Private tracker"
+            !linked.active -> "${linked.name} · Unavailable"
+            else -> linked.name
+        }, if(linked?.active==true && !linked.locked) linked.summary(model,link?.values.orEmpty()) else null,
+            Modifier.clickable {
+                when {
+                    linked==null -> picking = true
+                    linked.locked -> model.unlock()
+                    linked.active -> model.sheet("trackLog/${linked.id}")
+                    else -> picking = true
+                }
+            }) {
+            Box {
+                IconButton({picking=true}) { Icon(Icons.Rounded.MoreVert,"Linked tracker options") }
+                DropdownMenu(picking,{picking=false}) {
+                    if(linked!=null) DropdownMenuItem({Text("Unlink")},{
+                        picking=false
+                        if (linked.locked) model.unlock { model.send(LinkTracker(taskId),"Tracker unlinked") }
+                        else model.send(LinkTracker(taskId),"Tracker unlinked")
+                    })
+                    book.activeItems.forEach { t ->
+                        DropdownMenuItem({Text(t.name)},{
+                            picking=false
+                            if(t.locked) model.unlock { model.sheet("trackLink/${t.id}/$taskId") }
+                            else model.sheet("trackLink/${t.id}/$taskId")
+                        })
+                    }
+                    if(book.activeItems.isEmpty()) DropdownMenuItem({Text(stringResource(R.string.track_new))},{
+                        picking=false;model.sheet("trackNew")
+                    })
+                }
+            }
+        }
+    }
+}
+
+@Composable fun ArchivedTrackers(model:Planner) {
+    val trackers = model.state.tracking?.trackers.orEmpty().filter { it.archived && it.deletedAt==null }
+    if(trackers.isEmpty()) return
+    TrackSection("Trackers")
+    TrackBox {
+        trackers.forEach { t ->
+            TrackLine(t.name) {
+                if (t.locked) TextButton({model.unlock()}) { Text(stringResource(R.string.track_unlock)) }
+                else TextButton({model.send(SaveTracker(t.copy(archived=false)),"Tracker restored")}) { Text("Unarchive") }
+            }
+        }
+    }
+}

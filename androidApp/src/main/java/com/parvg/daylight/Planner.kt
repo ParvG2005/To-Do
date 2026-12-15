@@ -1,0 +1,195 @@
+package com.parvg.daylight
+
+import android.app.Application
+import android.app.KeyguardManager
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.runtime.*
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.parvg.daylight.alerts.DaylightAlerts
+import com.parvg.daylight.surfaces.SurfaceServices
+import daylight.store.androidSnapshot
+import daylight.store.androidPlan
+import daylight.store.androidChanges
+import daylight.core.*
+import daylight.store.openStore
+import java.time.*
+import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.channels.Channel
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.*
+
+class DaylightApp:Application() {
+    override fun onCreate() {
+        super.onCreate()
+        DaylightAlerts.start(this)
+    }
+}
+
+class Planner @JvmOverloads constructor(val app:Application, val store:daylight.store.DaylightStore=openStore(app)):AndroidViewModel(app) {
+    var state by mutableStateOf(store.androidSnapshot())
+        private set
+    var now by mutableStateOf(ZonedDateTime.now())
+    val today get()=now.toLocalDate()
+    var secure by mutableStateOf(app.getSystemService(KeyguardManager::class.java).isDeviceSecure)
+    var modal by mutableStateOf<String?>(null)
+    var selection by mutableStateOf(setOf<String>())
+    var notice by mutableStateOf<String?>(null)
+    var error by mutableStateOf<String?>(null)
+    var confirmation by mutableStateOf<Confirmation?>(null)
+    var authenticate:((()->Unit)->Unit)?=null
+    var selectedTime:String?=null
+    var selectedDate by mutableStateOf(today)
+    var sharedTitle=""
+    var sharedLink=""
+    var sharedFile by mutableStateOf<Uri?>(null)
+    var talking by mutableStateOf(false)
+    var dictated by mutableStateOf<String?>(null)
+    var listen:(()->Unit)?=null
+    val destinations=Channel<String>(Channel.UNLIMITED)
+    var route by mutableStateOf("today")
+    var lockAt:Long?=null
+    var unlockJob:Job?=null
+    var noticeJob:Job?=null
+    var nextId:String?=null
+    var lastId:String?=null
+    val lists get()=state.lists.filter { it.deletedAt==null && !it.archived }
+    val visible get()=activeLists.let { active->state.tasks.filter { it.deletedAt==null && (it.listId==null || it.listId in active) } }
+    private val activeLists get()=lists.map { it.id }.toSet()
+    private val taskIndex by derivedStateOf { state.tasks.associateBy { it.id } }
+    fun item(id:String?)=taskIndex[id]?.takeIf { it.deletedAt==null }
+    fun folder(id:String?)=state.lists.firstOrNull { it.id==id }
+    fun children(id:String)=state.tasks.filter { it.parentId==id && it.deletedAt==null }.sortedBy { it.order }
+    // The constructor already acquired a snapshot before the first onStart.
+    private var firstStart=true
+    fun foreground(){
+        if(firstStart)firstStart=false else refresh()
+    }
+    private var refreshVersion=0L
+    fun refresh(){
+        refreshVersion++
+        state=store.androidSnapshot()
+        now=ZonedDateTime.now()
+    }
+    init {
+        viewModelScope.launch {
+            // Widget and alarm writes also invalidate this store. A queued emission can
+            // predate an edit just committed on the main thread, so read the latest
+            // snapshot and discard it if another foreground edit won the race.
+            store.androidChanges().conflate().collectLatest {
+                val version=refreshVersion
+                val latest=withContext(Dispatchers.IO){store.androidSnapshot()}
+                if(version==refreshVersion && latest.unlocked==state.unlocked) state=latest
+            }
+        }
+    }
+    fun open(route:String){ selection=emptySet(); destinations.trySend(route) }
+    fun back(){ if(modal!=null)dismiss() else open("back") }
+    fun sheet(route:String){modal=route}
+    fun dismiss(){modal=null;sharedTitle="";sharedLink="";dictated=null;selectedTime=null}
+    fun toast(message:String) {
+        noticeJob?.cancel()
+        notice=message
+        noticeJob=viewModelScope.launch { delay(5000);notice=null }
+    }
+    fun ask(title:String,message:String,button:String,action:()->Unit) {
+        confirmation=Confirmation(title,message,button,action)
+    }
+    fun unlock(then:()->Unit={}) {
+        if(!secure) {error=app.getString(R.string.no_lock);return}
+        if(state.unlocked)then() else authenticate?.invoke {
+            store.setUnlocked(true);refresh();then()
+        }
+    }
+    fun lock() {
+        if(!state.unlocked)return
+        store.setUnlocked(false);dismiss();confirmation=null;selection=emptySet();notice=null;refresh()
+        if(route!="backup")open("today")
+    }
+    fun send(command:Command,message:String?=null):Boolean {
+        val reply=codec.parseToJsonElement(store.execute(codec.encodeToString<Command>(command))).jsonObject
+        if(reply["ok"]?.jsonPrimitive?.boolean!=true) {
+            val reason=reply["error"]?.jsonPrimitive?.contentOrNull ?: "Unable to save this change."
+            when {
+                reason=="Complete anyway?" && command is CompleteTasks -> ask("Complete anyway?",command.ids.flatMap{item(it)?.blockedBy.orEmpty()}.distinct()
+                    .joinToString(", "){item(it)?.title?:"Private task"}.let { names->
+                        if(names.isBlank())"The unfinished prerequisites will stay open." else "Still open · "+names
+                    },"Complete anyway") {
+                    send(command.copy(overrideBlocked=true),"Task completed")
+                }
+                reason=="Confirm replacement" && command is SavePreset -> ask("Replace preset?","This replaces the existing preset.","Replace") { send(command.copy(confirmed=true),"Preset updated") }
+                else -> error=reason
+            }
+            return false
+        }
+        lastId=reply["id"]?.jsonPrimitive?.contentOrNull
+        refresh()
+        DaylightAlerts.refresh(app)
+        SurfaceServices.afterCommit(app,command,lastId)
+        if(message!=null) toast(message) else notice=null
+        return true
+    }
+    fun toggle(ids:List<String>,done:Boolean,occurrence:String?=null) {
+        val perform={ if(send(CompleteTasks(ids,done,occurrenceId=occurrence),if(done)"Task completed" else "Task reopened")) selection=emptySet() }
+        if(done && ids.any { id->children(id).any{ !it.done } }) ask("Complete all unfinished steps?","You can undo this action.","Complete all",perform)
+        else perform()
+    }
+    fun history()=buildList<Pair<String,()->Unit>> {
+        if(state.canUndo)add("Undo" to {send(Undo);Unit})
+        if(state.canRedo)add("Redo" to {send(Redo);Unit})
+        if(isEmpty())add("Recently Deleted" to {open("trash")})
+    }
+    fun schedule(start:LocalDate,end:LocalDate=start,list:String?=null,tag:String?=null):Plan =
+        store.androidPlan(start.toString(),end.toString(),list,tag)
+    fun time(time:String):String {
+        val t=runCatching { LocalTime.parse(time) }.getOrNull() ?: return time
+        val military=state.settings.timeFormat=="24" || state.settings.timeFormat=="system" && android.text.format.DateFormat.is24HourFormat(app)
+        return t.format(DateTimeFormatter.ofPattern(if(military)"HH:mm" else if(t.minute==0)"h a" else "h:mm a"))
+    }
+    fun due(value:Deadline):String {
+        val date=value.epochMillis?.let { Instant.ofEpochMilli(it).atZone(now.zone) }
+        val d=date?.toLocalDate()?:LocalDate.parse(value.date)
+        val prefix=when(d){today->"Today";today.plusDays(1)->"Tomorrow";today.minusDays(1)->"Yesterday";else->d.format(DateTimeFormatter.ofPattern("EEE d MMM"))}
+        return prefix+(value.time?.let { " "+time(date?.toLocalTime()?.toString()?:it) }?:"")
+    }
+    fun receive(intent:Intent?) {
+        if(intent==null)return
+        val delivery=DaylightAlerts.route(intent)
+        if(delivery!=null) {
+            val visit={
+                val id=delivery.ownerId
+                if(delivery.category=="task" && item(id)!=null){nextId=delivery.occurrenceId;open("task/"+id)}
+                else if(state.tracking?.trackers?.any{it.id==id && it.deletedAt==null}==true)
+                    sheet("trackLog/"+id+"/"+delivery.occurrenceId+"/"+delivery.alertId)
+                Unit
+            }
+            if(delivery.isPrivate || (item(delivery.ownerId)==null && delivery.category=="task") ||
+                state.tracking?.trackers?.any{it.id==delivery.ownerId && it.isPrivate}==true)unlock(visit) else visit()
+            return
+        }
+        val data=intent.data
+        when {
+            intent.action==Intent.ACTION_SEND -> {
+                val raw=intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString().orEmpty().trim()
+                val url=Regex("https?://[^\\s]+").find(raw)?.value.orEmpty()
+                sharedLink=url
+                sharedTitle=raw.replace(url,"").trim().ifBlank { intent.getStringExtra(Intent.EXTRA_SUBJECT) ?: Uri.parse(url).host.orEmpty() }
+                sheet("capture")
+            }
+            data?.scheme=="content" && intent.action==Intent.ACTION_VIEW -> {sharedFile=data;open("backup")}
+            data?.scheme=="daylight" -> {
+                val id=data.lastPathSegment
+                when(data.host){
+                    "today","search" -> open(data.host!!)
+                    "capture" -> sheet(if(data.getQueryParameter("mic")=="true")"dictate" else "capture")
+                    "task" -> item(id)?.takeIf { folder(it.listId)?.isPrivate!=true }?.let { open("task/"+it.id) }
+                    "log" -> if(state.tracking?.trackers?.any {it.id==id && !it.isPrivate && !it.archived && it.deletedAt==null}==true)sheet("trackLog/"+id)
+                }
+            }
+        }
+    }
+}
+data class Confirmation(val title:String,val message:String,val positive:String,val action:()->Unit)

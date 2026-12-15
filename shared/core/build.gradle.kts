@@ -1,12 +1,16 @@
 plugins {
     kotlin("multiplatform")
     kotlin("plugin.serialization")
-    id("com.android.library")
+    id("com.android.kotlin.multiplatform.library")
 }
 
 kotlin {
     jvmToolchain(17)
-    androidTarget()
+    android {
+        namespace = "daylight.core"
+        compileSdk { version = release(37) { minorApiLevel = 2 } }
+        minSdk = 34
+    }
     jvm()
     iosArm64()
     iosSimulatorArm64()
@@ -17,10 +21,4 @@ kotlin {
         }
         commonTest.dependencies { implementation(kotlin("test")) }
     }
-}
-
-android {
-    namespace = "daylight.core"
-    compileSdk = 35
-    defaultConfig { minSdk = 34 }
 }

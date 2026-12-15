@@ -1,0 +1,9 @@
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/surface_tracker_description"
+    android:initialLayout="@layout/surface_loading"
+    android:minWidth="110dp" android:minHeight="110dp"
+    android:targetCellWidth="2" android:targetCellHeight="2"
+    android:resizeMode="horizontal|vertical"
+    android:configure="com.parvg.daylight.surfaces.TrackerPickerActivity"
+    android:widgetFeatures="reconfigurable"
+    android:widgetCategory="home_screen" android:updatePeriodMillis="0"/>

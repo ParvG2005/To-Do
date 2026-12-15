@@ -13,3 +13,6 @@ dependencyResolutionManagement {
 }
 rootProject.name = "Daylight"
 include(":shared:core", ":shared:store", ":shared:scheduler")
+
+include(":androidApp")
+include(":androidBenchmark")

@@ -59,7 +59,7 @@ private fun State.canAct(delivery: Delivery, env: Environment): Boolean {
     return occurrence.active && task.id !in occurrence.completedSteps
 }
 
-private fun State.taskDeliveries(env: Environment, ledger: AlertLedger): AlertWork {
+internal fun State.taskDeliveries(env: Environment, ledger: AlertLedger, forReconciliation: Boolean = false): AlertWork {
     val now = env.now()
     val ms = now.toEpochMilliseconds()
     val zone = env.zone()
@@ -101,7 +101,15 @@ private fun State.taskDeliveries(env: Environment, ledger: AlertLedger): AlertWo
 
     // Include the first overflow request to compute the last completely covered local day.
     // Expand each series once, even if every step owns several reminders.
-    for ((rootId, owners) in bySeries) {
+    var cutoff: Long? = null
+    for ((index, series) in bySeries.entries.withIndex()) {
+        val (rootId, owners) = series
+        // A previous 61st distinct normal request remains an upper bound on the
+        // first overflow even if more alarms, reservations or snoozes are added.
+        // Refresh at powers of two to tighten the bound without sorting per series.
+        if (forReconciliation && (index and (index - 1)) == 0 && deliveries.size >= 61) {
+            cutoff = deliveries.asSequence().distinctBy { it.key }.map { it.fireAt }.sorted().elementAtOrNull(60)
+        }
         val root = tasks.getValue(rootId)
         val rule = root.repeatRule ?: continue
         val anchors = owners.flatMap { it.alerts }.filter { it.anchor != "none" }
@@ -123,8 +131,28 @@ private fun State.taskDeliveries(env: Environment, ledger: AlertLedger): AlertWo
         val startSize = deliveries.size
         val finalException = exceptions.values.filter { it.taskId == root.id }.maxOfOrNull { it.start.date }
         val finalDate = maxOf(rule.until.orEmpty(), finalException.orEmpty())
+        // Only a single timed, unedited weekly occurrence alarm is eligible.
+        // Its trigger is the exact occurrence instant plus a fixed minute offset.
+        // Allow two days for calendar/zone boundaries, then one whole interval
+        // for an overflow witness. If one isn't present use the full expansion.
+        val alert = root.alerts.singleOrNull()
+        val limit = cutoff
+        val preview = if (limit != null && owners.singleOrNull()?.id == root.id &&
+            alert != null && alert.kind == "normal" && alert.anchor == "occurrence" &&
+            alert.daysBefore == 0 && alert.time == null && rule.frequency == "weekly" &&
+            rule.times.size == 1 && rule.weekdays.size <= 1 && !rule.skipWeekends &&
+            rule.count == null && rule.until == null && rule.pauses.isEmpty() &&
+            root.versions.isEmpty() && finalException == null &&
+            ledger.snoozes.values.none { it.ownerId == root.id }) {
+            val threshold = limit - alert.offsetMin * 60_000L
+            val day = Instant.fromEpochMilliseconds(threshold).toLocalDateTime(TimeZone.UTC).date
+            val through = maxOf(day, first).shift(7 * rule.interval + 4)
+            if (through < last) engine.between(root, first, through).takeIf { prefix ->
+                prefix.lastOrNull()?.start?.epochMillis?.let { it > threshold } == true
+            } else null
+        } else null
         for (page in 0..3) {
-            val occurrences = engine.between(root, first, last)
+            val occurrences = preview ?: engine.between(root, first, last)
             for (occ in occurrences) {
                 if (!occ.active) continue
                 for (task in owners) {
@@ -132,7 +160,7 @@ private fun State.taskDeliveries(env: Environment, ledger: AlertLedger): AlertWo
                     for (alert in task.alerts) if (alert.anchor != "none") emit(task, alert, occ)
                 }
             }
-            if (deliveries.size - startSize >= 61 || (rule.until != null && finalDate <= last.toString()) ||
+            if (preview != null || deliveries.size - startSize >= 61 || (rule.until != null && finalDate <= last.toString()) ||
                 (rule.count != null && occurrences.isEmpty() && finalDate <= last.toString())) break
             first = last.plus(1, DateTimeUnit.DAY)
             last = first.plus(span, DateTimeUnit.DAY)
@@ -156,6 +184,11 @@ internal fun DaylightStore.currentWork(): AlertWork = db.transactionWithResult {
     State(readRows()).taskDeliveries(env, ledger())
 }
 
+/** Only for the 60-slot system queue. Delivery replay and general queries need the full set. */
+fun DaylightStore.reconciliationWork(): AlertWork = db.transactionWithResult {
+    State(readRows()).taskDeliveries(env, ledger(), forReconciliation = true)
+}
+
 internal fun DaylightStore.enqueueChanges(changes: AlertChanges) = db.transaction {
     val current = ledger()
     if (changes.revision != current.revision) return@transaction
@@ -172,11 +205,12 @@ internal fun DaylightStore.finishChanges(revision: Long, failures: Map<String, S
     val failed = current.operations.mapNotNull { op ->
         failures[op.target]?.let { op.copy(attempts = op.attempts + 1, lastError = it.take(200)) }
     }
-    val failedReady = failed.map { it.target.substringAfterLast('/') }.toSet()
-    val state = State(readRows())
-    persist(current.copy(operations = failed, ready = current.ready.filterKeys { id ->
-        state.tasks[id]?.alerts?.any { it.id in failedReady } == true
-    }))
+    val ready = if (current.ready.isEmpty() || failed.isEmpty()) emptyMap() else {
+        val failedReady = failed.mapTo(mutableSetOf()) { it.target.substringAfterLast('/') }
+        val state = State(readRows())
+        current.ready.filterKeys { id -> state.tasks[id]?.alerts?.any { it.id in failedReady } == true }
+    }
+    persist(current.copy(operations = failed, ready = ready))
     true
 }
 

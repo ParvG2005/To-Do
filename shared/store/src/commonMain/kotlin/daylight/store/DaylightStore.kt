@@ -16,7 +16,12 @@ internal const val DAY = 86400000L
 
 @Serializable private data class Response(val ok: Boolean, val id: String? = null, val error: String? = null)
 
-class DaylightStore internal constructor(internal val db: DaylightDatabase, internal val env: Environment = Environment()) {
+class DaylightStore internal constructor(
+    internal val db: DaylightDatabase,
+    internal val env: Environment = Environment(),
+    private val permanentlyLocked: Boolean = false,
+    private val projectionSource: (() -> State)? = null
+) {
     private val queries = db.recordsQueries
     private val unlocked = MutableStateFlow(false)
     private val parser = DateParser(env)
@@ -37,7 +42,7 @@ class DaylightStore internal constructor(internal val db: DaylightDatabase, inte
         }
     }
 
-    fun setUnlocked(unlocked: Boolean) { this.unlocked.value = unlocked }
+    fun setUnlocked(unlocked: Boolean) { this.unlocked.value = unlocked && !permanentlyLocked }
 
     // Only identifiers and opted-in Health types are available to the background importer.
     fun healthImports(): String = db.transactionWithResult {
@@ -74,19 +79,36 @@ class DaylightStore internal constructor(internal val db: DaylightDatabase, inte
 
     fun restoreBackup(data: String, confirmed: Boolean): String = readBackup(data, replace = true, confirmed = confirmed)
 
-    fun snapshot(): String = db.transactionWithResult {
+    fun snapshot(): String = codec.encodeToString(snapshotValue())
+
+    // Only read projections may share this source. Editors always start from new,
+    // transaction-local records and apply the privacy policy at the point of use.
+    private fun projectionState() = projectionSource?.invoke() ?: State(readRows())
+
+    internal fun snapshotValue(): Snapshot = db.transactionWithResult {
         val history = queries.historyFlags(env.now().toEpochMilliseconds() - 30 * DAY).executeAsList()
-        codec.encodeToString(State(readRows()).snapshot(env, unlocked.value,
-            0L in history, 1L in history))
+        projectionState().snapshot(env, unlocked.value, 0L in history, 1L in history)
     }
 
-    fun observe(): Flow<String> = combine(queries.allRecords().asFlow(), unlocked) { _, _ -> snapshot() }
-        .distinctUntilChanged()
+    internal fun invalidations(): Flow<Unit> = combine(queries.allRecords().asFlow(), unlocked) { _, _ -> Unit }
+    fun observe(): Flow<String> = invalidations().map { snapshot() }.distinctUntilChanged()
+
+    internal fun planValue(start: String, end: String, listId: String?, tag: String?): Plan =
+        projectionState().planner(env).plan(LocalDate.parse(start), LocalDate.parse(end), listId, tag, unlocked.value)
 
     fun plan(start: String, end: String, listId: String?, tag: String?): String = try {
-        codec.encodeToString(State(readRows()).planner(env).plan(LocalDate.parse(start), LocalDate.parse(end), listId, tag, unlocked.value))
+        codec.encodeToString(planValue(start, end, listId, tag))
     } catch (e: IllegalArgumentException) {
         codec.encodeToString(Response(false, error = e.message))
+    }
+
+    /** Resolve the occurrence a calendar row opened, which can differ from the next checkbox target. */
+    fun occurrence(id: String, occurrenceId: String): Occurrence? = db.transactionWithResult {
+        val state = State(readRows())
+        val task = state.tasks[id] ?: return@transactionWithResult null
+        if (task.deletedAt != null || (!unlocked.value && state.lists[task.listId]?.isPrivate == true))
+            return@transactionWithResult null
+        runCatching { SeriesEngine(env, state.exceptions).find(task, occurrenceId) }.getOrNull()
     }
 
     fun preview(rule: String): String = runCatching {

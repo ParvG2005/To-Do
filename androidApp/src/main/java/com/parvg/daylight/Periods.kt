@@ -1,0 +1,777 @@
+package com.parvg.daylight
+
+import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.*
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.*
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.*
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.*
+import daylight.core.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.time.LocalDate
+import java.time.Instant
+import java.time.format.DateTimeFormatter
+import java.time.temporal.WeekFields
+import java.util.Calendar
+import kotlin.math.roundToInt
+
+internal fun planWeek(date: LocalDate, firstWeekday: Int): LocalDate {
+    val first = firstWeekday.takeIf { it in 1..7 } ?: Calendar.getInstance().firstDayOfWeek
+    return date.minusDays(Math.floorMod(date.dayOfWeek.value % 7 + 1 - first, 7).toLong())
+}
+
+internal fun boundedEnd(start: LocalDate, end: LocalDate) = end.coerceIn(start.plusDays(1), start.plusDays(91))
+internal fun quarterEnd(start: LocalDate) = boundedEnd(start, start.withDayOfMonth(1)
+    .plusMonths((3 - (start.monthValue - 1) % 3).toLong()).minusDays(1))
+internal fun movedBlock(block: WorkBlock, from: LocalDate, target: LocalDate): WorkBlock =
+    block.copy(date = LocalDate.parse(block.date).plusDays(target.toEpochDay() - from.toEpochDay()).toString(),
+        epochMillis = null)
+
+private fun LocalDate.print(pattern: String) = format(DateTimeFormatter.ofPattern(pattern))
+private fun duration(minutes: Int): String = when {
+    minutes < 60 -> "${minutes}m"
+    minutes % 60 == 0 -> "${minutes / 60}h"
+    else -> "${minutes / 60}h ${minutes % 60}m"
+}
+private fun spanLabel(from: LocalDate, to: LocalDate): String {
+    val year = from.year != to.year
+    val first = from.print(if (year) "d MMM yyyy" else if (from.month == to.month) "d" else "d MMM")
+    return "$first – ${to.print(if (year) "d MMM yyyy" else "d MMM")}"
+}
+
+private val modes = listOf("Day", "Week", "Month", "Custom")
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PlanScreen(model: Planner, initialMode: Int = 1, provided: Plan? = null) {
+    var mode by rememberSaveable { mutableIntStateOf(initialMode) }
+    var from by rememberSaveable { mutableStateOf(model.today.toString()) }
+    var through by rememberSaveable { mutableStateOf(model.today.plusDays(13).toString()) }
+    var rolling by rememberSaveable { mutableIntStateOf(14) }
+    var savedId by rememberSaveable { mutableStateOf<String?>(null) }
+    var list by rememberSaveable { mutableStateOf<String?>(null) }
+    var tag by rememberSaveable { mutableStateOf<String?>(null) }
+    var dialog by rememberSaveable { mutableStateOf<String?>(null) }
+    val selected = model.selectedDate
+    val first = model.state.settings.firstWeekday
+    val active = model.state.ranges.find { it.id == savedId }
+    val customStart = if (rolling > 0) model.today else LocalDate.parse(from)
+    val customEnd = if (rolling > 0) model.today.plusDays(rolling - 1L) else LocalDate.parse(through)
+    val start = when (mode) {
+        0 -> selected
+        1 -> provided?.days?.firstOrNull()?.date?.let(LocalDate::parse) ?: planWeek(selected, first)
+        2 -> selected.withDayOfMonth(1)
+        else -> customStart
+    }
+    val end = when (mode) {
+        0 -> start
+        1 -> start.plusDays(6)
+        2 -> start.plusMonths(1).minusDays(1)
+        else -> customEnd
+    }
+    fun range(begin: LocalDate, finish: LocalDate, days: Int = 0) {
+        from = begin.toString()
+        through = boundedEnd(begin, finish).toString()
+        rolling = days
+        savedId = null
+    }
+    fun load(saved: SavedRange) {
+        savedId = saved.id
+        rolling = saved.rollingDays ?: 0
+        from = saved.start ?: model.today.toString()
+        through = saved.end ?: model.today.plusDays(rolling - 1L).toString()
+        list = saved.listId
+        tag = saved.tag
+    }
+    fun day(value: LocalDate) { model.selectedDate = value; mode = 0 }
+    fun shift(direction: Long) {
+        model.selectedDate = when (mode) {
+            0 -> selected.plusDays(direction)
+            1 -> selected.plusWeeks(direction)
+            else -> selected.plusMonths(direction)
+        }
+    }
+    // Remember the result only for its exact inputs. In particular an unlocked
+    // projection must never flash while the replacement locked query runs.
+    val projection = key(start, end, list, tag, model.state, model.today, model.now.zone) {
+        produceState<Plan?>(null) {
+            if (provided == null) value = withContext(Dispatchers.Default) { model.schedule(start, end, list, tag) }
+        }
+    }
+    val plan = provided ?: projection.value
+    val title = when (mode) {
+        0 -> selected.print("EEE d MMM")
+        1 -> {
+            val firstDay = start.dayOfWeek
+            "Week ${start.get(WeekFields.of(firstDay, 4).weekOfWeekBasedYear())}"
+        }
+        2 -> start.print("MMMM")
+        else -> active?.name ?: "Custom range"
+    }
+    val detail = when (mode) {
+        0 -> if (plan == null) "" else "${duration(plan.minutes)} planned · ${plan.deadlines} due"
+        2 -> start.year.toString()
+        else -> spanLabel(start, end) + (if (mode == 3) " · ${1 + end.toEpochDay() - start.toEpochDay()} days" else "") +
+            (plan?.let { " · ${duration(it.minutes)} planned" } ?: "")
+    }
+    Column(Modifier.fillMaxSize().padding(top = 8.dp)) {
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 20.dp)
+            .background(colors.surfaceVariant, shape).padding(3.dp), space = 0.dp) {
+            modes.forEachIndexed { index, text ->
+                val isSelected = index == mode
+                SegmentedButton(isSelected, { mode = index }, shape = androidx.compose.foundation.shape.RoundedCornerShape(9.dp),
+                    modifier = Modifier.heightIn(min = 48.dp), icon = {},
+                    border = BorderStroke(1.dp, if (isSelected) colors.outlineVariant else Color.Transparent),
+                    contentPadding = PaddingValues(horizontal = 2.dp),
+                    colors = SegmentedButtonDefaults.colors(activeContainerColor = colors.surface, activeContentColor = colors.onSurface,
+                        inactiveContainerColor = Color.Transparent, inactiveContentColor = colors.secondary)) {
+                    Text(text, style = type.labelLarge)
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 12.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).clickable { dialog = if (mode == 3) "range" else "jump" }.heightIn(min = 48.dp)) {
+                Text(title, style = type.headlineMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(detail, style = type.bodySmall, color = colors.secondary)
+            }
+            if (mode != 3) {
+                Action(Icons.Rounded.ChevronLeft, "Previous ${modes[mode]}") { shift(-1) }
+                Action(Icons.Rounded.ChevronRight, "Next ${modes[mode]}") { shift(1) }
+            }
+            Box {
+                Action(Icons.Rounded.MoreVert, "Planning options") { dialog = "options" }
+                DropdownMenu(dialog == "options", { dialog = null }, containerColor = colors.surface) {
+                    fun choose(value: String) { dialog = value }
+                    if (mode == 3) {
+                        DropdownMenuItem({ Text("Choose dates") }, { choose("range") })
+                        DropdownMenuItem({ Text(if (active == null) "Save range" else "Rename range") }, { choose("name") })
+                        if (active != null) DropdownMenuItem({ Text("Delete range", color = colors.error) }, {
+                            dialog = null
+                            model.ask("Delete ${active.name}?", "Tasks and work blocks will stay in place.", "Delete") {
+                                if (model.send(DeleteRange(active.id), "Range deleted")) savedId = null
+                            }
+                        })
+                    } else {
+                        DropdownMenuItem({ Text("Today") }, { dialog = null; day(model.today) })
+                        DropdownMenuItem({ Text("Go to date") }, { choose("jump") })
+                    }
+                    DropdownMenuItem({ Text("Filter by list or tag") }, { choose("filters") })
+                    DropdownMenuItem({ Text("New task") }, {
+                        dialog = null
+                        model.selectedDate = if (mode == 3) start else selected
+                        model.sheet("captureDate")
+                    })
+                    model.history().forEach { (label, invoke) ->
+                        DropdownMenuItem({ Text(label) }, { dialog = null; invoke() })
+                    }
+                }
+            }
+        }
+        if (list != null || tag != null) Row(Modifier.padding(horizontal = 20.dp)) {
+            Chip(listOfNotNull(model.folder(list)?.name, tag?.let { "#$it" }).joinToString(" · ") + "  ×", true) {
+                list = null; tag = null; savedId = null
+            }
+        }
+        if (plan == null) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        } else when (mode) {
+            0 -> DayAgenda(model, selected, plan)
+            1 -> CapacityDays(model, plan, false, ::day)
+            2 -> MonthGrid(model, plan, selected, first, ::day)
+            else -> CapacityDays(model, plan, true, ::day) {
+                RangeTools(model, start, end, rolling, savedId, ::load, ::range, { dialog = it })
+            }
+        }
+    }
+    val close = { dialog = null }
+    when (dialog) {
+        "jump" -> CalendarPicker(selected, null, close) { date, _ -> model.selectedDate = date }
+        "range" -> CalendarPicker(start, end, close) { a, b -> range(a, b) }
+        "name" -> Prompt("Range name", active?.name.orEmpty(), close = close) { text ->
+            if (model.send(SaveRange(text, active?.id, start.toString().takeIf { rolling == 0 },
+                    end.toString().takeIf { rolling == 0 }, rolling.takeIf { it > 0 }, list, tag),
+                    if (active == null) "Range saved" else "Range renamed")) savedId = model.lastId
+        }
+        "filters" -> FilterDialog(model, list, tag, close) { newList, newTag ->
+            list = newList; tag = newTag; savedId = null; close()
+        }
+        "deadline" -> DeadlineDialog(model, close) { range(model.today, it); close() }
+    }
+}
+
+@Composable
+private fun RangeTools(model: Planner, start: LocalDate, end: LocalDate, rolling: Int, savedId: String?,
+                       load: (SavedRange) -> Unit, set: (LocalDate, LocalDate, Int) -> Unit, edit: (String) -> Unit) {
+    val today = model.today
+    Strip {
+        model.state.ranges.sortedBy { it.order }.forEach { saved ->
+            Chip(saved.name, saved.id == savedId) { load(saved) }
+        }
+        listOf(7, 14, 30).forEach { length ->
+            Chip("Next $length days", savedId == null && rolling == length) {
+                set(today, today.plusDays(length - 1L), length)
+            }
+        }
+        Chip("This quarter") { set(today, quarterEnd(today), 0) }
+        Chip("Until a deadline") { edit("deadline") }
+    }
+    Panel {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            TextButton({ edit("range") }, Modifier.weight(1f)) {
+                Icon(Icons.Rounded.DateRange, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(spanLabel(start, end))
+            }
+            TextButton({ edit("name") }) { Text(if (savedId == null) "Save range" else "Rename") }
+        }
+        val length = (end.toEpochDay() - start.toEpochDay()).toInt() + 1
+        if (start == today || rolling != 0) {
+            Row(Modifier.fillMaxWidth().clickable { set(start, end, if (rolling == 0) length else 0) }
+                .padding(horizontal = 12.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Roll forward each day", style = type.bodyMedium, modifier = Modifier.weight(1f))
+                Switch(checked = rolling > 0, onCheckedChange = null)
+            }
+        }
+    }
+    Section("Daily capacity", "↻  Recurring")
+}
+
+@Composable
+private fun FilterDialog(model: Planner, currentList: String?, currentTag: String?, close: () -> Unit,
+                         apply: (String?, String?) -> Unit) {
+    var list by rememberSaveable { mutableStateOf(currentList) }
+    var tag by rememberSaveable { mutableStateOf(currentTag) }
+    AlertDialog(onDismissRequest = close, title = { Text("Filter plan") }, text = {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            Section("Lists")
+            model.lists.filter { !it.isPrivate || model.state.unlocked }.forEach { item ->
+                FilterLine(item.name, list == item.id) { list = if (list == item.id) null else item.id }
+            }
+            Section("Tags")
+            model.visible.flatMap { it.tags }.distinct().sorted().forEach { entry ->
+                FilterLine("#$entry", tag == entry) { tag = if (tag == entry) null else entry }
+            }
+        }
+    }, confirmButton = { TextButton({ apply(list, tag) }) { Text("Apply") } },
+        dismissButton = { TextButton({ apply(null, null) }) { Text("Clear") } })
+}
+
+@Composable
+private fun FilterLine(name: String, selected: Boolean, select: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = select).heightIn(min = 48.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Text(name, Modifier.weight(1f), style = type.bodyLarge)
+        if (selected) Icon(Icons.Rounded.Check, "Selected", tint = colors.primary)
+    }
+}
+
+@Composable
+private fun DeadlineDialog(model: Planner, close: () -> Unit, choose: (LocalDate) -> Unit) {
+    val dates = remember(model.state, model.today, model.now.zone) {
+        model.visible.mapNotNull { task ->
+            task.deadline?.takeUnless { task.done }?.let { due ->
+                val date = due.epochMillis?.let { Instant.ofEpochMilli(it).atZone(model.now.zone).toLocalDate() }
+                    ?: LocalDate.parse(due.date)
+                if (date >= model.today) task to date else null
+            }
+        }.sortedBy { it.second }
+    }
+    AlertDialog(onDismissRequest = close, title = { Text("Until a deadline") }, text = {
+        LazyColumn {
+            item { Text("Choose a task. Ranges cover 2 to 92 days.", color = colors.secondary, style = type.bodyMedium) }
+            if (dates.isEmpty()) item { Text("No upcoming deadlines.", Modifier.padding(vertical = 14.dp)) }
+            items(dates, key = { it.first.id }) { (task, date) ->
+                Line(task.title, date.print("d MMM")) { choose(date) }
+            }
+        }
+    }, confirmButton = { TextButton(close) { Text("Cancel") } })
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CalendarPicker(start: LocalDate, end: LocalDate?, close: () -> Unit, select: (LocalDate, LocalDate) -> Unit) {
+    fun millis(date: LocalDate) = date.toEpochDay() * 86400000L
+    fun parse(value: Long) = LocalDate.ofEpochDay(value / 86400000L)
+    if (end == null) {
+        val state = rememberDatePickerState(initialSelectedDateMillis = millis(start))
+        DatePickerDialog(onDismissRequest = close, confirmButton = {
+            TextButton({ state.selectedDateMillis?.let { select(parse(it), parse(it)) }; close() },
+                enabled = state.selectedDateMillis != null) { Text("Go") }
+        }, dismissButton = { TextButton(close) { Text("Cancel") } }) { DatePicker(state) }
+    } else {
+        val state = rememberDateRangePickerState(millis(start), millis(end))
+        val a = state.selectedStartDateMillis?.let(::parse)
+        val b = state.selectedEndDateMillis?.let(::parse)
+        val valid = a != null && b != null && b.toEpochDay() - a.toEpochDay() in 1L..91L
+        ModalBottomSheet(onDismissRequest = close, sheetMaxWidth = 600.dp, containerColor = colors.surface,
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+            Column(Modifier.fillMaxWidth().fillMaxHeight(.9f)) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Choose 2–92 days", Modifier.weight(1f), style = type.titleMedium)
+                    TextButton(close) { Text("Cancel") }
+                    TextButton({ if (a != null && b != null) { select(a, b); close() } }, enabled = valid) { Text("Apply") }
+                }
+                DateRangePicker(state, Modifier.weight(1f), title = null)
+            }
+        }
+    }
+}
+
+@Composable
+private fun MonthGrid(model: Planner, plan: Plan, selected: LocalDate, first: Int, open: (LocalDate) -> Unit) {
+    var filter by rememberSaveable { mutableIntStateOf(0) }
+    val start = selected.withDayOfMonth(1)
+    val anchor = planWeek(start, first)
+    val pad = (start.toEpochDay() - anchor.toEpochDay()).toInt()
+    val rows = (pad + plan.days.size + 6) / 7
+    Column(Modifier.padding(horizontal = 20.dp).verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Strip {
+            listOf("All", "Deadlines", "Recurring", "Done").forEachIndexed { index, name ->
+                Chip(name, filter == index) { filter = index }
+            }
+        }
+        Panel {
+            Row {
+                repeat(7) { i ->
+                    Box(Modifier.weight(1f).heightIn(min = 36.dp), contentAlignment = Alignment.Center) {
+                        Text(anchor.plusDays(i.toLong()).print("EEE"), style = type.labelMedium, color = colors.secondary,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+            repeat(rows) { week ->
+                HorizontalDivider(color = colors.outlineVariant)
+                Row(Modifier.height(IntrinsicSize.Min)) {
+                    repeat(7) { column ->
+                        val day = plan.days.getOrNull(week * 7 + column - pad)
+                        Box(Modifier.weight(1f).fillMaxHeight()) {
+                            if (day != null) MonthCell(model, day, selected, filter, open)
+                        }
+                    }
+                }
+            }
+        }
+        val chosen = plan.days.firstOrNull { it.date == selected.toString() }
+        if (chosen != null) {
+            Panel {
+                Row(Modifier.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(selected.print("EEE d MMM"), Modifier.weight(1f), style = type.titleMedium)
+                    TextButton({ open(selected) }) { Text("Open day") }
+                }
+                val events = chosen.events.filter { !it.locked && when (filter) {
+                    1 -> it.kind == "deadline"
+                    2 -> it.occurrenceId != null
+                    3 -> it.done
+                    else -> true
+                } }.distinctBy { it.taskId to it.occurrenceId }
+                if (events.isEmpty() && chosen.privateCount == 0) {
+                    Text("No matching commitments", Modifier.padding(16.dp), color = colors.secondary, style = type.bodyMedium)
+                }
+                events.forEach { event ->
+                    val task = model.item(event.taskId) ?: return@forEach
+                    HorizontalDivider(color = colors.outlineVariant)
+                    Row(Modifier.fillMaxWidth().clickable { model.nextId = event.occurrenceId; model.open("task/" + task.id) }
+                        .heightIn(min = 50.dp).padding(end = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Action(if (event.done) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                            if (event.done) "Reopen" else "Complete") { model.toggle(listOf(task.id), !event.done, event.occurrenceId) }
+                        Text(task.title, Modifier.weight(1f), style = type.bodyMedium)
+                        if (event.kind == "deadline") Icon(Icons.Rounded.Flag, "Deadline", Modifier.size(16.dp), tint = colors.secondary)
+                        else if (event.occurrenceId != null) Icon(Icons.Rounded.Repeat, "Recurring", Modifier.size(16.dp), tint = plum)
+                        else if (event.minutes > 0) Text(duration(event.minutes), style = type.bodySmall)
+                    }
+                }
+                PrivatePlanRow(model, chosen.privateCount)
+            }
+        }
+        PlanTotals(plan, month = true)
+        Spacer(Modifier.height(12.dp))
+    }
+}
+
+@Composable
+private fun MonthCell(model: Planner, day: DayPlan, selected: LocalDate, filter: Int, open: (LocalDate) -> Unit) {
+    val date = LocalDate.parse(day.date)
+    val recurring = day.events.count { it.occurrenceId != null }
+    val overdue = day.events.count { !it.done && it.kind == "deadline" &&
+        (it.start.epochMillis?.let { due -> due <= model.now.toInstant().toEpochMilli() } ?: (date < model.today)) }
+    val dots = when (filter) {
+        1 -> day.deadlines
+        2 -> recurring
+        3 -> day.completed
+        else -> day.commitments + day.deadlines + day.completed
+    }
+    val modifier = if (selected == date) Modifier.background(colors.primaryContainer).border(1.dp, colors.primary) else Modifier
+    Column(modifier.fillMaxWidth().heightIn(min = 66.dp).clickable { open(date) }.semantics(mergeDescendants = true) {
+        contentDescription = "${date.print("EEEE d MMMM")}, ${day.commitments} commitments, ${day.deadlines} deadlines, ${day.completed} done"
+    }.padding(vertical = 5.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.sizeIn(minWidth = 26.dp, minHeight = 26.dp)
+            .then(if (date == model.today) Modifier.border(2.dp, colors.primary, CircleShape) else Modifier),
+            contentAlignment = Alignment.Center) {
+            Text(date.dayOfMonth.toString(), style = type.labelLarge,
+                color = if (date == model.today) colors.primary else colors.onSurface)
+        }
+        Row(Modifier.height(10.dp), horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
+            repeat(dots.coerceAtMost(3)) {
+                Spacer(Modifier.size(4.dp).background(if (filter == 2) plum else colors.onSurface, CircleShape))
+            }
+        }
+        if (overdue > 0 && filter <= 1) Text("• $overdue", style = type.labelSmall, color = colors.error)
+        else if (day.completed > 0 && (filter == 0 || filter == 3)) Text("✓ ${day.completed}", style = type.labelSmall, color = colors.tertiary)
+        else if (day.deadlines > 0 && filter <= 1) Icon(Icons.Rounded.Flag, "Deadline", Modifier.size(14.dp), tint = colors.secondary)
+    }
+}
+
+@Composable
+private fun PlanTotals(plan: Plan, month: Boolean) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        val totals = if (month) listOf("Commitments" to plan.commitments.toString(), "Deadlines" to plan.deadlines.toString(),
+            "Done" to plan.completed.toString()) else listOf("Planned" to duration(plan.minutes),
+            "Deadlines" to plan.deadlines.toString(), "Recurring" to duration(plan.recurringMinutes))
+        totals.forEachIndexed { index, (label, number) ->
+            Panel(Modifier.weight(1f)) {
+                Column(Modifier.padding(10.dp)) {
+                    Text(number, style = type.headlineSmall, color = if (index != 2) colors.onSurface else if (month) colors.tertiary else plum)
+                    Text(label, style = type.bodySmall, color = colors.secondary)
+                }
+            }
+        }
+    }
+}
+
+private data class BlockMove(val item: PlanEvent, val origin: LocalDate, val target: LocalDate)
+private data class DragItem(val id: String, val origin: LocalDate?, val event: PlanEvent? = null)
+
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
+@Composable
+private fun CapacityDays(model: Planner, plan: Plan, custom: Boolean, open: (LocalDate) -> Unit,
+                         tools: @Composable () -> Unit = {}) {
+    val scroll = rememberLazyListState()
+    val tasks = remember(model.state.tasks) {
+        model.state.tasks.asSequence().filter { it.deletedAt == null }.associateBy { it.id }
+    }
+    val deadlines = remember(plan, custom) {
+        plan.days.associate { day -> day.date to if (custom) day.events.filter {
+            it.kind == "deadline" && !it.locked && !it.done
+        } else emptyList() }
+    }
+    var drag by remember(plan) { mutableStateOf<DragItem?>(null) }
+    var cursor by remember { mutableStateOf(Offset.Zero) }
+    var container by remember { mutableStateOf(Offset.Zero) }
+    var move by remember { mutableStateOf<BlockMove?>(null) }
+    var choose by remember { mutableStateOf<DragItem?>(null) }
+    var viewport by remember { mutableStateOf(Rect.Zero) }
+    // Resolve the current visible item in list coordinates, including any auto-scroll
+    // since the last pointer event. Offscreen rows never remain as drop targets.
+    fun targetDate(): LocalDate? {
+        if (drag == null || !viewport.contains(cursor)) return null
+        val y = cursor.y - container.y
+        val key = scroll.layoutInfo.visibleItemsInfo.firstOrNull {
+            y >= it.offset && y < it.offset + it.size
+        }?.key as? String ?: return null
+        return key.substringBefore('/').takeIf { it in deadlines }?.let(LocalDate::parse)
+    }
+    val hit = targetDate()
+    fun commit(edit: BlockMove, scope: String) {
+        val event = edit.item
+        val block = movedBlock(requireNotNull(event.block), edit.origin, edit.target)
+        if (model.send(EditBlock(event.taskId, block, event.occurrenceId, scope), "Work block moved")) {
+            if (model.item(event.taskId)?.warning == true) model.toast("Scheduled before a prerequisite finishes")
+        }
+    }
+    fun drop(item: DragItem, target: LocalDate) {
+        val origin = item.origin
+        if (item.event == null || origin == null) {
+            model.selectedDate = target
+            model.sheet("schedule/" + item.id)
+        } else if (origin != target) {
+            val edit = BlockMove(item.event, origin, target)
+            if (item.event.occurrenceId != null) move = edit else commit(edit, "all")
+        }
+    }
+    val wire = DragWire(
+        start = { value, position -> drag = value; cursor = position },
+        update = { point -> cursor = point },
+        finish = { accepted ->
+            val item = drag
+            val date = targetDate()
+            drag = null
+            if (item != null && accepted && date != null) drop(item, date)
+        },
+        click = { item ->
+            if (item.event == null) drop(item, model.selectedDate.takeIf { d -> plan.days.any { it.date == d.toString() } }
+                ?: LocalDate.parse(plan.days.first().date))
+            else choose = item
+        }
+    )
+    LaunchedEffect(drag, cursor.y < viewport.top + 80, cursor.y > viewport.bottom - 80) {
+        if (drag == null) return@LaunchedEffect
+        while (true) {
+            val delta = when {
+                cursor.y < viewport.top + 80 -> -14f
+                cursor.y > viewport.bottom - 80 -> 14f
+                else -> break
+            }
+            scroll.dispatchRawDelta(delta)
+            kotlinx.coroutines.delay(16)
+        }
+    }
+    Box(Modifier.fillMaxSize().padding(horizontal = 20.dp).onGloballyPositioned {
+        container = it.positionInRoot()
+        viewport = it.boundsInRoot()
+    }) {
+        LazyColumn(Modifier.fillMaxWidth(), state = scroll) {
+            if (custom) item(key = "tools") { Column { tools() } }
+            plan.days.forEachIndexed { i, day ->
+                val due = deadlines.getValue(day.date)
+                val lastDay = i == plan.days.lastIndex
+                item(key = day.date, contentType = "capacity") {
+                    val date = LocalDate.parse(day.date)
+                    val over = day.minutes > day.capacity
+                    val today = date == model.today
+                    val target = hit == date
+                    CapacitySlice(first = i == 0, last = lastDay && due.isEmpty()) {
+                        if (i > 0) HorizontalDivider(color = colors.outlineVariant)
+                        Column(Modifier.fillMaxWidth().background(if (target) colors.primaryContainer else colors.surface)
+                            .padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = if (due.isEmpty()) 2.dp else 0.dp)) {
+                            Row(Modifier.fillMaxWidth().clickable { open(date) }.heightIn(min = 48.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1.1f)) {
+                                    Text(date.print("EEE d"), style = type.titleSmall, color = when {
+                                        today || target -> colors.primary
+                                        day.capacity == 0 -> colors.secondary
+                                        else -> colors.onSurface
+                                    })
+                                    if (today) Text("Today", style = type.labelSmall, color = colors.primary)
+                                    if (day.deadlines != 0) Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(Icons.Rounded.Flag, "Deadlines", Modifier.size(14.dp), tint = colors.secondary)
+                                        Text(day.deadlines.toString(), style = type.labelSmall, color = colors.secondary)
+                                    }
+                                }
+                                CapacityMeter(day, Modifier.weight(2f))
+                                Column(Modifier.weight(1.2f), horizontalAlignment = Alignment.End) {
+                                    Text(if (day.capacity == 0 && day.minutes == 0) "Day off" else duration(day.minutes),
+                                        style = type.titleSmall, color = if (over) colors.error else colors.onSurface)
+                                    if (over) Text("Over by ${duration(day.minutes - day.capacity)}", style = type.labelSmall,
+                                        color = colors.error)
+                                    if (day.recurringMinutes > 0) Text("↻ " + duration(day.recurringMinutes),
+                                        style = type.labelSmall, color = plum)
+                                }
+                            }
+                            val blocks = day.events.filter { it.block != null && !it.locked && !it.done }
+                            if (blocks.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                blocks.forEach { item ->
+                                    val task = tasks[item.taskId] ?: return@forEach
+                                    val text = if (item.block?.time == null) "All day" else duration(item.minutes)
+                                    DragPill(DragItem(item.taskId, date, item), wire, task.title + " · " + text,
+                                        item.blockedBy.isNotEmpty(), item.overlap, drag?.event == item)
+                                }
+                            }
+                        }
+                    }
+                }
+                itemsIndexed(due, key = { index, _ -> "${day.date}/$index" }, contentType = { _, _ -> "deadline" }) { index, event ->
+                    val last = index == due.lastIndex
+                    CapacitySlice(first = false, last = lastDay && last) {
+                        Column(Modifier.fillMaxWidth().background(if (hit?.toString() == day.date) colors.primaryContainer else colors.surface)
+                            .padding(start = 12.dp, end = 12.dp, bottom = if (last) 2.dp else 0.dp)) {
+                            tasks[event.taskId]?.let { task ->
+                                Line(task.title, model.due(event.start), Icons.Rounded.Flag) {
+                                    model.nextId = event.occurrenceId
+                                    model.open("task/" + task.id)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            item(key = "legend") {
+                FlowRow(Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(9.dp).background(colors.primary, androidx.compose.foundation.shape.RoundedCornerShape(2.dp)))
+                        Text("  Work blocks", style = type.bodySmall, color = colors.secondary)
+                    }
+                    Text("┊ Capacity", style = type.bodySmall, color = colors.secondary)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.Flag, null, Modifier.size(14.dp), tint = colors.secondary)
+                        Text(" Deadlines", style = type.bodySmall, color = colors.secondary)
+                    }
+                }
+            }
+            val count = plan.unscheduled.size
+            item(key = "unscheduledTitle") {
+                Section(if (custom) "Unscheduled in range" else "Unscheduled this week", count.toString())
+            }
+            item(key = "unscheduled") {
+                Panel(recessed = true) {
+                    if (count == 0 && plan.privateCount == 0) {
+                        Text("No unscheduled work", Modifier.padding(16.dp), style = type.bodyMedium, color = colors.secondary)
+                    }
+                    if (count > 0) FlowRow(Modifier.padding(10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        plan.unscheduled.forEach { id ->
+                            val task = tasks[id] ?: return@forEach
+                            DragPill(DragItem(id, null), wire, task.title, task.blockedBy.isNotEmpty(), false, drag?.id == id)
+                        }
+                    }
+                    PrivatePlanRow(model, plan.privateCount)
+                }
+            }
+            item(key = "totals") {
+                Column {
+                    Spacer(Modifier.height(14.dp))
+                    PlanTotals(plan, month = false)
+                    Text("${plan.taskCount} tasks · ${plan.commitments} commitments · ${duration(plan.capacity)} capacity",
+                        Modifier.padding(vertical = 12.dp), style = type.bodySmall, color = colors.secondary)
+                }
+            }
+        }
+        drag?.let { current ->
+            Surface(Modifier.offset {
+                IntOffset((cursor.x - container.x).roundToInt() - 80, (cursor.y - container.y).roundToInt() - 70)
+            }.widthIn(max = 220.dp), shape = shape, color = colors.surface, shadowElevation = 6.dp,
+                border = BorderStroke(1.dp, colors.primary)) {
+                Text(tasks[current.id]?.title.orEmpty(), Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                    style = type.titleSmall, color = colors.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+    choose?.let { item ->
+        AlertDialog(onDismissRequest = { choose = null }, title = { Text(tasks[item.id]?.title.orEmpty()) }, text = {
+            LazyColumn {
+                item {
+                    Line("Open task", icon = Icons.Rounded.OpenInNew) { choose = null; model.nextId = item.event?.occurrenceId; model.open("task/" + item.id) }
+                    Section("Move block to")
+                }
+                items(plan.days, key = { it.date }) { day ->
+                    val date = LocalDate.parse(day.date)
+                    if (date != item.origin) Line(date.print("EEE d MMM"), duration(day.minutes)) {
+                        choose = null; drop(item, date)
+                    }
+                }
+            }
+        }, confirmButton = { TextButton({ choose = null }) { Text("Cancel") } })
+    }
+    move?.let { edit ->
+        ModalBottomSheet(onDismissRequest = { move = null }, sheetMaxWidth = 600.dp, containerColor = colors.surface) {
+            Column(Modifier.padding(horizontal = 20.dp).verticalScroll(rememberScrollState())) {
+                Text("Move recurring block", style = type.headlineMedium)
+                listOf("one" to "This occurrence", "future" to "This and future occurrences",
+                    "all" to "All occurrences").forEach { (key, label) ->
+                    Line(label) { move = null; commit(edit, key) }
+                }
+            }
+        }
+    }
+}
+
+// Extend the standard panel's rounded ends outside the visible slice. The lazy
+// rows meet with a single continuous border, including when scrolling mid-day.
+@Composable
+private fun CapacitySlice(first: Boolean, last: Boolean, content: @Composable ColumnScope.() -> Unit) {
+    val before = if (first) 0.dp else 14.dp
+    val after = if (last) 0.dp else 14.dp
+    Panel(Modifier.clipToBounds().layout { measurable, constraints ->
+        val child = measurable.measure(constraints)
+        val top = before.roundToPx()
+        layout(child.width, child.height - top - after.roundToPx()) { child.placeRelative(0, -top) }
+    }) {
+        Column(Modifier.padding(top = before, bottom = after), content = content)
+    }
+}
+
+private class DragWire(val start: (DragItem, Offset) -> Unit, val update: (Offset) -> Unit,
+                       val finish: (Boolean) -> Unit, val click: (DragItem) -> Unit)
+
+@Composable
+private fun DragPill(item: DragItem, actions: DragWire, label: String, blocked: Boolean, overlap: Boolean, active: Boolean) {
+    var coordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val latest by rememberUpdatedState(actions)
+    val pinnable = LocalPinnableContainer.current
+    Row(Modifier.heightIn(min = 48.dp).widthIn(max = 280.dp)
+        .onGloballyPositioned { coordinates = it }
+        .pointerInput(item, pinnable) {
+            // Keep the source's gesture handler alive when the list scrolls it out of view.
+            var pin: PinnableContainer.PinnedHandle? = null
+            fun release() { pin?.release(); pin = null }
+            try {
+                detectDragGesturesAfterLongPress(
+                    onDragStart = { point -> coordinates?.takeIf { it.isAttached }?.let {
+                        pin = pinnable?.pin()
+                        latest.start(item, it.localToRoot(point))
+                    } },
+                    onDragEnd = { release(); latest.finish(true) }, onDragCancel = { release(); latest.finish(false) },
+                    onDrag = { change, _ ->
+                        change.consume()
+                        coordinates?.takeIf { it.isAttached }?.let { latest.update(it.localToRoot(change.position)) }
+                    }
+                )
+            } finally { release() }
+        }.clickable { actions.click(item) }.padding(vertical = 4.dp).clip(shape)
+        .background(if (active) colors.primaryContainer else colors.surface)
+        .border(1.dp, if (active) colors.primary else colors.outlineVariant, shape)
+        .padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Icon(if (blocked) Icons.Rounded.Link else Icons.Rounded.DragIndicator,
+            if (blocked) "Blocked" else "Drag to a day", Modifier.size(16.dp), tint = colors.secondary)
+        Text(label + (if (blocked) " · Blocked" else "") + (if (overlap) " · Overlap" else ""),
+            style = type.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun CapacityMeter(day: DayPlan, modifier: Modifier) {
+    val tray = colors.surfaceVariant
+    val blue = colors.primary
+    val red = colors.error
+    val marker = colors.secondary
+    val ink = colors.onSurface
+    Canvas(modifier.height(28.dp).semantics {
+        contentDescription = "${duration(day.minutes)} planned against ${duration(day.capacity)} capacity"
+    }) {
+        val max = maxOf(60f, day.minutes.toFloat(), day.capacity * 1.33f)
+        val y = size.height / 2f
+        val scale = size.width / max
+        val target = day.capacity * scale
+        val stroke = 7.dp.toPx()
+        drawRoundRect(tray, Offset(0f, y - stroke / 2), Size(size.width, stroke), CornerRadius(stroke / 2))
+        var used = 0f
+        for (event in day.events.filter { it.minutes > 0 }) {
+            val end = used + event.minutes * scale
+            val gap = minOf(1.dp.toPx(), (end - used) / 6)
+            val color = if (event.locked) ink else blue
+            fun segment(start: Float, to: Float, tint: Color) {
+                if (to > start) drawRoundRect(tint, Offset(start + gap, y - stroke / 2),
+                    Size((to - start - 2 * gap).coerceAtLeast(1f), stroke), CornerRadius(2.dp.toPx()))
+            }
+            segment(used, minOf(end, target), color)
+            segment(maxOf(used, target), end, red)
+            used = end
+        }
+        drawLine(marker, Offset(target, 1f), Offset(target, size.height - 1), 1.dp.toPx(),
+            pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx())))
+    }
+}
+
+@Composable
+private fun PrivatePlanRow(model: Planner, count: Int) {
+    if (count > 0) Line(if (count == 1) "1 private task" else "$count private tasks", icon = Icons.Rounded.Lock) {
+        model.unlock()
+    }
+}

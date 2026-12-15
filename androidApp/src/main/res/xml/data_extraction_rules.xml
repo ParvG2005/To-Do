@@ -1,0 +1,10 @@
+<data-extraction-rules>
+    <!-- Android includes the SQLite -journal and -wal sidecars for a database
+         file rule. Keep WorkManager and other device-specific stores out. -->
+    <cloud-backup>
+        <include domain="database" path="daylight.db" />
+    </cloud-backup>
+    <device-transfer>
+        <include domain="database" path="daylight.db" />
+    </device-transfer>
+</data-extraction-rules>

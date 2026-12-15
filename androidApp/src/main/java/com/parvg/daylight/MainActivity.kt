@@ -1,0 +1,262 @@
+package com.parvg.daylight
+
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.ui.*
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.*
+import daylight.core.*
+import java.time.*
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import android.Manifest
+import android.content.*
+import android.content.pm.PackageManager
+import android.os.*
+import android.speech.*
+import android.view.WindowManager
+import androidx.activity.*
+import androidx.activity.compose.*
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.biometric.BiometricManager.Authenticators.*
+import androidx.biometric.BiometricPrompt
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.core.view.WindowCompat
+import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.viewModelScope
+import androidx.navigation.compose.*
+import com.parvg.daylight.alerts.*
+import com.parvg.daylight.surfaces.*
+import com.parvg.daylight.track.*
+import kotlinx.coroutines.*
+import android.net.Uri
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+
+// A share target stays in the sending app's task and finishes when capture closes.
+class ShareActivity:MainActivity()
+
+open class MainActivity:FragmentActivity() {
+    val model:Planner by viewModels()
+    private var speech:SpeechRecognizer?=null
+    private val permission=registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if(granted)startSpeech() else model.error="Allow microphone access to dictate a task."
+    }
+    override fun onCreate(savedInstanceState:Bundle?) {
+        if(this !is ShareActivity) installSplashScreen()
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        model.authenticate={ action ->
+            val prompt=BiometricPrompt(this,object:BiometricPrompt.AuthenticationCallback(){
+                override fun onAuthenticationSucceeded(result:BiometricPrompt.AuthenticationResult){ action() }
+            })
+            prompt.authenticate(BiometricPrompt.PromptInfo.Builder().setTitle(getString(R.string.private_title))
+                .setSubtitle(getString(R.string.private_reason)).setAllowedAuthenticators(BIOMETRIC_STRONG or DEVICE_CREDENTIAL).build())
+        }
+        model.listen=if(SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {{
+            if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)startSpeech()
+            else permission.launch(Manifest.permission.RECORD_AUDIO)
+        }} else null
+        if(savedInstanceState==null)model.receive(intent)
+        setContent {
+            DaylightTheme(model.state.settings.appearance) {
+                val light=colors.background==Color(0xfff5f3ee)
+                val view=LocalView.current
+                val unlocked=model.state.unlocked
+                SideEffect {
+                    setRecentsScreenshotEnabled(!unlocked)
+                    if(unlocked)window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                    else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                    WindowCompat.getInsetsController(window,view).apply {
+                        isAppearanceLightStatusBars=light
+                        isAppearanceLightNavigationBars=light
+                    }
+                }
+                if(this@MainActivity is ShareActivity) {
+                    if(model.modal==null) LaunchedEffect(Unit){
+                        if(model.notice!=null) android.widget.Toast.makeText(this@MainActivity,model.notice,android.widget.Toast.LENGTH_SHORT).show()
+                        finish()
+                    }
+                    Dialogs(model)
+                } else AppShell(model)
+            }
+        }
+    }
+    override fun onKeyShortcut(keyCode:Int,event:android.view.KeyEvent):Boolean {
+        if((!event.isCtrlPressed && !event.isMetaPressed) || model.modal!=null || model.confirmation!=null || model.error!=null)
+            return super.onKeyShortcut(keyCode,event)
+        when(keyCode) {
+            android.view.KeyEvent.KEYCODE_N -> model.sheet("capture")
+            android.view.KeyEvent.KEYCODE_F -> model.open("search")
+            android.view.KeyEvent.KEYCODE_Z -> {
+                if(event.isShiftPressed && model.state.canRedo)model.send(Redo)
+                else if(!event.isShiftPressed && model.state.canUndo)model.send(Undo)
+            }
+            android.view.KeyEvent.KEYCODE_ENTER -> {
+                val task=model.item(model.route.takeIf{it.startsWith("task/")}?.substringAfter('/'))
+                if(model.selection.isNotEmpty())model.toggle(model.selection.toList(),true)
+                else if(task!=null)model.toggle(listOf(task.id),true,task.nextOccurrenceId)
+                else return super.onKeyShortcut(keyCode,event)
+            }
+            in android.view.KeyEvent.KEYCODE_1..android.view.KeyEvent.KEYCODE_5 ->
+                model.open(tabs[keyCode-android.view.KeyEvent.KEYCODE_1])
+            else -> return super.onKeyShortcut(keyCode,event)
+        }
+        return true
+    }
+    override fun onNewIntent(intent:Intent){ super.onNewIntent(intent); setIntent(intent); model.receive(intent) }
+    override fun onStart(){
+        super.onStart()
+        model.secure=getSystemService(android.app.KeyguardManager::class.java).isDeviceSecure
+        model.unlockJob?.cancel()
+        if(!model.secure || (model.lockAt?:Long.MAX_VALUE)<=SystemClock.elapsedRealtime())model.lock()
+        model.lockAt=null
+        model.foreground()
+        SurfaceServices.onForeground(this)
+        DaylightAlerts.refresh(this)
+    }
+    override fun onStop(){
+        if(!isChangingConfigurations && model.state.unlocked){
+            val timeout=model.state.settings.lockDelay*1000L
+            model.lockAt=SystemClock.elapsedRealtime()+timeout
+            if(timeout==0L)model.lock() else model.unlockJob=model.viewModelScope.launch { delay(timeout);model.lock() }
+        }
+        speech?.cancel()
+        super.onStop()
+    }
+    override fun onDestroy(){speech?.destroy();model.listen=null;model.authenticate=null;super.onDestroy()}
+    private fun startSpeech(){
+        speech?.destroy()
+        speech=SpeechRecognizer.createOnDeviceSpeechRecognizer(this).apply {
+            setRecognitionListener(object:RecognitionListener {
+                override fun onResults(results:Bundle) { model.talking=false;model.dictated=results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull() }
+                override fun onError(code:Int){ model.talking=false;model.error="Couldn’t hear that. Try again or type the title." }
+                override fun onReadyForSpeech(params:Bundle?) {model.talking=true}
+                override fun onBeginningOfSpeech() {}
+                override fun onRmsChanged(rmsdB:Float) {}
+                override fun onBufferReceived(buffer:ByteArray?) {}
+                override fun onEndOfSpeech(){model.talking=false}
+                override fun onPartialResults(partialResults:Bundle?){}
+                override fun onEvent(eventType:Int,params:Bundle?){}
+            })
+            startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE,true)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM))
+        }
+    }
+}
+private val tabs=listOf("today","inbox","lists","plan","track")
+@Composable fun AppShell(model:Planner){
+    SyncAppearance(model)
+    val nav=rememberNavController()
+    val entry by nav.currentBackStackEntryAsState()
+    val current=entry?.arguments?.getString("page")?:"today"
+    val root=current in tabs
+    val icons=listOf(Icons.Rounded.Today,Icons.Rounded.Inbox,Icons.Rounded.Checklist,Icons.Rounded.CalendarMonth,Icons.Rounded.ShowChart)
+    LaunchedEffect(current){model.route=current;model.selection=emptySet()}
+    LaunchedEffect(nav) {
+        for(route in model.destinations) when(route){
+            "back"->nav.popBackStack()
+            "today"->nav.popBackStack("today",false)
+            else-> nav.navigate("page/"+Uri.encode(route)) {
+                if(route in tabs)popUpTo("today")
+                // All pushed screens share the page/{page} destination. Single-top
+                // would replace the previous page even when its argument differs.
+                launchSingleTop=route in tabs
+            }
+        }
+    }
+    LaunchedEffect(Unit){
+        while(true){
+            delay(30000)
+            val currentTime=ZonedDateTime.now()
+            if(currentTime.toLocalDate()!=model.today || currentTime.zone!=model.now.zone)model.refresh()
+            else model.now=currentTime
+        }
+    }
+    Box(Modifier.fillMaxSize().background(colors.background).windowInsetsPadding(WindowInsets.safeDrawing).imePadding(),contentAlignment=Alignment.TopCenter){
+        Column(Modifier.widthIn(max=600.dp).fillMaxSize()){
+            Box(Modifier.weight(1f)){
+                NavHost(nav,startDestination="today"){
+                    composable("today"){ Route(model,"today") }
+                    composable("page/{page}") { Route(model,it.arguments?.getString("page").orEmpty()) }
+                }
+            }
+            model.notice?.let { message ->
+                Snackbar(Modifier.padding(horizontal=20.dp,vertical=4.dp),shape=RoundedCornerShape(24.dp),
+                    containerColor=if(colors.background==Color(0xff141518))colors.surfaceVariant else colors.onBackground,
+                    contentColor=Color.White,action={if(model.state.canUndo)TextButton({model.send(Undo)}){Text("Undo",color=Color(0xffaeb9ff))}}){ Text(message,maxLines=1,overflow=TextOverflow.Ellipsis) }
+            }
+            if(model.selection.isNotEmpty()) BulkBar(model)
+            else if(root || current.startsWith("list/") && model.folder(current.substringAfter('/'))?.let{!it.archived && (!it.isPrivate || model.state.unlocked)}==true) {
+                Panel(Modifier.padding(horizontal=20.dp,vertical=10.dp).clip(CircleShape).border(1.dp,colors.outlineVariant,CircleShape)) {
+                    Row(Modifier.fillMaxWidth().heightIn(min=54.dp).clickable { model.sheet("capture") }.padding(horizontal=18.dp),verticalAlignment=Alignment.CenterVertically) {
+                        Text("Capture…",Modifier.weight(1f),color=colors.secondary)
+                        if(model.listen!=null)Action(Icons.Rounded.Mic,"Dictate task"){model.sheet("dictate")}
+                    }
+                }
+            }
+            if(root){
+                HorizontalDivider(color=colors.outlineVariant)
+                NavigationBar(containerColor=colors.background,tonalElevation=0.dp,windowInsets=WindowInsets(0,0,0,0)){
+                    tabs.forEachIndexed { i,tab ->
+                        NavigationBarItem(modifier=Modifier.testTag("tab-"+tab),selected=current==tab,onClick={model.open(tab)},icon={
+                            val count=if(i==1)model.state.tasks.count{it.deletedAt==null && it.listId==null && it.parentId==null && !it.done} else 0
+                            BadgedBox(badge={if(count>0)Badge(containerColor=fillBlue,contentColor=Color.White){Text(count.toString())}}){Icon(icons[i],null)}
+                        },label={Text(tab.replaceFirstChar {it.uppercase()},style=type.labelMedium)},
+                            colors=NavigationBarItemDefaults.colors(selectedIconColor=colors.primary,selectedTextColor=colors.primary,indicatorColor=colors.primaryContainer,
+                                unselectedIconColor=colors.secondary,unselectedTextColor=colors.secondary))
+                    }
+                }
+            }
+        }
+        AlertPermissionHost(anotherSheetOpen=model.modal!=null || model.confirmation!=null || model.error!=null)
+    }
+    BackHandler(enabled=model.selection.isNotEmpty()){model.selection=emptySet()}
+    Dialogs(model)
+}
+
+@Composable private fun Dialogs(model:Planner) {
+    model.modal?.let{ route->key(route){SheetContent(model,route)} }
+    model.confirmation?.let { request->Ask(request.title,request.message,request.positive,close={model.confirmation=null},action=request.action) }
+    model.error?.let { text->AlertDialog(onDismissRequest={model.error=null},title={Text("Daylight")},text={Text(text)},confirmButton={TextButton({model.error=null}){Text("OK")}}) }
+}
+
+@Composable fun Route(model:Planner,route:String){
+    val id=route.substringAfter('/',"")
+    when(route.substringBefore('/')){
+        "today" -> TodayScreen(model)
+        "track" -> TrackScreen(model)
+        "tracker" -> TrackerDetail(model,id)
+        "health" -> HealthAccessScreen(model::back)
+        "notifications" -> NotificationSettingsScreen(model::back)
+        "plan" -> PlanScreen(model)
+        "task" -> DetailScreen(model,id)
+        "list" -> LibraryScreen(model,id)
+        "inbox" -> LibraryScreen(model,null)
+        "lists" -> ListsScreen(model)
+        "search" -> SearchScreen(model)
+        "lock" -> PrivateScreen(model)
+        else -> SettingsScreen(model,route)
+    }
+}
+@Composable fun PrivateScreen(model:Planner) {
+    Column{Header("Private",model::back);Spacer(Modifier.height(70.dp))
+        Panel(Modifier.padding(20.dp)){Column(Modifier.padding(22.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(16.dp)){
+            Icon(Icons.Rounded.Lock,null,tint=colors.primary)
+            Text("Private",style=type.headlineMedium)
+            if(!model.secure)Text("Set a screen lock to use Private.")
+            Primary("Unlock",model.secure){model.unlock()}
+        }}
+    }
+}

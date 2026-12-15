@@ -1,0 +1,48 @@
+<resources>
+    <string name="surface_today">Today</string>
+    <string name="surface_capture">Capture</string>
+    <string name="surface_capture_hint">Capture…</string>
+    <string name="surface_tracker">Tracker</string>
+    <string name="surface_choose">Choose a tracker</string>
+    <string name="surface_no_trackers">Add a public tracker in Daylight to use this widget.</string>
+    <string name="surface_new_task">New task</string>
+    <string name="surface_search">Search</string>
+    <string name="surface_today_description">See upcoming tasks, complete them or capture a new one.</string>
+    <string name="surface_tracker_description">See progress and log an entry for one tracker.</string>
+    <string name="surface_capture_description">Open Quick capture in Daylight.</string>
+    <string name="surface_private">Private</string>
+    <string name="surface_hidden">%1$d private</string>
+    <string name="surface_done">%1$d of %2$d done</string>
+    <string name="surface_progress">%1$s of %2$s</string>
+    <string name="surface_left">%1$d left</string>
+    <string name="surface_today_left">Today · %1$d left</string>
+    <string name="surface_empty">No tasks left today</string>
+    <string name="surface_complete">Complete %1$s</string>
+    <string name="surface_log">Log %1$s</string>
+    <string name="surface_health">Health Connect</string>
+    <string name="surface_health_title">Daylight and Health Connect</string>
+    <string name="surface_health_body">Daylight reads and writes only the data you turn on for a tracker, and keeps it on this phone.</string>
+    <string name="surface_types">WHAT EACH TRACKER USES</string>
+    <string name="surface_sleep">Sleep · bedtime and wake time</string>
+    <string name="surface_fitness">Fitness · workout type and duration</string>
+    <string name="surface_water">Water · hydration amounts</string>
+    <string name="surface_period">Period · menstrual flow</string>
+    <string name="surface_disconnect">TURN ACCESS OFF</string>
+    <string name="surface_disconnect_body">Open the tracker’s health setting, or manage Daylight in Health Connect. Turning access off keeps entries you already imported.</string>
+    <string name="surface_open_health">Open Health Connect</string>
+    <string name="surface_unavailable">Health Connect is unavailable on this device.</string>
+    <string name="surface_history">Imported the last 30 days</string>
+    <string name="surface_history_limit">Without history access, the first import is limited to 30 days.</string>
+    <string name="surface_background">Imports run when you open Daylight.</string>
+    <string name="surface_read">Import from Health Connect</string>
+    <string name="surface_write">Write manual entries to Health Connect</string>
+    <string name="surface_reconnect">Allow access again</string>
+    <string name="surface_grant_needed">Access is off. Your saved entries stay in Daylight.</string>
+    <string name="surface_write_failed">Saved in Daylight. Health Connect could not save a copy.</string>
+    <string name="surface_health_note">Import up to 90 days of history. History and background access are optional. Choose which directions to enable for this tracker.</string>
+    <string name="surface_back">Back</string>
+    <string name="surface_privacy">Privacy policy</string>
+    <!-- Release configuration may substitute the published HTTPS privacy policy. -->
+    <string name="surface_privacy_url" translatable="false"></string>
+    <string name="surface_offline_policy">Daylight stores your planner, tracker entries and settings on this device. It has no account, advertising or analytics service.\n\nIf you enable a health connection, Daylight reads the selected record types into that tracker and writes only your manual entries if you enable writing. Background import and history access are optional. Other apps you authorize in Health Connect may read the records Daylight writes there.\n\nYou can turn off access in the tracker or in Health Connect. To remove already copied data, delete entries in Daylight and remove the corresponding records in Health Connect. Deleting one copy does not automatically erase the other.\n\nAndroid can back up the database or move it to another device according to your system settings. Restored health links need your permission again. Exports you save or share may contain sensitive information. Keep copies in a location you trust.</string>
+</resources>

@@ -1,0 +1,220 @@
+package com.parvg.daylight.surfaces
+
+import android.app.Application
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.key
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
+import com.github.takahirom.roborazzi.RoborazziComposeOptions
+import com.github.takahirom.roborazzi.captureRoboImage
+import com.github.takahirom.roborazzi.fontScale
+import com.github.takahirom.roborazzi.size
+import com.parvg.daylight.DaylightTheme
+import com.parvg.daylight.Planner
+import com.parvg.daylight.TodayScreen
+import com.parvg.daylight.alerts.AlertStatus
+import com.parvg.daylight.alerts.Explain
+import com.parvg.daylight.alerts.ExplanationSheet
+import com.parvg.daylight.alerts.NotificationSettingsScreen
+import com.parvg.daylight.PlanScreen
+import com.parvg.daylight.planWeek
+import com.parvg.daylight.Route
+import com.github.takahirom.roborazzi.InternalRoborazziApi
+import com.github.takahirom.roborazzi.runWithRoborazziComposeActivity
+import com.github.takahirom.roborazzi.setRoborazziContent
+import com.github.takahirom.roborazzi.fetchRobolectricWindowRoots
+import androidx.compose.runtime.Composable
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import daylight.store.openTestStore
+import org.robolectric.shadows.ShadowLooper
+import java.util.concurrent.TimeUnit
+import com.parvg.daylight.SheetContent
+import daylight.core.*
+import java.time.ZonedDateTime
+import java.util.TimeZone
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/**
+ * Run with DAYLIGHT_SNAPSHOT_MATRIX=1 and :androidApp:recordRoborazziDebug, then
+ * :androidApp:verifyRoborazziDebug. DAYLIGHT_SNAPSHOT_PROFILE optionally shards by device.
+ * Filenames omit database identifiers. Layout sizes are the AVD display bounds converted to dp.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [37], application = Application::class, qualifiers = "en-rUS-mdpi")
+class DaylightSnapshotTest {
+    private data class Profile(val name: String, val width: Int, val height: Int)
+    private val devices = listOf(Profile("phone", 448, 997), Profile("fold-closed", 443, 994),
+        Profile("fold-open", 852, 883), Profile("tablet-landscape", 1280, 800))
+
+    @Test @OptIn(ExperimentalRoborazziApi::class)
+    fun screensAndSheets() {
+        val full = System.getenv("DAYLIGHT_SNAPSHOT_MATRIX") == "1"
+        val profile = System.getenv("DAYLIGHT_SNAPSHOT_PROFILE")
+        val previousZone = TimeZone.getDefault()
+        val previousEnvironment = SurfaceServices.environment
+        SurfaceServices.environment = SurfaceEnvironment(health = { null })
+        TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+        try {
+            val fixed = ZonedDateTime.parse("2026-12-15T10:29:00Z")
+            val app = RuntimeEnvironment.getApplication() as Application
+            val env = Environment(now = { kotlinx.datetime.Instant.fromEpochMilliseconds(fixed.toInstant().toEpochMilli()) },
+                zone = { kotlinx.datetime.TimeZone.UTC }, systemFirstWeekday = { 2 })
+            val model = Planner(app, openTestStore(app, env))
+            fun save(command: Command): String {
+                val response = model.store.command(command)
+                assertTrue(response.toString(), response.succeeded)
+                return response.resultId.orEmpty()
+            }
+            val day = fixed.toLocalDate().toString()
+            fun block(time: String, duration: Int) = WorkBlock(date = day, time = time, durationMin = duration)
+            val list = save(CreateList("Weekend trip", color = "moss"))
+            val errands = save(CreateList("Errands", color = "blue"))
+            save(CreateTask("Renew passport photos", listId = errands, deadline = Deadline("2026-12-14")))
+            val plants = save(CreateTask("Water plants", block = block("09:00", 45)))
+            save(CompleteTasks(listOf(plants), true))
+            val task = save(CreateTask("Draft slides", listId = list, block = block("10:00", 60),
+                deadline = Deadline(day, "16:00"), steps = listOf("Review brief", "Choose photos", "Cover slide", "Results chart"),
+                tags = listOf("planning"), priority = "high"))
+            val steps = model.store.readSnapshot().tasks.filter { it.parentId == task }.sortedBy { it.order }
+            save(CompleteTasks(steps.take(2).map { it.id }, true))
+            save(CreateTask("Call with Priya", listId = list, block = block("10:30", 40)))
+            save(CreateTask("Book train tickets", listId = list, block = block("13:00", 35), tags = listOf("travel")))
+            save(CreateTask("Pay rent", listId = errands, block = block("15:00", 40)))
+            save(CreateTask("Mum’s birthday", repeatRule = RepeatRule("yearly", day)))
+            save(CreateTask("Call mum"))
+            save(CreateTask("Pick a gift idea"))
+            save(CreateTask("Send for review", prerequisites = listOf("Draft slides")))
+            save(SaveTemplate(task, "Weekly check-in"))
+            val archived = save(CreateList("Old projects", color = "slate"))
+            save(EditList(archived, archived = true))
+            val trashed = save(CreateTask("Return library books"))
+            save(DeleteTasks(listOf(trashed)))
+            val starters = TrackStarters.all(day)
+            val water = save(SaveTracker(starters.first { it.starterKind == "water" }.copy(checkIn = "pinned")))
+            save(SaveTracker(starters.first { it.starterKind == "mood" }.copy(checkIn = "pinned", isPrivate = false)))
+            save(SaveTracker(starters.first { it.starterKind == "medication" }.copy(
+                name = "Meds", isPrivate = false, checkIn = "pinned", repeatRule = RepeatRule("daily", day, times = listOf("21:00")))))
+            save(LogEntry(water, listOf(TrackValue("amount", "5")), at = fixed.toInstant().toEpochMilli()))
+            model.refresh()
+            model.now = fixed
+            model.selectedDate = fixed.toLocalDate()
+            model.secure = true
+            assertEquals(4, model.children(task).size)
+            assertEquals(listOf(task), model.state.tasks.single { it.title == "Send for review" }.blockedBy)
+            assertTrue(model.state.tracking!!.trackers.any { it.id == water })
+            val fixedDay = model.schedule(model.today)
+            assertTrue(fixedDay.overdue.isNotEmpty())
+            val events = fixedDay.days.single().events
+            assertTrue(events.any { it.done && it.kind == "block" })
+            assertTrue(events.any { it.kind == "deadline" })
+            assertTrue(events.any { it.start.time == null })
+            assertTrue(events.count { it.overlap } >= 2)
+            val monday = planWeek(model.today, 2)
+            val month = model.today.withDayOfMonth(1)
+            val calendar = mapOf(
+                "plan-day" to (0 to fixedDay),
+                "plan-week" to (1 to model.schedule(monday, monday.plusDays(6))),
+                "plan-month" to (2 to model.schedule(month, month.plusMonths(1).minusDays(1))),
+                "plan-custom" to (3 to model.schedule(model.today, model.today.plusDays(13)))
+            )
+            val pages = calendar.keys + listOf("today", "inbox", "lists", "track", "settings", "search", "archive",
+                "trash", "backup", "memory", "health", "notifications", "templates", "tags", "capacity",
+                "list/$list", "task/$task", "tracker/$water", "lock", "picker")
+            val sheets = listOf("exact-alerts", "allow-notifications", "capture", "newList", "editList/$list", "move", "bulkTags", "addStep/$task", "trackLog/$water", "trackNew", "trackEdit/$water",
+                "trackExcuse/$water", "schedule/$task", "deadline/$task", "repeat/$task", "alerts/$task", "edit/$task")
+            val routes = if (full) pages + sheets else listOf("today", "health", "picker")
+            val selected = if (!full) devices.take(1) else devices.filter { profile == null || it.name == profile }
+            assertTrue("Unknown DAYLIGHT_SNAPSHOT_PROFILE", selected.isNotEmpty())
+            for (device in selected) for (theme in listOf("light", "dark")) {
+                for (scale in if (full) listOf(1f, 2f) else listOf(1f)) {
+                    val options = RoborazziComposeOptions {
+                        size(device.width, device.height)
+                        fontScale(scale)
+                    }
+                    for (route in routes) {
+                        val sheet = route in sheets
+                        val explanation = when (route) {
+                            "exact-alerts" -> Explain.Exact
+                            "allow-notifications" -> Explain.Notifications
+                            else -> null
+                        }
+                        val page = if (explanation != null) "notifications" else if (sheet) "today" else route
+                        model.route = page
+                        val modalRoute = if (route == "bulkTags") "tags" else route
+                        model.selection = if (route == "move" || route == "bulkTags") setOf(task) else emptySet()
+                        model.modal = modalRoute.takeIf { sheet }
+                        val name = route.substringBefore('/')
+                        val base = System.getenv("DAYLIGHT_SNAPSHOT_DIR") ?: "src/test/snapshots"
+                        val folder = "$base/${device.name}/$theme-${(scale * 100).toInt()}"
+                        captureFrame("$folder/$name.png", options, sheet) {
+                            DaylightTheme(theme) {
+                                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                                        Column(Modifier.widthIn(max = 600.dp).fillMaxSize()) {
+                                            key(route) {
+                                                if (page == "picker") TrackerPicker(model.state.tracking!!.choices(), water) {}
+                                                else if (page == "today") TodayScreen(model, fixedDay)
+                                                else if (page == "notifications") NotificationSettingsScreen({}, model.state.settings,
+                                                    AlertStatus(loaded = true, allowed = true, exact = false, hasAlerts = true, coverage = "2027-01-31"))
+                                                else if (page in calendar) PlanScreen(model, calendar.getValue(page).first, calendar.getValue(page).second)
+                                                else Route(model, page)
+                                            }
+                                        }
+                                    }
+                                }
+                                if (explanation != null) ExplanationSheet(explanation, {}, {})
+                                else if (sheet) SheetContent(model, modalRoute)
+                            }
+                        }
+                    }
+                }
+            }
+        } finally {
+            TimeZone.setDefault(previousZone)
+            SurfaceServices.environment = previousEnvironment
+        }
+    }
+
+    /** API 37 PixelCopy can return a transparent buffer for a newly attached static screen.
+     * Draw settled native view roots in z order. This also captures the scrim and bottom sheet. */
+    @OptIn(ExperimentalRoborazziApi::class, InternalRoborazziApi::class)
+    private fun captureFrame(path: String, options: RoborazziComposeOptions, sheet: Boolean,
+                             content: @Composable () -> Unit) {
+        runWithRoborazziComposeActivity(options, content) { scenario, configured ->
+            scenario.setRoborazziContent(configured)
+            ShadowLooper.shadowMainLooper().idleFor(900, TimeUnit.MILLISECONDS)
+            val roots = fetchRobolectricWindowRoots().map { it.decorView }
+            check(roots.isNotEmpty() && (!sheet || roots.size > 1)) { "Window missing in $path" }
+            val width = roots.first().width
+            val height = roots.first().height
+            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            try {
+                val canvas = Canvas(bitmap)
+                for (view in roots) {
+                    val at = IntArray(2)
+                    view.getLocationOnScreen(at)
+                    canvas.save()
+                    canvas.translate(at[0].toFloat(), at[1].toFloat())
+                    view.draw(canvas)
+                    canvas.restore()
+                }
+                val colors = hashSetOf<Int>()
+                for (y in 0 until height step 8) for (x in 0 until width step 8) colors += bitmap.getPixel(x, y)
+                check(colors.size > 5) { "Empty capture at $path" }
+                bitmap.captureRoboImage(path)
+            } finally { bitmap.recycle() }
+        }
+    }
+}

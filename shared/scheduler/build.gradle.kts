@@ -1,11 +1,15 @@
 plugins {
     kotlin("multiplatform")
-    id("com.android.library")
+    id("com.android.kotlin.multiplatform.library")
     id("co.touchlab.skie")
 }
 kotlin {
     jvmToolchain(17)
-    androidTarget()
+    android {
+        namespace = "daylight.scheduler"
+        compileSdk { version = release(37) { minorApiLevel = 2 } }
+        minSdk = 34
+    }
     jvm()
     listOf(iosArm64(), iosSimulatorArm64()).forEach { target ->
         target.binaries.framework {
@@ -26,11 +30,6 @@ kotlin {
     }
 }
 
-android {
-    namespace = "daylight.scheduler"
-    compileSdk = 35
-    defaultConfig { minSdk = 34 }
-}
 
 skie {
     analytics {

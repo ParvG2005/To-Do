@@ -102,7 +102,9 @@ internal class TrackEditor(private val s: State, private val env: Environment, p
         val old = c.id?.let { requireNotNull(s.trackEntries[it]).also { e -> require(e.trackerId == t.id && e.deletedAt == null) } }
         require((c.occurrenceId == null) == (c.alertId == null))
         val key = c.occurrenceId?.let { occurrence ->
-            require(old == null && occurrence.startsWith(t.id + "@") && t.alerts.any { it.id == c.alertId })
+            // A dose still belongs to its schedule when notification defaults are off.
+            val silentDose = t.starterKind == "medication" && t.alerts.isEmpty() && c.alertId == ""
+            require(old == null && occurrence.startsWith(t.id + "@") && (silentDose || t.alerts.any { it.id == c.alertId }))
             val day = LocalDate.parse(occurrence.substringAfter('@').take(10))
             require(Recurrence.expand(t.id, requireNotNull(t.repeatRule), day, day, env.zone()).any { it.id == occurrence })
             if (t.starterKind == "medication") occurrence else occurrence + "/" + c.alertId

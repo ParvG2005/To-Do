@@ -99,6 +99,8 @@ internal fun Rig.checkOccurrenceAlerts() {
     run(SaveAlert(step, Alert(anchor = "occurrence", offsetMin = -15)))
     val original = store.alertWork().candidates.sortedBy { it.fireAt }
     assertEquals(9, original.size)
+    assertEquals(original.last().occurrenceId, store.occurrence(id, original.last().occurrenceId)?.id)
+    assertNull(store.occurrence(step, original.last().occurrenceId))
     val tuesday = original[1]
     now += 12.minutes
     assertTrue(store.respondToAlert(tuesday, "complete", false))
@@ -151,7 +153,7 @@ internal fun Rig.checkAnchorsAndPrivatePlan() {
 
     unlock(true)
     val safe = run(CreateList("Safe", isPrivate = true))
-    run(CreateTask("Therapy", listId = safe, block = WorkBlock(date = "2026-12-15", time = "16:00", durationMin = 60)))
+    val therapy = run(CreateTask("Therapy", listId = safe, block = WorkBlock(date = "2026-12-15", time = "16:00", durationMin = 60)))
     unlock(false)
     val plan = codec.decodeFromString<Plan>(store.plan("2026-12-15", "2026-12-15", null, null))
     val day = plan.days.single()
@@ -160,6 +162,32 @@ internal fun Rig.checkAnchorsAndPrivatePlan() {
     assertTrue(day.minutes >= 60, "locked Private minutes count toward load")
     assertEquals(1, day.privateCount)
     assertFalse(plan.toString().contains("Therapy"))
+    assertEquals(1, plan.privateCount)
+    unlock(true)
+    run(CompleteTasks(listOf(therapy), true))
+    val recurring = run(CreateTask("Private routine", listId = safe, tags = listOf("secret-tag"),
+        repeatRule = RepeatRule("daily", "2026-12-16", times = listOf("09:00"))))
+    val untimed = run(CreateTask("Private unscheduled", listId = safe))
+    val overnight = run(CreateTask("Private overnight", listId = safe,
+        block = WorkBlock(date = "2026-12-18", time = "23:00", durationMin = 120)))
+    unlock(false)
+    fun upcoming(list: String? = null, tag: String? = null) =
+        store.plan("2026-12-16", "2026-12-22", list, tag)
+    val raw = upcoming()
+    val week = codec.decodeFromString<Plan>(raw)
+    assertEquals(3, week.privateCount, "A series and an overnight block count once each, plus unscheduled")
+    assertTrue(week.days.sumOf { it.privateCount } > week.privateCount)
+    for (secret in listOf(safe, recurring, untimed, overnight, "Private routine", "Private unscheduled",
+            "Private overnight", "secret-tag")) assertFalse(raw.contains(secret), "Private identifiers and metadata stay hidden")
+    assertNull(store.occurrence(recurring, recurring + "@2026-12-16T09:00"))
+    for (filtered in listOf(upcoming(list = safe), upcoming(tag = "secret-tag"))) {
+        val result = codec.decodeFromString<Plan>(filtered)
+        assertEquals(0, result.privateCount)
+        assertTrue(result.days.all { it.privateCount == 0 && it.events.none { event -> event.locked } })
+    }
+    unlock(true)
+    assertEquals(0, codec.decodeFromString<Plan>(upcoming()).privateCount)
+    assertTrue(upcoming(tag = "secret-tag").contains(recurring))
 }
 
 /** Capture JSON at an early-morning clock carries the work block (e2e: "Team sync today 2pm for 1h"). */
@@ -169,4 +197,69 @@ internal fun Rig.checkCaptureBlockJson() {
     val capture = codec.decodeFromString<ParsedCapture>(json)
     assertEquals("Team sync", capture.title, json)
     assertEquals("14:00", capture.block?.time, json)
+}
+
+/** The store cannot depend on the scheduler. Compare its queue inputs and every
+ * externally reported limit against the exhaustive delivery/replay path. */
+class ReconciliationWindowTest {
+    private val ordering = compareBy<Delivery> { it.fireAt }.thenBy { it.key }
+
+    private fun limits(work: AlertWork, reserved: Int, zone: TimeZone): AlertChanges {
+        val all = work.candidates.distinctBy { it.key }.sortedWith(ordering)
+        val (snoozed, normal) = all.partition { it.snoozed }
+        val selected = snoozed.take(4) + (normal + snoozed.drop(4)).sortedBy { it.fireAt }.take(60 - reserved)
+        val keys = selected.mapTo(mutableSetOf()) { it.key }
+        val overflow = all.filter { it.key !in keys }
+        val coverage = overflow.firstOrNull()?.let {
+            Instant.fromEpochMilliseconds(it.fireAt).toLocalDateTime(zone).date.shift(-1).toString()
+        }
+        return AlertChanges(work.revision, emptyList(), selected, selected.size, reserved, coverage,
+            overflow.groupBy { it.ownerId }.mapValues { (_, entries) -> entries.map { it.alertId }.distinct() },
+            work.banner, work.hasAlerts)
+    }
+
+    @Test fun boundedQueuePreservesTiesOffsetsSnoozesOverridesAndCoverage() {
+        val env = Environment({ Instant.parse("2026-03-07T12:00:00Z") }, { TimeZone.of("America/New_York") })
+        val state = State(emptyMap())
+        val rule = RepeatRule("weekly", "2026-03-01", times = listOf("02:30"))
+        repeat(100) { i ->
+            val id = "series-$i"
+            val schedule = when (i) {
+                90 -> rule.copy(count = 8)
+                91 -> rule.copy(times = listOf("01:30", "08:15"))
+                92 -> rule.copy(pauses = listOf(PauseRange("2026-03-08", "2026-04-05")))
+                93 -> rule.copy(weekdays = listOf(2, 4))
+                94 -> rule.copy(startDate = "2031-01-01")
+                95 -> rule.copy(zone = "Pacific/Kiritimati", interval = 2)
+                else -> rule
+            }
+            val alert = Alert("a-$i", "occurrence", offsetMin = when (i) {
+                96 -> -30_240
+                97 -> 14_400
+                else -> 0
+            })
+            state.tasks[id] = Task(id, id, repeatRule = schedule, alerts = if (i == 98)
+                listOf(alert, alert.copy(id = "extra", offsetMin = -5)) else listOf(alert))
+        }
+        val exception = Recurrence.expand("series-99", rule, env.today(), env.today().shift(7), env.zone()).single()
+        state.exceptions[exception.id] = exception.copy(status = "skipped")
+        val empty = AlertLedger()
+        val original = state.taskDeliveries(env, empty)
+        val snoozes = original.candidates.distinctBy { it.ownerId }.take(6).associate {
+            it.key to it.copy(fireAt = env.now().toEpochMilliseconds() + 60_000, snoozed = true)
+        }
+        for (ledger in listOf(empty, empty.copy(revision = 7, snoozes = snoozes))) {
+            val full = if (ledger == empty) original else state.taskDeliveries(env, ledger)
+            val bounded = state.taskDeliveries(env, ledger, forReconciliation = true)
+            assertTrue(bounded.candidates.size < full.candidates.size / 2)
+            assertEquals(full.copy(candidates = emptyList()), bounded.copy(candidates = emptyList()))
+            fun nearest(work: AlertWork) = work.candidates.filterNot { it.snoozed }.sortedWith(ordering).take(61)
+            assertEquals(nearest(full), nearest(bounded))
+            for (reserved in listOf(0, 1, 17, 59, 60)) {
+                assertEquals(limits(full, reserved, env.zone()), limits(bounded, reserved, env.zone()))
+            }
+            val fallback = setOf("series-90", "series-91", "series-92", "series-93", "series-98", "series-99")
+            assertEquals(full.candidates.filter { it.ownerId in fallback }, bounded.candidates.filter { it.ownerId in fallback })
+        }
+    }
 }

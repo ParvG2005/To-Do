@@ -11,3 +11,22 @@ INSERT OR REPLACE INTO notification_state(key, payload) VALUES (?, ?);
 
 clearDeviceRequests:
 DELETE FROM notification_state;
+
+CREATE TABLE android_alarm (
+    alertKey TEXT NOT NULL PRIMARY KEY,
+    fireAt INTEGER NOT NULL,
+    exact INTEGER NOT NULL CHECK (exact IN (0, 1)),
+    requestCode INTEGER NOT NULL UNIQUE
+);
+
+pendingAlarms:
+SELECT * FROM android_alarm ORDER BY fireAt, alertKey;
+
+addAlarm:
+INSERT INTO android_alarm(alertKey, fireAt, exact, requestCode) VALUES (?, ?, ?, ?);
+
+removeAlarm:
+DELETE FROM android_alarm WHERE alertKey = ? AND fireAt = ?;
+
+clearAlarms:
+DELETE FROM android_alarm;
