@@ -66,7 +66,7 @@ internal class TrackEditor(private val s: State, private val env: Environment, p
         t.repeatRule?.let { rule -> rule.validate(); require(rule.times.isNotEmpty()) { "Choose a reminder time" } }
         if (t.starterKind == "medication") require(t.repeatRule?.times?.isNotEmpty() == true) { "Choose a dose time" }
         val definitions = if (t.repeatRule != null && t.alerts.isEmpty() && old?.repeatRule == null)
-            listOfNotNull(s.preferences.alertDefaults.recurringMin?.let { Alert(anchor = "occurrence", offsetMin = it) }) else t.alerts
+            listOfNotNull(s.preferences.alertDefaults.recurringMin?.let { Alert(anchor = "occurrence", offsetMin = it, isDefault = true) }) else t.alerts
         val alerts = definitions.distinctBy { listOf(it.offsetMin.toString(), it.time, it.daysBefore.toString()) }.map { a ->
             require(a.anchor == "occurrence")
             a.validateDefinition()

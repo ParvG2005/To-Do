@@ -112,3 +112,61 @@ internal fun Rig.checkOccurrenceAlerts() {
     run(PauseSeries(id, true))
     assertTrue(store.alertWork().candidates.isEmpty())
 }
+
+/** 04: one default per anchor; an explicit alert on that anchor replaces it; defaults never stack. */
+internal fun Rig.checkDefaultReplacement() {
+    val id = run(CreateTask("Book train tickets", deadline = Deadline("2026-12-16", "15:00")))
+    assertEquals(listOf("deadline"), task(id).alerts.map { it.anchor })
+    run(ScheduleBlocks(listOf(id), WorkBlock(date = "2026-12-16", time = "11:00", durationMin = 20)))
+    assertEquals(setOf("deadline", "block"), task(id).alerts.map { it.anchor }.toSet())
+    run(SaveAlert(id, Alert(anchor = "block", offsetMin = -10)))
+    val alerts = task(id).alerts
+    assertEquals(2, alerts.size, "the manual block alert replaces the block default")
+    assertEquals(-10, alerts.single { it.anchor == "block" }.offsetMin)
+    assertTrue(alerts.single { it.anchor == "deadline" }.isDefault, "the deadline default stays")
+    run(SaveAlert(id, Alert(anchor = "deadline", offsetMin = -60)))
+    assertEquals(listOf(-60), task(id).alerts.filter { it.anchor == "deadline" }.map { it.offsetMin })
+    assertTrue(task(id).alerts.none { it.isDefault })
+
+    val gym = run(CreateTask("Gym", repeatRule = RepeatRule("weekly", "2026-12-15", weekdays = listOf(2), times = listOf("07:00"))))
+    val start = task(gym).alerts.single()
+    assertEquals("occurrence", start.anchor); assertEquals(0, start.offsetMin); assertTrue(start.isDefault)
+    run(SaveAlert(gym, Alert(anchor = "occurrence", offsetMin = -10)))
+    assertEquals(listOf(-10), task(gym).alerts.map { it.offsetMin })
+}
+
+/** 08:28 custom create alerts keep other anchors' defaults; 04 repeat converts standalone; 01/03 locked Private load. */
+internal fun Rig.checkAnchorsAndPrivatePlan() {
+    val id = run(CreateTask("Dentist", deadline = Deadline("2026-12-18", "09:00"),
+        block = WorkBlock(date = "2026-12-17", time = "18:00", durationMin = 30),
+        alerts = listOf(Alert(anchor = "deadline", offsetMin = -60))))
+    val alerts = task(id).alerts
+    assertEquals(listOf(-60), alerts.filter { it.anchor == "deadline" }.map { it.offsetMin })
+    assertTrue(alerts.single { it.anchor == "block" }.isDefault, "block default survives a custom deadline alert")
+
+    val pill = run(CreateTask("Take pill", alerts = listOf(Alert(epochMillis = 1766001600000L, zone = "Asia/Kolkata"))))
+    run(SetRepeat(pill, RepeatRule("daily", "2026-12-15", times = listOf("21:00"))))
+    val converted = task(pill).alerts.single()
+    assertEquals("occurrence", converted.anchor); assertNull(converted.epochMillis)
+
+    unlock(true)
+    val safe = run(CreateList("Safe", isPrivate = true))
+    run(CreateTask("Therapy", listId = safe, block = WorkBlock(date = "2026-12-15", time = "16:00", durationMin = 60)))
+    unlock(false)
+    val plan = codec.decodeFromString<Plan>(store.plan("2026-12-15", "2026-12-15", null, null))
+    val day = plan.days.single()
+    val locked = day.events.single { it.locked }
+    assertEquals("private", locked.taskId); assertNull(locked.occurrenceId); assertEquals("", locked.block?.id)
+    assertTrue(day.minutes >= 60, "locked Private minutes count toward load")
+    assertEquals(1, day.privateCount)
+    assertFalse(plan.toString().contains("Therapy"))
+}
+
+/** Capture JSON at an early-morning clock carries the work block (e2e: "Team sync today 2pm for 1h"). */
+internal fun Rig.checkCaptureBlockJson() {
+    now = Instant.parse("2026-12-15T20:35:00Z") // 02:05 on 16 Dec in Asia/Kolkata
+    val json = store.parseInList("Team sync today 2pm for 1h", null)
+    val capture = codec.decodeFromString<ParsedCapture>(json)
+    assertEquals("Team sync", capture.title, json)
+    assertEquals("14:00", capture.block?.time, json)
+}

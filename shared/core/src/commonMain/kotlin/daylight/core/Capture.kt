@@ -63,7 +63,16 @@ class DateParser(private val env: Environment) {
         }
         if (block == null && rule == null) return base
         val phrase = listOfNotNull(base.phrase, duration?.value?.trim(), repeat?.value?.trim()).joinToString(" ")
-        return base.copy(deadline = if (block == null) base.deadline else null, phrase = phrase, block = block, repeatRule = rule)
+        var deadline = if (block == null) base.deadline else null
+        var finalRule = rule
+        val clock = base.deadline?.time
+        if (rule != null && block == null && clock != null) {
+            // With every…, a parsed time sets the rule's time of day and no deadline (01 Parser rules).
+            val explicitDay = base.phrase?.let { Regex("\\b$dayPart\\b", RegexOption.IGNORE_CASE).containsMatchIn(it) } == true
+            finalRule = rule.copy(times = listOf(clock), startDate = if (explicitDay) base.deadline.date else env.today().toString())
+            deadline = null
+        }
+        return base.copy(deadline = deadline, phrase = phrase, block = block, repeatRule = finalRule)
     }
 
     private fun parseDeadline(input: String): ParsedCapture {

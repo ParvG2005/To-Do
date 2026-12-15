@@ -71,15 +71,8 @@ struct Tracker: Codable, Identifiable {
     var locked: Bool { isPrivate && fields.isEmpty }
     var tint: Color { Self.tint(color) }
     static let colors = ["blue","moss","purple","rose","teal","slate","olive"]
-    static func tint(_ key:String) -> Color {
-        switch key {
-        case "purple": .plum
-        case "rose": Color(red:0.69,green:0.31,blue:0.48)
-        case "teal": Color(red:0.09,green:0.47,blue:0.51)
-        case "olive": Color(red:0.42,green:0.48,blue:0.17)
-        default: .folder(key)
-        }
-    }
+    /// DESIGN Tracker palette with Dark variants (shared values with the widget palette).
+    static func tint(_ key:String) -> Color { .tracker(key) }
     var quick: Bool {
         let required = fields.filter { !$0.hidden && $0.required && $0.type != "derived" }
         return required.count == 1 && ["yesNo","count"].contains(required[0].type)

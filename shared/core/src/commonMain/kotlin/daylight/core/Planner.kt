@@ -97,7 +97,15 @@ class PlanningEngine(
                 val blockers by lazy { if (done || locked) emptyList() else blocking(task, occ) }
                 fun enter(date: LocalDate, event: PlanEvent, key: String?) {
                     if (date !in slots) return
-                    if (locked) { if (!done) hidden.getValue(date).add(task.id); return }
+                    if (locked) {
+                        // Locked Private work still counts toward load, capacity and density, without its identity.
+                        if (done) return
+                        hidden.getValue(date).add(task.id)
+                        slots.getValue(date).add(event.copy(taskId = "private", occurrenceId = null, blockedBy = emptyList(),
+                            block = event.block?.copy(id = ""), locked = true))
+                        if (key != null) commitments.add(id + "/" + key)
+                        return
+                    }
                     slots.getValue(date).add(event)
                     included.add(task.id)
                     if (key != null) commitments.add(id + "/" + key)

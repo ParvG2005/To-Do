@@ -7,11 +7,13 @@ struct DayContent: View {
     var today = false
     var overdue = [PlanEvent]()
     var body: some View {
-        let strip = day.events.filter { $0.start.time == nil || $0.kind == "deadline" }
+        // Date-only items sit in the all-day strip; timed deadlines are pins on the timeline (DESIGN Deadline pin).
+        // Locked Private items have no title, so they appear only as timeline segments and the "N private tasks" row.
+        let strip = day.events.filter { $0.start.time == nil && !$0.locked }
+        let timed = day.events.filter { $0.start.time != nil }
             .filter { !(today && !$0.done && $0.kind == "deadline" && $0.start.overdue(at:model.now)) }
-        let timed = day.events.filter { $0.start.time != nil && $0.kind != "deadline" }
         let wide = today && sizeClass == .regular
-        let rows = wide ? overdue + strip : strip
+        let rows = wide ? overdue.filter { !$0.locked } + strip : strip
         if wide && !rows.isEmpty {
             VStack(spacing:10) {
                 HStack { Text("Due today"); Spacer(); Text("\(rows.count)") }.sectionLabel()
@@ -42,15 +44,49 @@ struct DayContent: View {
     }
 }
 
+/// A locked Private task (DESIGN Locked private tasks row): untitled, never opens task detail;
+/// tapping starts the Private lock, like the "N private tasks" row.
+struct LockedEventRow: View {
+    @Environment(Planner.self) var model
+    var event: PlanEvent
+    var compact = false
+    var body: some View {
+        Button { Task { await model.unlock() } } label: {
+            HStack(spacing:6) {
+                Image(systemName:event.kind == "deadline" ? "flag" : "lock").frame(width:compact ? 28 : 40)
+                if !compact || event.kind == "deadline" { Text("Private").font(.type(compact ? .labelLg : .bodyLg)) }
+                if event.start.time != nil {
+                    Text(timeRange).font(.bodyText(12)).monospacedDigit().lineLimit(1)
+                }
+                Spacer(minLength:0)
+            }.foregroundStyle(Color.muted).frame(maxWidth:.infinity,minHeight:compact ? 0 : 44,alignment:.leading).contentShape(Rectangle())
+        }
+        .accessibilityElement(children:.ignore)
+        .accessibilityLabel("Private task")
+        .accessibilityHint("Unlocks Private")
+        .accessibilityAddTraits(.isButton)
+    }
+    var timeRange: String {
+        let format = model.state.settings.timeFormat
+        let start = event.start.localDate
+        guard event.kind != "deadline", event.minutes > 0 else { return Dates.clock(start,format) }
+        return Dates.clock(start,format) + "–" + Dates.clock(start.addingTimeInterval(Double(event.minutes)*60),format)
+    }
+}
+
 struct EventRow: View {
     @Environment(Planner.self) var model
     var event: PlanEvent
     var compact = false
     var wide = false
+    /// Side-by-side timeline column: the options menu moves to the context menu.
+    var narrow = false
     @State private var deleting = false
     @State private var offset:CGFloat = 0
     var body: some View {
-        if let task = model.state.item(event.taskId) {
+        if event.locked {
+            LockedEventRow(event:event,compact:compact)
+        } else if let task = model.state.item(event.taskId) {
             HStack(spacing:0) {
                 Button { model.toggle([task.id],complete:!event.done,occurrence:event.occurrenceId) } label: {
                     Image(systemName:event.done ? "checkmark.circle.fill" : "circle").font(.system(size:20,weight:.light))
@@ -79,15 +115,17 @@ struct EventRow: View {
                                 if event.occurrenceId != nil { Image(systemName:"repeat").foregroundStyle(Color.plum) }
                                 if event.missed > 0 { Text("\(event.missed) missed").foregroundStyle(Color.signal) }
                                 if !event.blockedBy.isEmpty { Label("\(event.blockedBy.count)",systemImage:"link") }
-                                if event.overlap { Text("Overlap").foregroundStyle(Color.signal) }
-                                if compact { Text(event.start.localDate.label(model.state.settings.timeFormat == "24" ? "HH:mm" : "h:mm a")) }
-                                else { Text(event.start.label(model.now,model.state.settings.timeFormat)) }
-                                if event.minutes > 0 { Text("· \(event.minutes.durationLabel)") }
+                                if compact { Text(timeRange).monospacedDigit() }
+                                else {
+                                    Text(event.start.label(model.now,model.state.settings.timeFormat))
+                                    if event.minutes > 0 { Text("· \(event.minutes.durationLabel)") }
+                                }
+                                if event.overlap && !compact { Text("· Overlap") }
                             }.font(.bodyText(12)).lineLimit(1).foregroundStyle(Color.muted)
                         }.frame(maxWidth:.infinity,minHeight:44,alignment:.leading).contentShape(Rectangle())
                     }
                 }
-                if event.occurrenceId != nil || event.block != nil {
+                if (event.occurrenceId != nil || event.block != nil) && !narrow {
                     Menu { actions } label: { Image(systemName:"ellipsis").frame(width:38,height:44) }.accessibilityLabel("Options for \(task.title)")
                 }
             }.padding(.vertical,compact ? 0 : 5).padding(.trailing,6)
@@ -109,6 +147,13 @@ struct EventRow: View {
         }
     }
     func skip() { offset = 0; model.changeOccurrence(event,status:"skipped") }
+    /// "10 AM–11 AM" for blocks; the due time for deadlines (DESIGN Block card: title + time range).
+    var timeRange: String {
+        let format = model.state.settings.timeFormat
+        let start = event.start.localDate
+        guard event.kind != "deadline", event.minutes > 0 else { return Dates.clock(start,format) }
+        return Dates.clock(start,format) + "–" + Dates.clock(start.addingTimeInterval(Double(event.minutes)*60),format)
+    }
     @ViewBuilder var actions: some View {
         if let block = event.block { Button("Edit work block") { model.modal = .block(event.taskId,block,event.occurrenceId) } }
         if event.occurrenceId != nil {
@@ -126,6 +171,10 @@ struct Timeline: View {
     let day:PlanDay
     let events:[PlanEvent]
     @ScaledMetric private var scale:CGFloat = 63
+    @ScaledMetric(relativeTo:.footnote) private var minCard:CGFloat = 46
+    /// Hour labels (49) + Daylight Rail; cards start after it.
+    private let gutter:CGFloat = 67
+    private let railX:CGFloat = 52
     func startMinute(_ event:PlanEvent) -> Int {
         let date = event.start.localDate
         guard Dates.day(date) == day.date else { return 0 }
@@ -136,45 +185,120 @@ struct Timeline: View {
         let end = min(24,max(18,events.map { (startMinute($0)+max(45,$0.minutes)+59)/60 }.max() ?? 18))
         let now = Calendar.current.dateComponents([.hour,.minute],from:model.now)
         let minute = (now.hour ?? 0)*60 + (now.minute ?? 0)
-        let slots = placements()
+        let items = layout(start:start)
+        let railHeight = CGFloat(end-start)*scale
         ZStack(alignment:.topLeading) {
-            Rectangle().fill(LinearGradient(colors:[Color.wash,Color.plum.opacity(0.17)],startPoint:.top,endPoint:.bottom))
-                .frame(width:5,height:CGFloat(end-start)*scale).padding(.leading,52)
+            DaylightRail(start:start,end:end).frame(width:6,height:railHeight).offset(x:railX)
             ForEach(start...end,id:\.self) { hour in
                 HStack(spacing:14) {
                     Text(hourLabel(hour)).font(.bodyText(11,bold:true)).foregroundStyle(Color.muted).monospacedDigit().frame(width:49,alignment:.leading)
                     Rectangle().fill(Color.line).frame(height:0.6)
                 }.offset(y:CGFloat(hour-start)*scale-6)
             }
-            ForEach(slots) { slot in
-                EventRow(event:slot.event,compact:true)
-                    .frame(minHeight:max(45,min(slot.available,CGFloat(slot.event.minutes)*scale/60)),alignment:.top)
-                    .background(Color.sheet).overlay(alignment:.leading) { Rectangle().fill(slot.event.done ? Color.moss : Color.action).frame(width:3) }
-                    .clipShape(RoundedRectangle(cornerRadius:10)).shadow(color:Color.ink.opacity(0.07),radius:2,y:1)
-                    .padding(.leading,67 + CGFloat(slot.lane)*12)
-                    .offset(y:slot.top - CGFloat(start)*scale)
+            // Deadline pins: a small ink flag on the rail at the due minute.
+            ForEach(items.filter(\.pin)) { item in
+                Image(systemName:"flag.fill").font(.system(size:11,weight:.semibold))
+                    .foregroundStyle(item.event.locked ? Color.muted : Color.ink)
+                    .frame(width:16,height:16).background(Color.paper,in:Circle())
+                    .offset(x:railX-5,y:item.minuteY-8).accessibilityHidden(true)
+            }
+            GeometryReader { geo in
+                let width = max(120,geo.size.width-gutter)
+                ForEach(items) { item in
+                    let column = width/CGFloat(item.columns)
+                    card(item,narrow:item.columns > 1)
+                        .frame(width:column-(item.columns > 1 ? 4 : 0),height:item.height,alignment:.top)
+                        .offset(x:gutter+CGFloat(item.column)*column,y:item.top)
+                }
             }
             if day.date == Dates.day(model.now) && minute >= start*60 && minute < end*60 {
-                HStack(spacing:0) {
-                    Circle().fill(Color.action).frame(width:8,height:8)
-                    Color.action.frame(height:1)
-                    Text(model.now.label("HH:mm")).font(.bodyText(10,bold:true)).monospacedDigit().padding(3).foregroundStyle(Color.white).background(Color.action,in:Capsule())
-                }.padding(.leading,50).offset(y:CGFloat(minute-start*60)*scale/60-10).allowsHitTesting(false)
+                let y = CGFloat(minute-start*60)*scale/60
+                Text(Dates.clock(model.now,model.state.settings.timeFormat)).font(.bodyText(10,bold:true)).monospacedDigit()
+                    .foregroundStyle(Color.blueInk).padding(.trailing,3).background(Color.paper)
+                    .frame(width:49,alignment:.leading).offset(y:y-7).allowsHitTesting(false).accessibilityHidden(true)
+                Capsule().fill(Color.blueInk).frame(width:16,height:3).offset(x:railX-5,y:y-1.5)
+                    .allowsHitTesting(false).accessibilityHidden(true)
             }
-        }.frame(height:max(CGFloat(end-start)*scale+18,(slots.last?.top ?? 0)-CGFloat(start)*scale+54),alignment:.top).padding(.top,8)
+        }.frame(height:max(railHeight+18,(items.map { $0.top+$0.height }.max() ?? 0)+8),alignment:.top).padding(.top,8)
     }
-    struct Slot:Identifiable { let event:PlanEvent; let top:CGFloat; let lane:Int; var available:CGFloat = .infinity; var id:String { event.id } }
-    func placements() -> [Slot] {
-        var slots:[Slot] = []
-        for e in events.sorted(by:{ startMinute($0) < startMinute($1) }) {
-            let top = max(CGFloat(startMinute(e))*scale/60,(slots.last?.top ?? -50)+48)
-            if let last = slots.indices.last { slots[last].available = max(45,top-slots[last].top-3) }
-            slots.append(Slot(event:e,top:top,lane:e.overlap ? 1 : 0))
+    @ViewBuilder func card(_ item:Item, narrow:Bool) -> some View {
+        if item.pin {
+            // Deadline pin label: sits on paper so hour hairlines never cross its text.
+            EventRow(event:item.event,compact:true,narrow:narrow).padding(.trailing,4)
+                .frame(maxHeight:.infinity).background(Color.paper,in:RoundedRectangle(cornerRadius:10))
+        } else if item.event.locked {
+            // Untitled neutral segment for locked Private work (DESIGN Locked private tasks row).
+            LockedEventRow(event:item.event,compact:true).padding(.leading,6).padding(.top,4)
+                .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
+                .background(Color.tray).overlay(alignment:.leading) { Rectangle().fill(Color.muted.opacity(0.5)).frame(width:3) }
+                .clipShape(RoundedRectangle(cornerRadius:10))
+                .overlay(RoundedRectangle(cornerRadius:10).stroke(Color.line,lineWidth:0.7).allowsHitTesting(false))
+        } else {
+            // Block card: ultramarine left edge, hairline border, no shadow (only floating sheets get one).
+            VStack(alignment:.leading,spacing:0) {
+                EventRow(event:item.event,compact:true,narrow:narrow)
+                if item.event.overlap {
+                    Label("Overlap",systemImage:"square.on.square").font(.type(.labelSm)).foregroundStyle(Color.muted)
+                        .padding(.leading,40).padding(.bottom,4)
+                }
+            }
+            .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
+            .background(Color.sheet).overlay(alignment:.leading) { Rectangle().fill(item.event.done ? Color.moss : Color.action).frame(width:3) }
+            .clipShape(RoundedRectangle(cornerRadius:10))
+            .overlay(RoundedRectangle(cornerRadius:10).stroke(Color.line,lineWidth:0.7).allowsHitTesting(false))
         }
-        return slots
+    }
+    struct Item:Identifiable {
+        let event:PlanEvent
+        let top, height, minuteY:CGFloat
+        var column = 0, columns = 1
+        var pin: Bool { event.kind == "deadline" }
+        var id:String { event.id }
+    }
+    /// Places cards at their times. Cards whose drawn extents collide (real overlaps, or short
+    /// blocks stretched to the minimum tap height) sit side by side in equal columns.
+    func layout(start:Int) -> [Item] {
+        var items = events.sorted { startMinute($0) < startMinute($1) }.map { e -> Item in
+            let y = CGFloat(startMinute(e)-start*60)*scale/60
+            if e.kind == "deadline" { return Item(event:e,top:max(-8,y-minCard/2),height:minCard,minuteY:y) }
+            return Item(event:e,top:y,height:max(minCard,CGFloat(e.minutes)*scale/60),minuteY:y)
+        }
+        var cluster:[Int] = [], bottoms:[CGFloat] = [], clusterEnd:CGFloat = -.infinity
+        func close() { for i in cluster { items[i].columns = bottoms.count }; cluster = []; bottoms = [] }
+        for i in items.indices {
+            let item = items[i]
+            if item.top >= clusterEnd - 0.5 { close() }
+            if let free = bottoms.firstIndex(where:{ $0 <= item.top + 0.5 }) {
+                items[i].column = free; bottoms[free] = item.top+item.height
+            } else {
+                items[i].column = bottoms.count; bottoms.append(item.top+item.height)
+            }
+            cluster.append(i)
+            clusterEnd = max(clusterEnd,item.top+item.height)
+        }
+        close()
+        return items
     }
     func hourLabel(_ hour:Int) -> String {
         if model.state.settings.timeFormat == "24" { return String(format:"%02d:00",hour%24) }
         return "\(hour%12 == 0 ? 12 : hour%12) \(hour%24 < 12 ? "AM":"PM")"
+    }
+}
+
+/// DESIGN signature: a slim band that tints from dawn-blue through midday white to dusk-lilac
+/// (night stops in Dark). The only gradient in the app.
+struct DaylightRail: View {
+    let start:Int, end:Int
+    var body: some View {
+        let span = CGFloat(max(1,end-start))
+        let at = { (hour:CGFloat) in min(1,max(0,(hour-CGFloat(start))/span)) }
+        Capsule().fill(LinearGradient(stops:[
+            .init(color:.railDawn,location:at(7)),
+            .init(color:.railDay,location:at(11)),
+            .init(color:.railDay,location:at(15)),
+            .init(color:.railDusk,location:at(19))
+        ],startPoint:.top,endPoint:.bottom))
+        .overlay(Capsule().stroke(Color.line,lineWidth:0.5))
+        .accessibilityHidden(true)
     }
 }

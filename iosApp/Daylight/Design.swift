@@ -19,19 +19,102 @@ extension Color {
     static let line = adaptive(0xDAD6CD,0x33353B)
     static let moss = adaptive(0x2A7353,0x6BC69B)
     static let plum = adaptive(0x7A4FB5,0xC3A2F2)
+    /// Undo toast (DESIGN Components): ink fill with paper text in Light; recessed #26272C with
+    /// primary text and the 1 px #33353B outline in Dark.
     static let toast = adaptive(0x16181D,0x26272C)
+    static let toastText = adaptive(0xF5F3EE,0xEDEBE6)
+    static let toastOutline = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark ? UIColor(red:0x33/255.0,green:0x35/255.0,blue:0x3B/255.0,alpha:1) : .clear
+    })
+    /// Daylight Rail stops (DESIGN Color / Dark theme): dawn → day → dusk, night stops in Dark.
+    static let railDawn = adaptive(0xDCE6F7,0x23324A)
+    static let railDay = adaptive(0xFBFAF6,0x3A3B41)
+    static let railDusk = adaptive(0xE7DDF2,0x33284A)
     static func folder(_ color: String) -> Color {
         switch color { case "moss": .moss; case "plum": .plum; case "slate": .muted; default: .blueInk }
     }
+    /// DESIGN Tracker palette, light / dark. Rings, glyphs and fills only, never text.
+    static let trackerBlue = adaptive(0x2740E8,0x8C9BFF)
+    static let trackerMoss = adaptive(0x2A7353,0x6BC69B)
+    static let trackerPlum = adaptive(0x7A4FB5,0xC3A2F2)
+    static let trackerRose = adaptive(0xB0577F,0xE7A3C2)
+    static let trackerTeal = adaptive(0x1F7A86,0x6CC7D3)
+    static let trackerSlate = adaptive(0x4F5868,0xA4ADBD)
+    static let trackerOlive = adaptive(0x6E7A2A,0xB9C66A)
+    static func tracker(_ key: String) -> Color {
+        switch key {
+        case "moss": .trackerMoss
+        case "purple", "plum": .trackerPlum
+        case "rose": .trackerRose
+        case "teal": .trackerTeal
+        case "slate": .trackerSlate
+        case "olive": .trackerOlive
+        default: .trackerBlue
+        }
+    }
+}
+
+/// PostScript names of the bundled fonts (DaylightFontTests checks they resolve).
+enum DaylightFonts {
+    static let body = "AtkinsonHyperlegibleNext-Regular"
+    static let bodySemibold = "AtkinsonHyperlegibleNext-Regular_SemiBold"
+    static let headline = "BricolageGrotesque-96ptExtraBold_SemiBold"
+    static let allNames = [body, bodySemibold, headline]
+}
+
+/// DESIGN Type scale. Sizes scale with Dynamic Type relative to the listed iOS text style.
+enum TypeToken: CaseIterable {
+    case headlineLg, headlineMd, headlineSm, titleLg, titleMd, bodyLg, bodyMd, bodySm, labelLg, labelMd, labelSm
+    var size: CGFloat {
+        switch self {
+        case .headlineLg: 32; case .headlineMd: 24; case .headlineSm: 20; case .titleLg: 18; case .titleMd: 16
+        case .bodyLg: 16; case .bodyMd: 15; case .bodySm: 13; case .labelLg: 14; case .labelMd: 12; case .labelSm: 11
+        }
+    }
+    var lineHeight: CGFloat {
+        switch self {
+        case .headlineLg: 38; case .headlineMd: 30; case .headlineSm: 26; case .titleLg: 24; case .titleMd: 22
+        case .bodyLg: 24; case .bodyMd: 22; case .bodySm: 18; case .labelLg: 18; case .labelMd: 16; case .labelSm: 14
+        }
+    }
+    /// Tracking in em (DESIGN): negative for headlines, positive for small labels.
+    var trackingEm: CGFloat {
+        switch self {
+        case .headlineLg: -0.02; case .headlineMd: -0.015; case .headlineSm: -0.01
+        case .labelMd: 0.04; case .labelSm: 0.05
+        default: 0
+        }
+    }
+    var tracking: CGFloat { trackingEm * size }
+    var semibold: Bool { ![.bodyLg, .bodyMd, .bodySm].contains(self) }
+    var headline: Bool { [.headlineLg, .headlineMd, .headlineSm].contains(self) }
+    var textStyle: Font.TextStyle {
+        switch self {
+        case .headlineLg: .largeTitle; case .headlineMd: .title2; case .headlineSm: .title3
+        case .titleLg, .titleMd: .headline; case .bodyLg: .body; case .bodyMd: .subheadline
+        case .bodySm: .footnote; case .labelLg: .callout; case .labelMd: .caption; case .labelSm: .caption2
+        }
+    }
+    var font: Font {
+        .custom(headline ? DaylightFonts.headline : semibold ? DaylightFonts.bodySemibold : DaylightFonts.body,
+                size: size, relativeTo: textStyle)
+    }
+    /// The token whose size is nearest, preferring the given family.
+    static func nearest(_ size: CGFloat, headline: Bool, bold: Bool) -> TypeToken {
+        let pool = allCases.filter { $0.headline == headline && (headline || $0.semibold == bold) }
+        return pool.min { abs($0.size - size) < abs($1.size - size) } ?? .bodyLg
+    }
 }
 extension Font {
+    static func type(_ token: TypeToken) -> Font { token.font }
+    /// Body and label text; the Dynamic Type style follows the nearest DESIGN token.
     static func bodyText(_ size: CGFloat = 16, bold: Bool = false) -> Font {
-        .custom(bold ? "AtkinsonHyperlegibleNext-Regular_SemiBold" : "AtkinsonHyperlegibleNext-Regular",
-                size: size, relativeTo: size <= 12 ? .caption : size <= 14 ? .footnote : size >= 18 ? .headline : .body)
+        .custom(bold ? DaylightFonts.bodySemibold : DaylightFonts.body, size: size,
+                relativeTo: TypeToken.nearest(size, headline: false, bold: bold).textStyle)
     }
+    /// Headlines (Bricolage Grotesque, 600); the Dynamic Type style follows the nearest DESIGN token.
     static func head(_ size: CGFloat = 32) -> Font {
-        .custom("BricolageGrotesque-96ptExtraBold_SemiBold", size: size,
-                relativeTo: size >= 30 ? .largeTitle : size >= 24 ? .title2 : .title3)
+        .custom(DaylightFonts.headline, size: size, relativeTo: TypeToken.nearest(size, headline: true, bold: true).textStyle)
     }
 }
 extension View {
@@ -39,15 +122,19 @@ extension View {
         background(Color.sheet, in: RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.line, lineWidth: 0.7).allowsHitTesting(false))
     }
+    /// Applies a DESIGN type token: font, tracking and line height.
+    func typeStyle(_ token: TypeToken) -> some View {
+        font(token.font).tracking(token.tracking).lineSpacing(max(0, token.lineHeight - token.size * 1.2))
+    }
     func sectionLabel() -> some View {
-        font(.bodyText(12,bold:true)).tracking(0.5).textCase(.uppercase).foregroundStyle(Color.muted)
+        typeStyle(.labelMd).textCase(.uppercase).foregroundStyle(Color.muted)
     }
     func fullButton() -> some View {
-        font(.bodyText(16,bold:true)).foregroundStyle(.white).frame(maxWidth:.infinity,minHeight:48)
+        font(.type(.titleMd)).foregroundStyle(.white).frame(maxWidth:.infinity,minHeight:48)
             .background(Color.action,in: RoundedRectangle(cornerRadius:12)).contentShape(Rectangle())
     }
     func chip(active: Bool = false) -> some View {
-        font(.bodyText(14,bold:true)).padding(.horizontal,12).padding(.vertical,7)
+        font(.type(.labelLg)).padding(.horizontal,12).padding(.vertical,7)
             .foregroundStyle(active ? Color.blueInk : Color.ink)
             .background(active ? Color.wash : Color.tray,in:Capsule())
     }
@@ -66,7 +153,7 @@ struct PageHeader: View {
             Button { dismiss() } label: {
                 HStack(spacing:4) { Image(systemName:"chevron.left"); Text(back) }.frame(minHeight:44)
             }
-            Text(title).font(.head()).tracking(-0.6).foregroundStyle(Color.ink)
+            Text(title).typeStyle(.headlineLg).foregroundStyle(Color.ink)
         }.frame(maxWidth:.infinity,alignment:.leading)
     }
 }
@@ -86,7 +173,7 @@ struct NoTasks: View {
     var body: some View {
         VStack(spacing:14) {
             Image(systemName:icon).font(.system(size:28)).frame(width:68,height:68).foregroundStyle(Color.blueInk).background(Color.wash,in:Circle())
-            Text(title).font(.head(24))
+            Text(title).typeStyle(.headlineMd)
             Text(message).font(.bodyText()).foregroundStyle(Color.muted).multilineTextAlignment(.center)
             Button(action:action) { Label(button,systemImage:"plus").padding(.horizontal,32).frame(minHeight:44).foregroundStyle(.white).background(Color.action,in:Capsule()) }
         }.frame(maxWidth:.infinity).padding(24)

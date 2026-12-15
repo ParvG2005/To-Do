@@ -76,7 +76,7 @@ struct DetailScreen: View {
                                 HStack {
                                     Text(value.overrideBlocked == true ? "Completed while blocked" : value.done ? "Completed" : "Reopened")
                                     Spacer()
-                                    Text(Date(timeIntervalSince1970:Double(value.at)/1000).formatted(date:.abbreviated,time:.shortened))
+                                    Text({ let d = Date(timeIntervalSince1970:Double(value.at)/1000); return d.formatted(.dateTime.day().month(.abbreviated)) + " " + Dates.clock(d, model.state.settings.timeFormat) }())
                                 }.font(.bodyText(14)).padding(.vertical,6)
                             }
                         }

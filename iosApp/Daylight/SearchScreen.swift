@@ -64,18 +64,26 @@ struct SearchScreen: View {
         if !folder.isEmpty && (item.listId ?? Self.inbox) != folder { return false }
         if !priority.isEmpty && priority != item.priority { return false }
         if !tag.isEmpty && !item.tags.contains(tag) { return false }
-        if let range {
-            guard let due = item.deadline else { return false }
-            let day = Calendar.autoupdatingCurrent.startOfDay(for: due.localDate)
-            if !range.contains(day) { return false }
-        }
+        if let range, !Self.dated(item, in: range) { return false }
         switch status {
         case "Ready": return item.ready
+        case "Blocked": return !item.done && !item.blockedBy.isEmpty
         case "Open": return !item.done
         case "Done": return item.done
         case "Overdue": return !item.done && item.deadline?.overdue(at: model.now) == true
         case "Unplanned": return item.deadline == nil && item.blocks.isEmpty
         default: return true
+        }
+    }
+
+    /// 06 Search: date filter = deadline within the range, and (Phase 2) any work block on a day in the range.
+    /// A multi-day block matches when any of its days falls in the range.
+    static func dated(_ item: Item, in range: ClosedRange<Date>, calendar: Calendar = .autoupdatingCurrent) -> Bool {
+        if let due = item.deadline, range.contains(calendar.startOfDay(for: due.localDate)) { return true }
+        return item.blocks.contains { block in
+            let first = calendar.startOfDay(for: block.start.localDate)
+            let last = calendar.date(byAdding: .day, value: max(block.days, 1) - 1, to: first) ?? first
+            return first <= range.upperBound && last >= range.lowerBound
         }
     }
 
@@ -196,7 +204,7 @@ struct SearchScreen: View {
         let tags = Set(tasks.flatMap(\.tags)).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                filter("Status", value: $status, choices: ["Open", "Ready", "Done", "Overdue", "Unplanned"].map { ($0, $0) })
+                filter("Status", value: $status, choices: ["Open", "Done", "Blocked", "Ready", "Overdue", "Unplanned"].map { ($0, $0) })
                 filter("List", value: $folder, choices: [(Self.inbox, "Inbox")] + folders.map { ($0.id, $0.name) })
                 filter("Tag", value: $tag, choices: tags.map { ($0, $0) })
                 Button {
@@ -335,7 +343,7 @@ private struct SearchRangePicker: View {
             HStack {
                 Button("Cancel") { dismiss() }
                 Spacer()
-                Text("Deadline").font(.head(20))
+                Text("Dates").font(.head(20))
                 Spacer()
                 Button("Apply") {
                     range = calendar.startOfDay(for: from)...calendar.startOfDay(for: through)
@@ -345,6 +353,8 @@ private struct SearchRangePicker: View {
             DatePicker("From", selection: $from, displayedComponents: .date)
                 .onChange(of: from) { if through < from { through = from } }
             DatePicker("Through", selection: $through, in: from..., displayedComponents: .date)
+            Text("Shows tasks with a deadline or a work block in this range.")
+                .font(.bodyText(14)).foregroundStyle(Color.muted).frame(maxWidth: .infinity, alignment: .leading)
             Button("Clear date filter") {
                 range = nil
                 dismiss()

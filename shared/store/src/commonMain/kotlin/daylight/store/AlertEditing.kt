@@ -30,14 +30,16 @@ private fun State.resolveAlert(task: Task, input: Alert): Alert {
 }
 
 internal fun State.setAlert(task: Task, input: Alert) {
-    val value = resolveAlert(task, input)
+    val value = resolveAlert(task, input).copy(isDefault = false)
     val values = task.alerts.toMutableList()
     if (input.id.isEmpty()) values.add(value) else {
         val index = values.indexOfFirst { it.id == input.id && it.kind == "normal" }
         require(index >= 0) { "Unknown alert" }
         values[index] = value
     }
-    require(values.map { it.copy(id = "") }.distinct().size == values.size) { "This alert already exists" }
+    // An explicit alert replaces the default on the same anchor; defaults never stack (04).
+    if (value.anchor != "none") values.removeAll { it.isDefault && it.id != value.id && it.anchor == value.anchor && it.blockId == value.blockId }
+    require(values.map { it.copy(id = "", isDefault = false) }.distinct().size == values.size) { "This alert already exists" }
     tasks[task.id] = task.withAlerts(values)
 }
 
@@ -84,18 +86,36 @@ internal fun State.updateAlertAnchors(before: Map<String, Task>, command: Comman
             }
         }.toMutableList()
         val custom = (command as? CreateTask)?.takeIf { result == task.id }?.alerts
-        if (custom != null) {
-            for (input in custom) values += resolveAlert(task, input.copy(id = ""))
-        } else {
+        if (custom != null) for (input in custom) values += resolveAlert(task, input.copy(id = ""))
+        // Adding a repeat rule converts standalone reminders to occurrence-start alerts by the 01 rule (04).
+        val rule = task.repeatRule
+        if (rule != null && old != null && old.repeatRule == null) {
+            val zone = TimeZone.currentSystemDefault()
+            for (i in values.indices) {
+                val a = values[i]
+                val at = a.epochMillis
+                if (a.anchor != "none" || a.kind != "normal" || at == null) continue
+                val clock = Instant.fromEpochMilliseconds(at).toLocalDateTime(a.zone?.let(TimeZone::of) ?: zone).time
+                val first = rule.times.firstOrNull()?.let(LocalTime::parse)
+                values[i] = if (first != null) Alert(a.id, "occurrence", offsetMin = (clock.toSecondOfDay() - first.toSecondOfDay()) / 60)
+                    else Alert(a.id, "occurrence", time = clock.toString().take(5))
+            }
+        }
+        run {
             val due = task.deadline
             if (due != null && old?.deadline == null && values.none { it.anchor == "deadline" }) {
-                if (due.time == null) defaults.dateTime?.let { values += Alert(alertId(), "deadline", time = it) }
-                else defaults.timedMin?.let { values += Alert(alertId(), "deadline", offsetMin = it) }
+                if (due.time == null) defaults.dateTime?.let { values += Alert(alertId(), "deadline", time = it, isDefault = true) }
+                else defaults.timedMin?.let { values += Alert(alertId(), "deadline", offsetMin = it, isDefault = true) }
             }
             for (block in task.blocks) {
                 if (old?.blocks?.any { it.id == block.id } == true || values.any { it.blockId == block.id }) continue
-                if (block.time == null) defaults.allDayTime?.let { values += Alert(alertId(), "block", block.id, time = it) }
-                else defaults.blockMin?.let { values += Alert(alertId(), "block", block.id, offsetMin = it) }
+                if (block.time == null) defaults.allDayTime?.let { values += Alert(alertId(), "block", block.id, time = it, isDefault = true) }
+                else defaults.blockMin?.let { values += Alert(alertId(), "block", block.id, offsetMin = it, isDefault = true) }
+            }
+            // A recurring time of day with no deadline or block alerts at each occurrence start (04).
+            if (rule != null && rule.times.isNotEmpty() && old?.repeatRule?.times.isNullOrEmpty() &&
+                task.deadline == null && task.blocks.isEmpty() && values.none { it.anchor == "occurrence" }) {
+                defaults.recurringMin?.let { values += Alert(alertId(), "occurrence", offsetMin = it, isDefault = true) }
             }
         }
         if (values != task.alerts) tasks[id] = task.withAlerts(values)

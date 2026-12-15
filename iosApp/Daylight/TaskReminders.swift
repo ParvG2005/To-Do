@@ -81,6 +81,9 @@ struct ReminderEditor: View {
         return root.repeatRule == nil ? item : root
     }
     private var relativeOnly: Bool { owner.id != item.id }
+    /// 04: recurring tasks (and steps of a recurring parent) don't offer standalone reminders;
+    /// a specific time becomes an occurrence-start alert instead.
+    private var recurring: Bool { owner.repeatRule != nil }
     private var dateOnly: Bool {
         if anchor == "deadline" { return owner.deadline?.time == nil }
         if anchor == "occurrence" { return owner.repeatRule?.times.isEmpty == true }
@@ -91,7 +94,7 @@ struct ReminderEditor: View {
                    enabled: anchor != "none" || moment > model.now, save: save) {
             Section("Remind me") {
                 Picker("Relative to", selection: $anchor) {
-                    if !relativeOnly { Text("Specific date and time").tag("none") }
+                    if !recurring { Text("Specific date and time").tag("none") }
                     if owner.deadline != nil { Text("Deadline").tag("deadline") }
                     if owner.repeatRule != nil { Text("Occurrence start").tag("occurrence") }
                     ForEach(owner.blocks) { block in
@@ -121,6 +124,8 @@ struct ReminderEditor: View {
             }
             if relativeOnly {
                 Text("This step’s reminder follows each occurrence of its parent.").font(.bodyText(14))
+            } else if recurring {
+                Text("Alerts on a repeating task follow each occurrence.").font(.bodyText(14))
             }
             if !original.id.isEmpty {
                 Button("Delete alert", role: .destructive) {
@@ -131,10 +136,16 @@ struct ReminderEditor: View {
             let new = original.id.isEmpty
             anchor = new ? (owner.deadline != nil ? "deadline" : owner.blocks.first?.id ??
                 (owner.repeatRule == nil ? "none" : "occurrence")) : original.blockId ?? original.anchor
+            // An older standalone reminder on a recurring task is edited as an occurrence-start alert.
+            let standalone = anchor == "none" && recurring
+            if standalone { anchor = "occurrence" }
             days = original.daysBefore
             minutes = original.offsetMin == 0 ? 10 : abs(original.offsetMin)
             mode = days > 0 || original.time != nil ? "day" : original.offsetMin < 0 ? "before" : original.offsetMin > 0 ? "after" : "at"
-            if let ms = original.epochMillis { moment = Date(timeIntervalSince1970: Double(ms) / 1000) }
+            if let ms = original.epochMillis, standalone {
+                moment = Date(timeIntervalSince1970: Double(ms) / 1000)
+                mode = "day"
+            } else if let ms = original.epochMillis { moment = Date(timeIntervalSince1970: Double(ms) / 1000) }
             else if anchor == "none" { moment = model.now.addingTimeInterval(3600) }
             else { moment = Dates.format("HH:mm").date(from: original.time ?? "09:00") ?? model.now }
         }.onChange(of: anchor) { _, value in

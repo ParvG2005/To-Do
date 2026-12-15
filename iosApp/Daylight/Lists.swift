@@ -12,6 +12,7 @@ struct FoldersScreen: View {
                     Button { model.modal = .folder(nil) } label: { Image(systemName:"plus").foregroundStyle(.white).frame(width:44,height:44).background(Color.action,in:Circle()) }.accessibilityLabel("New list")
                     Menu {
                         HistoryButtons()
+                        Button("Tags") { model.path.append(.tags) }
                         Button("Templates") { model.path.append(.templates) }
                         Button("Archived") { model.path.append(.archive) }
                         Button("Recently Deleted") { model.path.append(.trash) }
@@ -66,14 +67,18 @@ struct FolderRow: View {
     var body: some View {
         let locked = folder.isPrivate && !model.state.unlocked
         let tasks = model.state.roots(folder.id)
-        let left = tasks.reduce(0) { $0 + $1.total - $1.completed }
+        let total = tasks.reduce(0) { $0 + $1.total }
+        let done = tasks.reduce(0) { $0 + $1.completed }
         HStack {
             Button { model.path.append(.folder(folder.id)) } label: {
                 HStack(spacing:12) {
                     RoundedRectangle(cornerRadius:6).fill(Color.folder(folder.color)).frame(width:28,height:28)
                     VStack(alignment:.leading,spacing:4) {
                         Text(folder.name).font(.bodyText(16,bold:true))
-                        if !locked { Text("\(left) open").font(.bodyText(13)).foregroundStyle(Color.muted) }
+                        if !locked {
+                            // 06 Lists row / DESIGN task row: progress fraction "2 of 4" (done of total).
+                            Text(total == 0 ? "No tasks" : "\(done) of \(total)").font(.bodyText(13)).foregroundStyle(Color.muted)
+                        }
                     }
                     Spacer()
                     if locked { Image(systemName:"lock") }

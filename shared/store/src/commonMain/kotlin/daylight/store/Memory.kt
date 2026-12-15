@@ -14,7 +14,7 @@ internal fun State.setup(task: Task): Preset {
         id = "pattern/" + keyFor(task.title), name = task.title, listId = task.listId,
         tags = task.tags, priority = task.priority, steps = steps, source = "pattern",
         durationMin = block?.durationMin, timeOfDay = block?.time ?: task.deadline?.time,
-        weekdays = task.repeatRule?.weekdays ?: block?.let { listOf(LocalDate.parse(it.date).weekday()) }.orEmpty(),
+        weekdays = task.repeatRule?.weekdays.orEmpty(), // learned from repeat rules only (01b)
         repeatRule = task.repeatRule, prerequisites = dependencies, alerts = task.presetAlerts()
     )
 }

@@ -40,10 +40,19 @@ struct LoadChart: View {
                         ScrollView(.horizontal,showsIndicators:false) {
                             HStack {
                                 ForEach(blocks) { event in
-                                    Button { model.modal = .block(event.taskId,event.block!,event.occurrenceId) } label: {
-                                        Label(model.state.item(event.taskId)?.title ?? "Work",systemImage:event.blockedBy.isEmpty ? "circle.grid.2x2" : "link")
-                                            .font(.bodyText(13,bold:true)).padding(.horizontal,10).padding(.vertical,6).background(Color.paper,in:Capsule())
-                                    }.draggable(event.id)
+                                    if event.locked {
+                                        // Locked Private work: untitled, not movable; tap starts the Private lock.
+                                        Button { Task { await model.unlock() } } label: {
+                                            Label(event.minutes.durationLabel,systemImage:"lock")
+                                                .font(.bodyText(13,bold:true)).foregroundStyle(Color.muted)
+                                                .padding(.horizontal,10).padding(.vertical,6).background(Color.tray,in:Capsule())
+                                        }.accessibilityLabel("Private task")
+                                    } else {
+                                        Button { model.modal = .block(event.taskId,event.block!,event.occurrenceId) } label: {
+                                            Label(model.state.item(event.taskId)?.title ?? "Work",systemImage:event.blockedBy.isEmpty ? "circle.grid.2x2" : "link")
+                                                .font(.bodyText(13,bold:true)).padding(.horizontal,10).padding(.vertical,6).background(Color.paper,in:Capsule())
+                                        }.draggable(event.id)
+                                    }
                                 }
                             }
                         }
@@ -58,7 +67,7 @@ struct LoadChart: View {
                         model.modal = .block(id,WorkBlock(date:day.date,time:"09:00"),nil)
                         return true
                     }
-                    guard let event = report.days.flatMap(\.events).first(where:{$0.id == key}), event.block != nil else { return false }
+                    guard let event = report.days.flatMap(\.events).first(where:{$0.id == key}), event.block != nil, !event.locked else { return false }
                     destination = day.date
                     if event.occurrenceId != nil { move = event } else { reschedule(event,"all") }
                     return true
@@ -74,7 +83,7 @@ struct LoadChart: View {
         HStack { Label("Work blocks",systemImage:"square.fill").foregroundStyle(Color.blueInk); Spacer(); Label("Capacity",systemImage:"line.diagonal"); Spacer(); Label("Deadlines",systemImage:"flag") }.font(.bodyText(12)).foregroundStyle(Color.muted)
     }
     func reschedule(_ event:PlanEvent,_ scope:String) {
-        guard var block = event.block else { return }
+        guard !event.locked, var block = event.block else { return }
         block.date = destination; block.epochMillis = nil
         var args:[String:Any] = ["id":event.taskId,"block":block.payload,"scope":scope]
         args["occurrenceId"] = event.occurrenceId
@@ -90,6 +99,12 @@ struct MonthGrid: View {
     @Binding var filter:String
     let selected:Date
     var choose:(Date)->Void
+    /// Overdue deadlines due on this day (locked Private ones included, untitled).
+    func overdue(_ day:PlanDay) -> Int {
+        let ids = Set((day.events + report.overdue.filter { $0.start.date == day.date })
+            .filter { $0.kind == "deadline" && !$0.done && $0.start.overdue(at:model.now) }.map(\.id))
+        return ids.count
+    }
     var body: some View {
         let cal = model.calendar
         let first = report.days.first?.date.planDate ?? selected
@@ -111,25 +126,27 @@ struct MonthGrid: View {
                 let date = day.date.planDate ?? selected
                 let today = day.date == Dates.day(model.now)
                 let recurring = day.events.filter { $0.occurrenceId != nil }.count
+                let late = overdue(day)
+                // DESIGN Month density cell: up to three ink density dots for the filter's measure.
+                let units = filter == "Deadlines" ? day.deadlines : filter == "Done" ? day.completed : filter == "Recurring" ? recurring : day.commitments
                 Button { choose(date) } label: {
-                    VStack(spacing:2) {
-                        Text(date.label("d")).font(.bodyText(14,bold:true)).frame(width:26,height:26)
-                            .foregroundStyle(today ? Color.white : Color.ink).background(today ? Color.action : Color.clear,in:Circle())
-                        HStack(alignment:.bottom,spacing:2) {
-                            let units = filter == "Deadlines" ? day.deadlines : filter == "Done" ? day.completed : filter == "Recurring" ? recurring : day.commitments
-                            ForEach(0..<min(5,units),id:\.self) { i in
-                                RoundedRectangle(cornerRadius:1).fill(filter == "Done" ? Color.moss : Color.blueInk.opacity(0.5)).frame(width:4,height:CGFloat(10-i))
-                            }
-                        }.frame(height:10)
+                    VStack(spacing:4) {
+                        Text(date.label("d")).font(.bodyText(14,bold:true)).monospacedDigit().frame(width:30,height:30)
+                            .foregroundStyle(today ? Color.blueInk : Color.ink)
+                            .overlay { if today { Circle().stroke(Color.blueInk,lineWidth:1.5) } }
+                        HStack(spacing:3) {
+                            ForEach(0..<min(3,units),id:\.self) { _ in Circle().fill(Color.ink).frame(width:5,height:5) }
+                        }.frame(height:6)
                         HStack(spacing:2) {
-                            if filter == "All" || filter == "Recurring" { if recurring > 0 { Circle().fill(Color.plum).frame(width:5,height:5) } }
-                            if filter == "All" || filter == "Deadlines" { if day.deadlines > 0 { Image(systemName:"flag") } }
-                            if day.completed > 0 && (filter == "All" || filter == "Done") { Text("✓\(day.completed)").foregroundStyle(Color.moss) }
-                        }.font(.bodyText(10)).frame(height:15)
+                            if late > 0 {
+                                Circle().fill(Color.signal).frame(width:6,height:6)
+                                Text("\(late)").font(.bodyText(10,bold:true)).monospacedDigit().foregroundStyle(Color.signal)
+                            }
+                        }.frame(height:13)
                     }.frame(maxWidth:.infinity,minHeight:65)
                     .background(day.date == Dates.day(selected) ? Color.wash : Color.clear)
                     .overlay(Rectangle().stroke(Color.line,lineWidth:0.5))
-                }.accessibilityLabel("\(date.label("EEEE, MMMM d")), \(day.commitments) commitments, \(day.deadlines) deadlines, \(day.completed) done")
+                }.accessibilityLabel("\(date.label("EEEE, MMMM d"))\(today ? ", today" : ""), \(day.commitments) commitments, \(day.deadlines) deadlines, \(day.completed) done" + (late > 0 ? ", \(late) overdue" : ""))
             }
         }.clipShape(RoundedRectangle(cornerRadius:12)).surface()
         if let day = report.days.first(where:{$0.date == Dates.day(selected)}) {

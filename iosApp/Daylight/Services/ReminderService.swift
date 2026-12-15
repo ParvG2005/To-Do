@@ -16,7 +16,7 @@ struct TaskReminder: Codable, Identifiable, Equatable {
         if kind == "ready-to-start" { return "Ready to start" }
         if let epochMillis {
             let date = Date(timeIntervalSince1970: Double(epochMillis) / 1000)
-            return date.formatted(date: .abbreviated, time: .shortened)
+            return date.formatted(.dateTime.day().month(.abbreviated)) + " " + Dates.clock(date)
         }
         if daysBefore != 0 {
             let days = daysBefore == 1 ? "1 day before" : "\(daysBefore) days before"
@@ -34,7 +34,7 @@ extension Int {
 extension String {
     var reminderTime: String {
         guard let date = Dates.format("HH:mm").date(from: self) else { return self }
-        return Dates.format(hasSuffix(":00") ? "h a" : "h:mm a").string(from: date)
+        return Dates.clock(date)
     }
 }
 struct DefaultReminders: Codable {

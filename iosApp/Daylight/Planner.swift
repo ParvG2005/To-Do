@@ -50,9 +50,7 @@ struct Due: Codable, Equatable {
             cal.isDate(localDate, inSameDayAs: cal.date(byAdding: .day, value: 1, to: now) ?? now) ? "Tomorrow" :
             localDate.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
         guard time != nil else { return day }
-        let clock = mode == "system" ? localDate.formatted(date: .omitted, time: .shortened) :
-            Dates.format(mode == "24" ? "HH:mm" : (cal.component(.minute, from: localDate) == 0 ? "h a" : "h:mm a")).string(from: localDate)
-        return day + " " + clock
+        return day + " " + Dates.clock(localDate, mode)
     }
 }
 enum Dates {
@@ -64,6 +62,12 @@ enum Dates {
         return f
     }
     static func day(_ value: Date) -> String { format("yyyy-MM-dd").string(from: value) }
+    /// DESIGN Type: minutes only when not zero ("3 PM", "3:30 PM"); 24-hour "15:00". "system" follows the locale's 12/24-hour choice.
+    static func clock(_ value: Date, _ mode: String = "system") -> String {
+        let uses24 = mode == "24" || (mode == "system" && !(DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: .current) ?? "a").contains("a"))
+        if uses24 { return format("HH:mm").string(from: value) }
+        return format(Calendar.current.component(.minute, from: value) == 0 ? "h a" : "h:mm a").string(from: value)
+    }
     static func due(_ value: Date, timed: Bool) -> Due {
         Due(date: day(value), time: timed ? format("HH:mm").string(from: value) : nil,
             zone: timed ? TimeZone.autoupdatingCurrent.identifier : nil)
@@ -118,7 +122,7 @@ struct LibraryState: Decodable {
 enum Page: Hashable {
     case tracker(String), trackExcuses(String)
     case notifications, healthAccess, backup
-    case folder(String), item(String), settings, trash, search, templates, archive, memory, capacity
+    case folder(String), item(String), settings, trash, search, templates, archive, memory, capacity, tags
 }
 enum Modal: Identifiable {
     case trackStart, trackEdit(Tracker), trackLog(LogContext)
@@ -175,8 +179,14 @@ enum SectionTab: String, CaseIterable { case today = "Today", inbox = "Inbox", l
         }
     }
     func parse(_ value: String, list:String? = nil) -> CaptureResult {
-        (try? JSONDecoder().decode(CaptureResult.self, from: Data(store.parseInList(text:value,listId:list).utf8))) ??
-            CaptureResult(title: value, deadline: nil, suggestions: [])
+        let json = store.parseInList(text:value,listId:list)
+        do { return try JSONDecoder().decode(CaptureResult.self, from: Data(json.utf8)) }
+        catch {
+            // Never log the JSON: it holds task titles. A decode failure must not be silent.
+            NSLog("Daylight capture decode failed: %@", String(describing: type(of: error)))
+            assertionFailure("Capture decode failed: \(error)")
+            return CaptureResult(title: value, deadline: nil, suggestions: [])
+        }
     }
     func unlock() async -> Bool {
         guard await lock.unlock() else { return false }

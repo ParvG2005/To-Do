@@ -58,7 +58,7 @@ fun Preset.prepared(env: Environment): Preset {
         source != "built-in" -> null
         id == "weekly review" -> RepeatRule("weekly", day.toString(), weekdays = listOf(6))
         id == "water plants" -> RepeatRule("daily", day.toString(), interval = 3)
-        id == "pay bills" -> RepeatRule("monthly", day.toString(), monthDay = day.dayOfMonth)
+        id == "pay bills" -> RepeatRule("monthly", day.toString(), monthDay = 1)
         else -> null
     }
     val block = if (time != null && durationMin != null)

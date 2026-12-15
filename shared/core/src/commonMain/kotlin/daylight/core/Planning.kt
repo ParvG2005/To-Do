@@ -73,7 +73,9 @@ import kotlinx.serialization.Serializable
 @Serializable data class PlanEvent(
     val taskId: String, val occurrenceId: String?, val kind: String, val block: WorkBlock?,
     val start: Deadline, val minutes: Int, val overlap: Boolean, val done: Boolean,
-    val blockedBy: List<String>, val missed: Int, val status: String
+    val blockedBy: List<String>, val missed: Int, val status: String,
+    /** A locked Private task: drawn as an untitled segment; taskId is "private" and no identity is exposed (01, DESIGN). */
+    val locked: Boolean = false
 )
 @Serializable data class DayPlan(
     val date: String, val minutes: Int, val capacity: Int, val recurringMinutes: Int, val commitments: Int,

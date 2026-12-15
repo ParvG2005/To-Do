@@ -60,7 +60,7 @@ struct TrackDetail:View {
                                             } else if entry.source == "health" { Text("Apple Health").font(.bodyText(13)).foregroundStyle(Color.muted) }
                                         }
                                         Spacer()
-                                        Text(entry.day == Dates.day(model.now) ? entry.date.formatted(date:.omitted,time:.shortened) : entry.day.planDate?.label("MMM d") ?? entry.day)
+                                        Text(entry.day == Dates.day(model.now) ? Dates.clock(entry.date, model.state.settings.timeFormat) : entry.day.planDate?.label("MMM d") ?? entry.day)
                                             .font(.bodyText(13)).foregroundStyle(Color.muted)
                                     }.padding(14).contentShape(Rectangle())
                                 }.buttonStyle(.plain)

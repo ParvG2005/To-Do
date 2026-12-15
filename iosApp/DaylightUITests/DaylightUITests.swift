@@ -150,4 +150,84 @@ final class DaylightUITests: XCTestCase {
         app.typeKey("z",modifierFlags:[.command,.shift])
         XCTAssertTrue(app.buttons["Reopen Pack bag"].waitForExistence(timeout:6))
     }
+
+    // MARK: Tags screen and Blocked search chip
+
+    @MainActor
+    private func capture(_ app: XCUIApplication, _ title: String, tags: String? = nil, prerequisite: String? = nil) {
+        let first = app.buttons["FirstCapture"]
+        if first.exists && first.isHittable { first.tap() } else { tap(app.buttons["Capture"].firstMatch) }
+        let field = app.descendants(matching: .any)["TaskTitle"].firstMatch
+        tap(field)
+        field.typeText(title)
+        if tags != nil || prerequisite != nil {
+            tap(app.buttons["Details"])
+            if let prerequisite {
+                let box = app.textViews["Prerequisites, one title per line"].exists
+                    ? app.textViews["Prerequisites, one title per line"] : app.textFields["Prerequisites, one title per line"]
+                tap(box)
+                box.typeText(prerequisite)
+            }
+            if let tags {
+                let box = app.textFields["Tags, separated by commas"]
+                tap(box)
+                box.typeText(tags)
+            }
+        }
+        tap(app.buttons["Add"])
+        XCTAssertTrue(field.waitForNonExistence(timeout: 6), "Capture sheet should close after Add")
+    }
+
+    @MainActor
+    func testTagsScreenRenameAndDeleteWithUndo() {
+        let app = start()
+        capture(app, "Buy stamps", tags: "errands")
+        tap(app.buttons["Lists"])
+        tap(app.buttons["More"])
+        tap(app.buttons["Tags"])
+        XCTAssertTrue(app.staticTexts["errands"].waitForExistence(timeout: 6), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["1 task"].exists)
+
+        tap(app.buttons["Tag menu, errands"])
+        tap(app.buttons["Rename"])
+        let name = app.alerts.textFields.firstMatch
+        tap(name)
+        name.clearAndType("chores")
+        tap(app.alerts.buttons["Rename"])
+        XCTAssertTrue(app.staticTexts["chores"].waitForExistence(timeout: 6))
+        XCTAssertFalse(app.staticTexts["errands"].exists)
+
+        tap(app.buttons["Tag menu, chores"])
+        tap(app.buttons["Delete tag"])
+        XCTAssertTrue(app.staticTexts["No tags yet"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.staticTexts["Tag deleted"].exists)
+        tap(app.buttons["Undo"])
+        XCTAssertTrue(app.staticTexts["chores"].waitForExistence(timeout: 6), "Undo should restore the deleted tag")
+    }
+
+    @MainActor
+    func testSearchBlockedStatusChip() {
+        let app = start()
+        capture(app, "Buy paint")
+        capture(app, "Paint wall", prerequisite: "Buy paint")
+        tap(app.buttons["Inbox"])
+        tap(app.buttons["Search"])
+        XCTAssertTrue(app.textFields["TaskSearch"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["Complete Paint wall"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["Complete Buy paint"].exists)
+        tap(app.buttons["Status"])
+        tap(app.buttons["Blocked"])
+        XCTAssertTrue(app.buttons["Clear Status filter, Blocked"].waitForExistence(timeout: 6), app.debugDescription)
+        XCTAssertTrue(app.buttons["Complete Paint wall"].waitForExistence(timeout: 6))
+        XCTAssertFalse(app.buttons["Complete Buy paint"].exists, "Blocked shows only tasks with open prerequisites")
+    }
+}
+
+private extension XCUIElement {
+    func clearAndType(_ text: String) {
+        if let current = value as? String, !current.isEmpty {
+            typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: current.count))
+        }
+        typeText(text)
+    }
 }

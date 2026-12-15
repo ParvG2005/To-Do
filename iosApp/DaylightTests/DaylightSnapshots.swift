@@ -166,6 +166,17 @@ final class DaylightSnapshots: XCTestCase {
             XCTAssertTrue(populated.send("createTask",["title":title,"block":["date":"2026-12-15","time":time,"durationMin":minutes]]))
         }
         XCTAssertTrue(populated.send("createTask",["title":"Book room for review"]))
+        // Timeline parity (DESIGN): an overlapping block, a timed deadline pin, an overdue deadline
+        // for the Month cell, and locked Private work drawn as untitled segments.
+        XCTAssertTrue(populated.send("createTask",["title":"Team sync","block":["date":"2026-12-15","time":"10:30","durationMin":30]]))
+        XCTAssertTrue(populated.send("createTask",["title":"Pick up prints","deadline":["date":"2026-12-15","time":"16:00"]]))
+        XCTAssertTrue(populated.send("createTask",["title":"Renew passport","deadline":["date":"2026-12-14","time":"09:00"]]))
+        XCTAssertTrue(populated.send("createList",["name":"Personal notes","isPrivate":true]))
+        let vault = try XCTUnwrap(populated.state.folders.first { $0.isPrivate }?.id)
+        XCTAssertTrue(populated.send("createTask",["title":"Therapy","listId":vault,"block":["date":"2026-12-15","time":"11:30","durationMin":45]]))
+        XCTAssertTrue(populated.send("createTask",["title":"Gift order","listId":vault,"deadline":["date":"2026-12-15","time":"17:00"]]))
+        populated.store.setUnlocked(unlocked:false)
+        populated.reload()
         let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
         let references = source.appendingPathComponent("__Snapshots__/DaylightSnapshots")
         let record = ProcessInfo.processInfo.environment["SNAPSHOT_TESTING_RECORD"] == "all"
@@ -222,6 +233,18 @@ final class DaylightSnapshots: XCTestCase {
                 }
             }
             XCTAssertEqual(outputs.count, 4, "\(scene.rawValue) must react to both appearance and Dynamic Type")
+        }
+    }
+}
+
+/// DESIGN.md: fonts are bundled and never substituted. Every PostScript name the app and
+/// widgets ask for must resolve, or SwiftUI silently falls back to the system font.
+final class DaylightFontTests: XCTestCase {
+    func testBundledFontsResolve() {
+        for name in DaylightFonts.allNames {
+            let font = UIFont(name: name, size: 16)
+            XCTAssertNotNil(font, "Bundled font \(name) does not resolve")
+            XCTAssertFalse(font?.familyName.hasPrefix(".SF") ?? true, "\(name) fell back to the system font")
         }
     }
 }

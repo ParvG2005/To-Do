@@ -7,7 +7,9 @@ import kotlinx.serialization.Serializable
 @Serializable data class Alert(
     val id: String = "", val anchor: String = "none", val blockId: String? = null,
     val offsetMin: Int = 0, val daysBefore: Int = 0, val time: String? = null,
-    val epochMillis: Long? = null, val zone: String? = null, val kind: String = "normal"
+    val epochMillis: Long? = null, val zone: String? = null, val kind: String = "normal",
+    /** Added from Settings defaults; an explicit alert on the same anchor replaces it (04). */
+    val isDefault: Boolean = false
 ) {
     fun validateDefinition() {
         require(anchor in setOf("deadline", "block", "occurrence", "none")) { "Unknown alert anchor" }
@@ -107,22 +109,42 @@ internal fun parseReminder(input: String, env: Environment, parseBase: (String) 
     val base = parseBase(text.take(match.range.first))
     if (base.title.isBlank()) return null
     val (clock, number, unit) = match.destructured
-    val reminder = if (clock.isNotEmpty()) {
+    val phrase = listOfNotNull(base.phrase, match.value.trim()).joinToString(" ")
+    val rule = base.repeatRule
+    fun minutes(value: String) = LocalTime.parse(value).toSecondOfDay() / 60
+    val reminder: Alert? = if (clock.isNotEmpty()) run {
         val parsed = parseBase("Reminder at $clock")
-        val deadline = parsed.deadline ?: return null
-        if (parsed.title != "Reminder" || deadline.epochMillis == null) return null
-        Alert(epochMillis = deadline.epochMillis, zone = deadline.zone ?: env.zone().id)
-    } else {
+        val at = parsed.deadline?.takeIf { parsed.title == "Reminder" && it.time != null && it.epochMillis != null } ?: return@run null
+        val time = at.time!!
+        val blockTime = base.block?.time
+        when {
+            // A time typed with every… becomes an occurrence-start alert (01 Parser rules).
+            blockTime != null -> Alert(anchor = "block", offsetMin = minutes(time) - minutes(blockTime))
+            rule != null && rule.times.isEmpty() ->
+                return base.copy(repeatRule = rule.copy(times = listOf(time)), alerts = listOf(Alert(anchor = "occurrence")), phrase = phrase)
+            rule != null -> Alert(anchor = "occurrence", offsetMin = minutes(time) - minutes(rule.times.first()))
+            // "remind me at <time>" uses the parsed date when one is present.
+            base.deadline != null -> Alert(epochMillis = LocalDate.parse(base.deadline.date).atTime(LocalTime.parse(time))
+                .toInstant(env.zone()).toEpochMilliseconds(), zone = env.zone().id)
+            else -> Alert(epochMillis = at.epochMillis, zone = at.zone ?: env.zone().id)
+        }
+    } else run {
         val count = number.toInt()
-        val anchor = when { base.block != null -> "block"; base.deadline != null -> "deadline"; else -> return null }
-        val timed = (base.block?.time ?: base.deadline?.time) != null
+        val anchor = when {
+            base.block != null -> "block"; base.deadline != null -> "deadline"
+            rule?.times?.isNotEmpty() == true -> "occurrence"; else -> return@run null
+        }
+        val timed = (base.block?.time ?: base.deadline?.time ?: rule?.times?.firstOrNull()) != null
         when {
             unit.startsWith("day", true) && count <= 3650 -> Alert(anchor = anchor, daysBefore = count, time = if (timed) null else "09:00")
-            !timed -> return null
+            !timed -> null
             unit.startsWith("hour", true) && count <= 8760 -> Alert(anchor = anchor, offsetMin = -count * 60)
             unit.startsWith("min", true) && count <= 525600 -> Alert(anchor = anchor, offsetMin = -count)
-            else -> return null
+            else -> null
         }
     }
-    return base.copy(alerts = listOf(reminder), phrase = listOfNotNull(base.phrase, match.value.trim()).joinToString(" "))
+    if (reminder != null) return base.copy(alerts = listOf(reminder), phrase = phrase)
+    // An unparseable reminder stays in the title; the date, block or repeat before it still applies.
+    if (base.deadline == null && base.block == null && rule == null) return null
+    return base.copy(title = base.title + " " + match.value.trim())
 }

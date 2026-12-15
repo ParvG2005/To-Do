@@ -16,6 +16,9 @@ class IosStoreTest {
     @Test fun backupValidation() = scenario { checkBackupRejection() }
     @Test fun capture() = scenario { checkCapture() }
     @Test fun reminders() = scenario { checkReminders() }
+    @Test fun defaultAlertReplacement() = scenario { checkDefaultReplacement() }
+    @Test fun anchorsAndPrivatePlan() = scenario { checkAnchorsAndPrivatePlan() }
+    @Test fun captureBlockJson() = scenario { checkCaptureBlockJson() }
     @Test fun notificationActions() = scenario { checkAlertActions() }
     @Test fun readyAlerts() = scenario { checkReadyAlerts() }
     @Test fun occurrenceAlerts() = scenario { checkOccurrenceAlerts() }

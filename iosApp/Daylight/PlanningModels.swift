@@ -58,7 +58,9 @@ struct PlanEvent: Decodable, Identifiable {
     let overlap, done: Bool
     let blockedBy: [String]
     let status: String
-    var id: String { [taskId,occurrenceId ?? "",kind,block?.id ?? "",start.date,start.time ?? ""].joined(separator:"/") }
+    /// Locked Private work: taskId is "private"; draw untitled, never open detail (Kotlin always encodes this key).
+    var locked = false
+    var id: String { [taskId,occurrenceId ?? "",kind,block?.id ?? "",start.date,start.time ?? "",locked ? "\(minutes)/\(block?.durationMin ?? 0)" : ""].joined(separator:"/") }
 }
 struct PlanDay: Decodable, Identifiable {
     let date: String

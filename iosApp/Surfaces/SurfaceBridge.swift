@@ -188,6 +188,7 @@ enum SurfaceBridge {
         case "12": format.dateFormat = "h:mm a"
         default: format.timeStyle = .short
         }
+        format.locale = Locale.current
         var seen = Set<String>()
         var done = 0
         var items = [TodayItem]()

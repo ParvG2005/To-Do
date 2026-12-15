@@ -71,6 +71,7 @@ struct RootScreen: View {
                     case .trackExcuses(let id): TrackExcuses(id:id)
                     case .templates: TemplatesScreen()
                     case .search: SearchScreen()
+                    case .tags: TagsScreen()
                     }
                 }.background(Color.paper.ignoresSafeArea()).toolbar(.hidden,for:.navigationBar)
             }
@@ -151,10 +152,12 @@ struct BottomBar: View {
     var body: some View {
         VStack(spacing:0) {
             if let toast = model.toast, model.state.canUndo {
-                HStack { Text(toast).foregroundStyle(.white).lineLimit(1); Spacer()
-                    Button("Undo") { model.send("undo") }.foregroundStyle(.white).padding(.horizontal,14).frame(minHeight:38).background(Color.action,in:Capsule())
+                HStack { Text(toast).font(.type(.bodyMd)).foregroundStyle(Color.toastText).lineLimit(1); Spacer()
+                    Button("Undo") { model.send("undo") }.font(.type(.labelLg)).foregroundStyle(.white).padding(.horizontal,14).frame(minHeight:38).background(Color.action,in:Capsule())
                 }.padding(.leading,18).padding(.trailing,6).padding(.vertical,6)
-                    .background(Color.toast,in:Capsule()).padding(.horizontal,20).padding(.bottom,6)
+                    .background(Color.toast,in:Capsule())
+                    .overlay(Capsule().stroke(Color.toastOutline,lineWidth:1).allowsHitTesting(false))
+                    .padding(.horizontal,20).padding(.bottom,6)
             }
             if model.selecting { BatchBar() }
             else if showCapture && sizeClass == .regular {

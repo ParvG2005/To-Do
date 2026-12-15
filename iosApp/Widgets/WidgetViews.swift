@@ -19,12 +19,13 @@ private struct WidgetPalette {
     var wash: Color { color(0xE6E9FD, 0x23284A) }
     func tracker(_ name: String) -> Color {
         switch name {
-        case "rose": color(0xAE3155, 0xFA96AF)
-        case "purple": color(0x7A4FB5, 0xC3A2F2)
-        case "teal": color(0x11776D, 0x71D0C3)
+        // DESIGN Tracker palette, light / dark (same values as Color.tracker in the app).
+        case "rose": color(0xB0577F, 0xE7A3C2)
+        case "purple", "plum": color(0x7A4FB5, 0xC3A2F2)
+        case "teal": color(0x1F7A86, 0x6CC7D3)
         case "moss": color(0x2A7353, 0x6BC69B)
-        case "olive": color(0x63702C, 0xB4C176)
-        case "slate": muted
+        case "olive": color(0x6E7A2A, 0xB9C66A)
+        case "slate": color(0x4F5868, 0xA4ADBD)
         default: blue
         }
     }
