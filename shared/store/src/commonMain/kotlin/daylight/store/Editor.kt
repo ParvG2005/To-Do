@@ -232,8 +232,9 @@ internal class Editor(private val state: State, private val env: Environment, pr
             val copy = t.copy(id = mapping.getValue(t.id), listId = owner,
                 parentId = mapping[t.parentId], deadline = deadline, blocks = copyBlocks,
                 repeatRule = copyRule, versions = emptyList(), createdAt = now)
-            if (copy.parentId == null) insert(listOf(copy), null, owner, null)
-            else tasks[copy.id] = copy
+            val fresh = copy.copyAlertIds(t, oldAnchor.daysUntil(anchor), env.zone())
+            if (fresh.parentId == null) insert(listOf(fresh), null, owner, null)
+            else tasks[fresh.id] = fresh
         }
         template.dependencies.forEach { link ->
             val edge = Dependency(mapping.getValue(link.from), mapping.getValue(link.to), now)
@@ -267,6 +268,7 @@ internal class Editor(private val state: State, private val env: Environment, pr
     }
 
     fun applyCommand(c: Command): String? {
+        val alertBefore = tasks.toMap()
         var result: String? = null
         when (c) {
             is CreateTask -> result = create(c)
@@ -348,11 +350,16 @@ internal class Editor(private val state: State, private val env: Environment, pr
             is Settings -> state.preferences = state.preferences.let {
                 Preferences(c.appearance ?: it.appearance, c.firstWeekday ?: it.firstWeekday,
                     c.timeFormat ?: it.timeFormat, c.lockDelay ?: it.lockDelay,
-                    c.capacity ?: it.capacity, c.pauseLearning ?: it.pauseLearning)
+                    c.capacity ?: it.capacity, c.pauseLearning ?: it.pauseLearning, it.alertDefaults)
             }
+            is SaveAlert -> state.setAlert(task(c.id), c.alert)
+            is DeleteAlert -> state.deleteAlert(task(c.id), c.alertId)
+            is SetReady -> state.setReady(task(c.id), c.enabled)
+            is SetAlertDefaults -> state.preferences = state.preferences.copy(alertDefaults = c.validated())
             Undo, Redo -> error("Handled by journal")
         }
         val tree = Tree(tasks)
+        state.updateAlertAnchors(alertBefore, c, result)
         tree.recompute(tasks, now)
         for (item in tasks.values.filter { it.deletedAt == null && it.parentId != null &&
             (it.deadline != null || it.repeatRule != null || it.blocks.isNotEmpty()) }) {
@@ -367,6 +374,8 @@ internal class Editor(private val state: State, private val env: Environment, pr
                 captured.parentId?.let { state.learn(tasks.getValue(it), null, env, true) }
             }
             is EditTask -> state.learn(task(c.id), null, env, true)
+            is SaveAlert -> state.learn(task(c.id), null, env, true)
+            is DeleteAlert -> state.learn(task(c.id), null, env, true)
             is ScheduleBlocks -> c.ids.forEach { state.learn(task(it), null, env, true) }
             is MoveTasks -> c.ids.forEach { state.learn(task(it), null, env, true) }
             is SetRepeat -> state.learn(task(c.id), null, env, true)

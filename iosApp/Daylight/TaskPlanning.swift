@@ -121,6 +121,7 @@ struct TaskPlanning: View {
         }.padding(.horizontal,14).surface().disabled(model.isArchived)
         if item.warning { Label("Scheduled before a prerequisite finishes",systemImage:"exclamationmark.triangle").foregroundStyle(Color.signal) }
         if item.reopenedPrerequisite { Label("A prerequisite was reopened",systemImage:"link").foregroundStyle(Color.muted) }
+        TaskReminders(item: item)
         relationship(true)
         relationship(false)
     }
@@ -135,6 +136,7 @@ struct TaskPlanning: View {
                     .accessibilityLabel(upstream ? "Add prerequisite" : "Add dependent")
             }
         }
+        if upstream && (!ids.isEmpty || item.readyToStart) { ReadySwitch(item: item) }
         if !ids.isEmpty {
             VStack(spacing:0) {
                 ForEach(ids,id:\.self) { other in

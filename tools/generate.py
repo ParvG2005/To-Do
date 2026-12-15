@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate or check the Phase 2 Kotlin command schema and held-out fixtures."""
+"""Generate or check the Phase 3 Kotlin command schema and held-out fixtures."""
 from argparse import ArgumentParser
 from collections import Counter
 from datetime import datetime
@@ -13,7 +13,7 @@ from jsonschema import Draft202012Validator, FormatChecker
 
 HERE = Path(__file__).resolve().parent
 COMMANDS = HERE.parent / "shared/core/src/commonMain/kotlin/daylight/core/Commands.kt"
-VERSION = 2
+VERSION = 3
 IRREVERSIBLE = {"deleteNow", "deleteAll", "forgetMemory", "forgetAll"}
 DESCRIPTIONS = {
     "createTask": "Create a task with optional steps. Omit the list for Inbox. Use a parent ID for a subtask.",
@@ -47,6 +47,10 @@ DESCRIPTIONS = {
     "deleteRange": "Remove a saved planning range without changing its tasks.",
     "editMemory": "Change a local suggestion or preset. Pinning a suggestion unmutes it.",
     "dismissSuggestion": "Record one explicit dismissal of a suggestion without deleting the preset.",
+    "saveAlert": "Add or update a task alert. For standalone reminders supply an absolute instant and zone.",
+    "deleteAlert": "Remove one identified alert and keep the task and its other alerts.",
+    "setReady": "Enable or disable the alert when a blocked task is ready to start.",
+    "alertDefaults": "Replace notification defaults for new items. Preserve unchanged preferences from context.",
     "undo": "Undo the most recent reversible command.",
     "redo": "Reapply the most recently undone command.",
 }
@@ -88,6 +92,24 @@ REPEAT = {
          "properties": {"weekdays": {"minItems": 1, "maxItems": 1}, "frequency": {"const": "monthly"}}}},
     ],
 }
+OFFSET = {"type": "integer", "minimum": -525600, "maximum": 525600}
+ALERT = {
+    "type": "object", "additionalProperties": False,
+    "properties": {
+        "id": TEXT, "anchor": {"enum": ["none", "deadline", "block", "occurrence"]},
+        "blockId": TEXT, "offsetMin": OFFSET, "daysBefore": {"type": "integer", "minimum": 0, "maximum": 3650},
+        "time": TIME, "epochMillis": {"type": "integer"}, "zone": TEXT, "kind": {"const": "normal"},
+    },
+    "allOf": [
+        {"if": {"properties": {"anchor": {"const": "none"}}},
+         "then": {"required": ["epochMillis", "zone"],
+                  "properties": {"offsetMin": {"const": 0}, "daysBefore": {"const": 0}, "time": False}},
+         "else": {"properties": {"epochMillis": False}}},
+        {"if": {"required": ["blockId"]}, "then": {"required": ["anchor"], "properties": {"anchor": {"const": "block"}}}},
+        {"if": {"required": ["offsetMin"], "properties": {"offsetMin": {"not": {"const": 0}}}},
+         "then": {"properties": {"daysBefore": {"const": 0}, "time": False}}},
+    ],
+}
 ENUMS = {
     "priority": ["none", "low", "medium", "high"],
     "timeFormat": ["system", "12", "24"],
@@ -98,6 +120,20 @@ ENUMS = {
 
 
 def prop(tool, key, kind):
+    if kind == "Alert":
+        return ALERT
+    if kind == "List<Alert>":
+        spec = {**ALERT, "properties": {**ALERT["properties"], "id": False, "blockId": False}}
+        if tool == "editMemory":
+            spec = {**spec, "required": ["anchor"], "properties": {**spec["properties"], "anchor": {"enum": ["block", "deadline", "occurrence"]}}}
+        return {"type": "array", "items": spec, "uniqueItems": True}
+    if tool == "alertDefaults":
+        if key in {"timedMin", "blockMin"}:
+            return {"anyOf": [OFFSET, {"type": "null"}]}
+        if key in {"dateTime", "allDayTime"}:
+            return {"anyOf": [TIME, {"type": "null"}]}
+        if key in {"quietFrom", "quietTo"}:
+            return TIME
     if kind == "WorkBlock":
         if tool == "editBlock":
             return {**BLOCK, "properties": {**BLOCK["properties"], "id": TEXT}, "required": ["date", "id"]}
@@ -149,7 +185,8 @@ def prop(tool, key, kind):
 
 def schema():
     """Parse the deliberately small declaration grammar, failing closed on drift."""
-    source = COMMANDS.read_text()
+    source = "\n".join(path.read_text() for path in sorted(COMMANDS.parent.glob("*.kt"))
+                       if "@SerialName(" in path.read_text())
     declarations = re.findall(
         r'@SerialName\("([\w]+)"\)\s+data\s+(?:class|object)\s+\w+\s*(?:\((.*?)\))?\s*:\s*Command\b',
         source, re.S)
@@ -207,6 +244,7 @@ def validate_examples(path, validators, frozen, seen):
             context = row["context"]
             lists = {item["id"] for item in context["lists"]}
             tasks = {item["id"] for item in context["tasks"]}
+            alerts = {item["id"]: item["taskId"] for item in context.get("alerts", [])}
             memory = {item["id"] for item in context.get("memory", [])}
             ranges = {item["id"] for item in context.get("ranges", [])}
             blocks = {item["id"]: item["taskId"] for item in context.get("blocks", [])}
@@ -233,6 +271,19 @@ def validate_examples(path, validators, frozen, seen):
                     raise ValueError("Unknown or repeated target in bulk operation")
                 if "from" in args and args["from"] == args["to"]:
                     raise ValueError("Self dependency")
+                if tool == "deleteAlert" and alerts.get(args["alertId"]) != args["id"]:
+                    raise ValueError("Unknown alert for this task")
+                if tool == "saveAlert":
+                    alert = args["alert"]
+                    if "id" in alert and alerts.get(alert["id"]) != args["id"]:
+                        raise ValueError("Unknown alert for this task")
+                    if "blockId" in alert and blocks.get(alert["blockId"]) != args["id"]:
+                        raise ValueError("Unknown alert block")
+                if tool == "alertDefaults" and args.get("quiet") and args.get("quietFrom", "22:00") == args.get("quietTo", "07:00"):
+                    raise ValueError("Quiet hours must have a nonzero length")
+                for alert in args.get("alerts", []) + ([args["alert"]] if "alert" in args else []):
+                    if "zone" in alert:
+                        ZoneInfo(alert["zone"])
                 if "suggestionId" in args and args["suggestionId"] not in memory:
                     raise ValueError("Unknown suggestion")
                 if "occurrenceId" in args and occurrences.get(args["occurrenceId"]) not in ([args["id"]] if "id" in args else args["ids"]):

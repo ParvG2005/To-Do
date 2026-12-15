@@ -10,6 +10,10 @@ class IosStoreTest {
         try { Rig(DaylightDatabase(driver)).test() } finally { driver.close() }
     }
     @Test fun capture() = scenario { checkCapture() }
+    @Test fun reminders() = scenario { checkReminders() }
+    @Test fun notificationActions() = scenario { checkAlertActions() }
+    @Test fun readyAlerts() = scenario { checkReadyAlerts() }
+    @Test fun occurrenceAlerts() = scenario { checkOccurrenceAlerts() }
     @Test fun templates() = scenario { checkTemplatesAndDependencies() }
     @Test fun bulkRecovery() = scenario { checkBulkRecovery() }
     @Test fun bridge() = scenario { checkPresetBridge() }

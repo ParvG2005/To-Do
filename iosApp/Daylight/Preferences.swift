@@ -8,6 +8,7 @@ struct PreferencesScreen: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 PageHeader(back: "Today", title: "Settings")
+                group("Notifications") { NotificationSummary() }
                 group("Appearance") {
                     menu("Appearance", "appearance", options.appearance,
                          [("system", "System"), ("light", "Light"), ("dark", "Dark")])

@@ -9,6 +9,7 @@ import XCTest
 final class DaylightSnapshots: XCTestCase {
     private enum Scene: String, CaseIterable {
         case planDay, planWeek, planMonth, planCustom, memory, capacity, repeatEditor, scheduling
+        case permissionPrimer, reminderSettings, alertCoverage, alertEditor
         case firstLaunch, today, inbox, bulk, lists, folder, detail, privateLock, search
         case templates, archived, deleted, settings, capture, newList, editTask, undo
     }
@@ -20,6 +21,9 @@ final class DaylightSnapshots: XCTestCase {
         planner.tab = .today
         planner.toast = nil
         planner.state = LibraryState()
+        planner.reminders.report = ReminderReport()
+        planner.reminders.permission = .authorized
+        planner.reminders.timeSensitive = true
         guard scene != .firstLaunch else { return }
         func item(_ id: String, _ title: String, list: String? = nil, parent: String? = nil,
                   due: Due? = nil, done: Bool = false, priority: String = "none",
@@ -70,6 +74,15 @@ final class DaylightSnapshots: XCTestCase {
         case .archived: planner.path = [.archive]
         case .deleted: planner.path = [.trash]
         case .settings: planner.path = [.settings]
+        case .permissionPrimer: planner.reminders.permission = .notDetermined
+        case .reminderSettings, .alertCoverage, .alertEditor:
+            planner.path = [.settings, .notifications]
+            planner.state.settings.alertDefaults.quiet = true
+            planner.reminders.report = ReminderReport(scheduled: 60, coverage: "2026-12-31", beyond: ["call": ["first", "early"]])
+            if let index = planner.state.tasks.firstIndex(where: { $0.id == "call" }) {
+                planner.state.tasks[index].alerts = [TaskReminder(id: "first", anchor: "deadline"),
+                                                    TaskReminder(id: "early", anchor: "deadline", daysBefore: 1)]
+            }
         default: break
         }
     }
@@ -98,6 +111,12 @@ final class DaylightSnapshots: XCTestCase {
         case .archived: ArchiveScreen()
         case .deleted: TrashScreen()
         case .settings: PreferencesScreen()
+        case .permissionPrimer: NotificationPrimer()
+        case .reminderSettings: NotificationSettings()
+        case .alertCoverage:
+            if let task = model.state.item("call") { TaskReminders(item: task).padding() }
+        case .alertEditor:
+            if let task = model.state.item("call") { ReminderEditor(item: task, original: TaskReminder()) }
         case .capture: CaptureSheet(list: nil, parent: nil, mic: false)
         case .newList: FolderEditor(id: nil)
         case .editTask:
@@ -134,7 +153,7 @@ final class DaylightSnapshots: XCTestCase {
                         }
                         let view = content(scene, model: model)
                             .safeAreaInset(edge: .bottom, spacing: 0) {
-                                if ![Scene.capture, .newList, .editTask].contains(scene) { BottomBar() }
+                                if ![Scene.capture, .newList, .editTask, .permissionPrimer, .alertEditor, .alertCoverage].contains(scene) { BottomBar() }
                             }
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .background(Color.paper.ignoresSafeArea())

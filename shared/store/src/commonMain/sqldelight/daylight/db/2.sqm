@@ -1,0 +1,4 @@
+CREATE TABLE notification_state (
+    key TEXT NOT NULL PRIMARY KEY,
+    payload TEXT NOT NULL
+);

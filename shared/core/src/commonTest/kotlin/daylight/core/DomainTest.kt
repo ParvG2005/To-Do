@@ -44,7 +44,7 @@ class DomainTest {
         }
         for (literal in listOf("Read Friday Night Lights", "Stand up at 3",
             "Pay rent on 10/12",
-            "Dentist Fri 9am remind me 1 hour before", "Take pill remind me at 9pm",
+            "Dentist remind me 3 minutes before", "Take pill remind me at 25:45",
             "Try Feb 31", "Call 25:99", "Meeting Friday tomorrow", "Run at 3:90pm")) {
             assertEquals(ParsedCapture(literal), parser.parse(literal), literal)
         }

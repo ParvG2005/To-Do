@@ -10,7 +10,9 @@ import SwiftUI
         try? files.createDirectory(at:folder,withIntermediateDirectories:true,
                                    attributes:[.protectionKey:FileProtectionType.completeUntilFirstUserAuthentication])
         let name = ProcessInfo.processInfo.arguments.contains("-ui-testing") ? "ui-\(UUID()).sqlite" : "Daylight.sqlite"
-        _model = State(initialValue:Planner(path:folder.appending(path:name).path))
+        let planner = Planner(path:folder.appending(path:name).path)
+        _model = State(initialValue:planner)
+        planner.reminders.connect(planner)
     }
     var body: some Scene {
         WindowGroup { RootScreen().environment(model).preferredColorScheme(model.theme) }
@@ -45,6 +47,7 @@ struct RootScreen: View {
                     case .folder(let id): FolderScreen(id:id)
                     case .item(let id): DetailScreen(id:id)
                     case .settings: PreferencesScreen()
+                    case .notifications: NotificationSettings()
                     case .memory: MemoryScreen()
                     case .capacity: CapacityScreen()
                     case .trash: TrashScreen()
@@ -78,6 +81,9 @@ struct RootScreen: View {
                 .presentationBackground(Color.paper).presentationDragIndicator(.visible)
                 .privacyShield(phase).errorAlert(model,active:true)
         }
+        .sheet(isPresented: Binding(get: { model.modal == nil && model.reminders.explain }, set: { value in
+            if !value && model.reminders.explain { model.reminders.permissionChoice(false) }
+        })) { NotificationPrimer().privacyShield(phase) }
         .errorAlert(model,active:model.modal == nil)
         .confirmationDialog("Complete all unfinished steps?",isPresented:Binding(get:{ !model.toConfirm.isEmpty }, set:{ if !$0 { model.toConfirm = [] } }),titleVisibility:.visible, presenting:model.toConfirm) { ids in
             Button("Complete all") { model.toggle(ids,complete:true,confirmed:true,occurrence:model.confirmationOccurrence) }
@@ -88,13 +94,14 @@ struct RootScreen: View {
         .onChange(of:model.lock.isUnlocked) { model.syncPrivacy() }
         .onChange(of:phase,initial:true) {
             model.lock.sceneChanged(phase,delaySeconds:model.state.settings.lockDelay)
-            if phase == .active { model.reload() }
+            if phase == .active { model.reload(); model.reminders.requestRefresh() }
         }
         .privacyShield(phase)
         .onReceive(NotificationCenter.default.publisher(for:.daylightShake)) { _ in
             if model.state.canUndo && model.modal == nil { model.send("undo") }
         }
-        .onReceive(NotificationCenter.default.publisher(for:UIApplication.significantTimeChangeNotification)) { _ in model.reload() }
+        .onReceive(NotificationCenter.default.publisher(for:UIApplication.significantTimeChangeNotification)) { _ in model.reload(); model.reminders.requestRefresh() }
+        .onReceive(NotificationCenter.default.publisher(for:.NSSystemTimeZoneDidChange)) { _ in model.reminders.requestRefresh() }
         .task { await model.listen() }
         .task { while !Task.isCancelled {
             do { try await Task.sleep(for:.seconds(30)) } catch { break }
@@ -163,7 +170,7 @@ struct BottomBar: View {
     }
     var showTabs: Bool {
         switch model.path.last {
-        case .settings, .trash, .archive, .item, .capacity, .memory: false
+        case .notifications, .settings, .trash, .archive, .item, .capacity, .memory: false
         default: true
         }
     }

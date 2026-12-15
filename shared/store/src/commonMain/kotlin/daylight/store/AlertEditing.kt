@@ -1,0 +1,103 @@
+package daylight.store
+
+import daylight.core.*
+import kotlinx.datetime.*
+import kotlin.uuid.ExperimentalUuidApi
+import kotlin.uuid.Uuid
+
+@OptIn(ExperimentalUuidApi::class)
+private fun alertId() = Uuid.random().toString()
+
+private fun Task.withAlerts(values: List<Alert>) = copy(alerts = values,
+    readyToStart = values.any { it.kind == "ready-to-start" })
+
+internal fun State.seriesFor(task: Task): Task? =
+    generateSequence(task) { tasks[it.parentId] }.firstOrNull { it.repeatRule != null }
+
+private fun State.resolveAlert(task: Task, input: Alert): Alert {
+    input.validateDefinition()
+    val owner = seriesFor(task)
+    val block = if (input.anchor == "block") {
+        val blocks = (owner ?: task).blocks
+        requireNotNull(if (input.blockId == null) blocks.firstOrNull() else blocks.find { it.id == input.blockId }) {
+            "Choose a work block"
+        }
+    } else null
+    if (input.anchor == "deadline") require((owner ?: task).deadline != null) { "Choose a deadline" }
+    if (input.anchor == "occurrence") require(owner != null) { "Choose a repeat rule" }
+    if (input.anchor == "none") require(owner == null || task.id == owner.id) { "Steps repeat with their parent" }
+    return input.copy(id = input.id.ifEmpty { alertId() }, blockId = block?.id)
+}
+
+internal fun State.setAlert(task: Task, input: Alert) {
+    val value = resolveAlert(task, input)
+    val values = task.alerts.toMutableList()
+    if (input.id.isEmpty()) values.add(value) else {
+        val index = values.indexOfFirst { it.id == input.id && it.kind == "normal" }
+        require(index >= 0) { "Unknown alert" }
+        values[index] = value
+    }
+    require(values.map { it.copy(id = "") }.distinct().size == values.size) { "This alert already exists" }
+    tasks[task.id] = task.withAlerts(values)
+}
+
+internal fun State.deleteAlert(task: Task, id: String) {
+    require(task.alerts.any { it.id == id }) { "Unknown alert" }
+    tasks[task.id] = task.withAlerts(task.alerts.filterNot { it.id == id })
+}
+
+internal fun State.setReady(task: Task, enabled: Boolean) {
+    if (task.readyToStart == enabled) return
+    val regular = task.alerts.filterNot { it.kind == "ready-to-start" }
+    tasks[task.id] = task.withAlerts(if (enabled) regular + Alert(id = alertId(), kind = "ready-to-start") else regular)
+}
+
+internal fun Task.presetAlerts() = alerts.filter { it.anchor != "none" }.map {
+    it.copy(id = "", blockId = null, anchor = if (blocks.isNotEmpty()) "block" else "deadline")
+}.distinct()
+
+internal fun Task.copyAlertIds(original: Task, days: Int, zone: TimeZone): Task {
+    val ids = original.blocks.zip(blocks).associate { (old, new) -> old.id to new.id }
+    return withAlerts(original.alerts.map { alert ->
+        val at = alert.epochMillis?.let {
+            val local = Instant.fromEpochMilliseconds(it).toLocalDateTime(alert.zone?.let(TimeZone::of) ?: zone)
+            local.date.plus(days, DateTimeUnit.DAY).atTime(local.time).toInstant(zone).toEpochMilliseconds()
+        }
+        alert.copy(id = alertId(), blockId = ids[alert.blockId], epochMillis = at,
+            zone = if (at != null) zone.id else alert.zone)
+    })
+}
+
+/** Only newly added anchors receive defaults. Removing an alert sticks through later edits. */
+internal fun State.updateAlertAnchors(before: Map<String, Task>, command: Command, result: String?) {
+    val defaults = preferences.alertDefaults
+    for ((id, task) in tasks.toMap()) {
+        val old = before[id]
+        if (task == old || task.deletedAt != null || (old == null && command is ApplyTemplate)) continue
+        val owner = seriesFor(task) ?: task
+        val values = task.alerts.filter {
+            when (it.anchor) {
+                "block" -> owner.blocks.any { b -> b.id == it.blockId }
+                "deadline" -> owner.deadline != null
+                "occurrence" -> owner.repeatRule != null
+                else -> true
+            }
+        }.toMutableList()
+        val custom = (command as? CreateTask)?.takeIf { result == task.id }?.alerts
+        if (custom != null) {
+            for (input in custom) values += resolveAlert(task, input.copy(id = ""))
+        } else {
+            val due = task.deadline
+            if (due != null && old?.deadline == null && values.none { it.anchor == "deadline" }) {
+                if (due.time == null) defaults.dateTime?.let { values += Alert(alertId(), "deadline", time = it) }
+                else defaults.timedMin?.let { values += Alert(alertId(), "deadline", offsetMin = it) }
+            }
+            for (block in task.blocks) {
+                if (old?.blocks?.any { it.id == block.id } == true || values.any { it.blockId == block.id }) continue
+                if (block.time == null) defaults.allDayTime?.let { values += Alert(alertId(), "block", block.id, time = it) }
+                else defaults.blockMin?.let { values += Alert(alertId(), "block", block.id, offsetMin = it) }
+            }
+        }
+        if (values != task.alerts) tasks[id] = task.withAlerts(values)
+    }
+}

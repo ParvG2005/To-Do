@@ -1,0 +1,10 @@
+CREATE TABLE notification_state (
+    key TEXT NOT NULL PRIMARY KEY,
+    payload TEXT NOT NULL
+);
+
+load:
+SELECT payload FROM notification_state WHERE key = ?;
+
+store:
+INSERT OR REPLACE INTO notification_state(key, payload) VALUES (?, ?);

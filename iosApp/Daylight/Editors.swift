@@ -60,6 +60,17 @@ struct CaptureSheet: View {
     @State private var expanded = false
     @State private var matched = false
     @State private var suggestionId: String?
+    @State private var customAlerts: [TaskReminder]?
+    private var captureAlerts: [TaskReminder] {
+        (customAlerts ?? parsed.alerts).compactMap { alert in
+            if alert.anchor == "none" { return alert }
+            guard planBlock != nil || due != nil else { return nil }
+            var copy = alert
+            copy.anchor = planBlock != nil ? "block" : "deadline"
+            copy.blockId = nil
+            return copy
+        }
+    }
     @State private var prerequisites = ""
     @State private var block: WorkBlock?
     @State private var rule: RepeatRule?
@@ -99,6 +110,7 @@ struct CaptureSheet: View {
                             .focused($focused).accessibilityIdentifier("TaskTitle")
                             .onChange(of:title) {
                                 parsed = model.parse(title,list:list)
+                                if !matched { customAlerts = nil }
                                 if !matched && manual == nil { ignoreDate = false }
                             }
                         if model.speech.isAvailable {
@@ -118,6 +130,14 @@ struct CaptureSheet: View {
                     }
                     if let planRule {
                         Button { editPlan(); rule = nil } label: { Label(planRule.description,systemImage:"xmark.circle").chip(active:true) }
+                    }
+                    ForEach(Array(captureAlerts.enumerated()), id: \.offset) { index, value in
+                        Button {
+                            var edited = captureAlerts
+                            edited.remove(at: index)
+                            customAlerts = edited
+                        } label: { Label(value.label, systemImage: "bell.badge").chip(active: true) }
+                        .accessibilityLabel("Remove alert, \(value.label)")
                     }
                     suggestions
                     Divider()
@@ -206,6 +226,7 @@ struct CaptureSheet: View {
         previousTitle = title; previousList = list
         matched = true
         suggestionId = preset.id
+        customAlerts = parsed.alerts.isEmpty ? (preset.alerts.isEmpty ? nil : preset.alerts) : parsed.alerts
         manualPlan = true
         block = planBlock ?? parsed.block ?? preset.block
         rule = parsed.repeatRule ?? preset.repeatRule
@@ -220,7 +241,7 @@ struct CaptureSheet: View {
         expand()
     }
     func revertSuggestion() {
-        matched = false; suggestionId = nil; manualPlan = false; block = nil; rule = nil
+        customAlerts = nil; matched = false; suggestionId = nil; manualPlan = false; block = nil; rule = nil
         title = previousTitle; list = previousList; manual = nil; ignoreDate = false
         priority = "none"; steps = ""; tags = ""; prerequisites = ""
     }
@@ -231,6 +252,7 @@ struct CaptureSheet: View {
         fields["listId"] = list
         fields["parentId"] = parent
         fields["suggestionId"] = suggestionId
+        if !captureAlerts.isEmpty || customAlerts?.isEmpty == true { fields["alerts"] = captureAlerts.map { $0.payload } }
         fields["prerequisites"] = prerequisites.nonemptyLines
         fields["block"] = planBlock?.payload
         fields["repeatRule"] = planRule?.payload

@@ -22,6 +22,8 @@ struct Item: Decodable, Identifiable {
     var reopenedPrerequisite = false, warning = false
     var nextOccurrenceId: String?
     var missed = 0
+    var alerts = [TaskReminder]()
+    var readyToStart = false
     var ready: Bool { !done && blockedBy.isEmpty }
 }
 struct Due: Codable, Equatable {
@@ -80,12 +82,14 @@ struct Suggestion: Decodable, Identifiable {
     var seen = 0, accepted = 0, dismissed = 0
     var muted = false, pinned = false
     var source = "built-in"
+    var alerts = [TaskReminder]()
     var block: WorkBlock?
     var deadline: Due?
     var lastUsedAt: Int64?
 }
-struct CaptureResult: Decodable { let title: String; let deadline: Due?; var suggestions: [Suggestion]; var block: WorkBlock?; var repeatRule: RepeatRule? }
+struct CaptureResult: Decodable { var alerts = [TaskReminder](); let title: String; let deadline: Due?; var suggestions: [Suggestion]; var block: WorkBlock?; var repeatRule: RepeatRule? }
 struct DisplayOptions: Decodable {
+    var alertDefaults = DefaultReminders()
     var capacity = [120,360,360,360,360,360,120], pauseLearning = false
     var appearance = "system", firstWeekday = 0, timeFormat = "system", lockDelay = 0
 }
@@ -110,6 +114,7 @@ struct LibraryState: Decodable {
     func roots(_ list: String?) -> [Item] { tasks.filter { $0.parentId == nil && $0.deletedAt == nil && $0.listId == list } }
 }
 enum Page: Hashable {
+    case notifications
     case folder(String), item(String), settings, trash, search, templates, archive, memory, capacity
 }
 enum Modal: Identifiable {
@@ -123,6 +128,7 @@ enum SectionTab: String, CaseIterable { case today = "Today", inbox = "Inbox", l
 
 @Observable @MainActor final class Planner {
     let store: DaylightStore
+    let reminders = ReminderService()
     private let clock: () -> Date
     var now: Date
     var state = LibraryState()
@@ -152,7 +158,7 @@ enum SectionTab: String, CaseIterable { case today = "Today", inbox = "Inbox", l
         catch { self.error = "Unable to read your lists. " + error.localizedDescription }
     }
     func listen() async {
-        for await _ in store.observe() { reload() }
+        for await _ in store.observe() { reload(); reminders.requestRefresh() }
     }
     func parse(_ value: String, list:String? = nil) -> CaptureResult {
         (try? JSONDecoder().decode(CaptureResult.self, from: Data(store.parseInList(text:value,listId:list).utf8))) ??
@@ -186,6 +192,7 @@ enum SectionTab: String, CaseIterable { case today = "Today", inbox = "Inbox", l
             let result = try JSONDecoder().decode(Result.self, from: Data(response.utf8))
             guard result.ok else { error = result.error ?? "Unable to save changes."; return false }
             reload()
+            reminders.requestRefresh()
             self.toast = toast
             toastTask?.cancel()
             if toast != nil {

@@ -41,7 +41,8 @@ data class Deadline(
     val blocks: List<WorkBlock> = emptyList(), val repeatRule: RepeatRule? = null,
     val versions: List<RuleVersion> = emptyList(), val blockedBy: List<String> = emptyList(),
     val reopenedPrerequisite: Boolean = false, val warning: Boolean = false, val nextOccurrenceId: String? = null,
-    val missed: Int = 0, val createdAt: Long = 0
+    val missed: Int = 0, val createdAt: Long = 0,
+    val alerts: List<Alert> = emptyList(), val readyToStart: Boolean = false
 ) {
     fun mark(value: Boolean, at: Long, overrideBlocked: Boolean = false) = if (value == done) this
         else copy(done = value, history = history + Completion(at, value, overrideBlocked))
@@ -60,7 +61,8 @@ data class Deadline(
 
 @Serializable data class Preferences(
     val appearance: String = "system", val firstWeekday: Int = 0, val timeFormat: String = "system", val lockDelay: Int = 0,
-    val capacity: List<Int> = listOf(120,360,360,360,360,360,120), val pauseLearning: Boolean = false
+    val capacity: List<Int> = listOf(120,360,360,360,360,360,120), val pauseLearning: Boolean = false,
+    val alertDefaults: AlertDefaults = AlertDefaults()
 )
 
 @Serializable data class Preset(
@@ -69,7 +71,8 @@ data class Deadline(
     val durationMin: Int? = null, val timeOfDay: String? = null, val weekdays: List<Int> = emptyList(),
     val repeatRule: RepeatRule? = null, val prerequisites: List<String> = emptyList(),
     val seen: Int = 0, val accepted: Int = 0, val dismissed: Int = 0, val pinned: Boolean = false,
-    val muted: Boolean = false, val lastUsedAt: Long? = null, val block: WorkBlock? = null, val deadline: Deadline? = null
+    val muted: Boolean = false, val lastUsedAt: Long? = null, val block: WorkBlock? = null, val deadline: Deadline? = null,
+    val alerts: List<Alert> = emptyList()
 )
 
 @Serializable data class Snapshot(
@@ -83,7 +86,8 @@ val builtInPresets = listOf(
     Preset("gym", "Gym", tags = listOf("health"), durationMin = 60, timeOfDay = "07:00"),
     Preset("pay bills", "Pay bills", tags = listOf("money"), priority = "medium"),
     Preset("laundry", "Laundry", tags = listOf("home"), steps = listOf("Wash", "Dry", "Fold")),
-    Preset("dentist", "Dentist", tags = listOf("health"), priority = "medium"),
+    Preset("dentist", "Dentist", tags = listOf("health"), priority = "medium",
+        alerts = listOf(Alert(anchor = "deadline", daysBefore = 1, time = "09:00"))),
     Preset("water plants", "Water plants", tags = listOf("home")),
     Preset("groceries", "Groceries", tags = listOf("errands")),
     Preset("weekly review", "Weekly review", tags = listOf("planning"), durationMin = 30, timeOfDay = "16:00", weekdays = listOf(6)),

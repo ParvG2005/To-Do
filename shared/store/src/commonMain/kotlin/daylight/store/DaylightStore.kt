@@ -15,7 +15,7 @@ internal const val DAY = 86400000L
 
 @Serializable private data class Response(val ok: Boolean, val id: String? = null, val error: String? = null)
 
-class DaylightStore internal constructor(private val db: DaylightDatabase, private val env: Environment = Environment()) {
+class DaylightStore internal constructor(internal val db: DaylightDatabase, internal val env: Environment = Environment()) {
     private val queries = db.recordsQueries
     private val unlocked = MutableStateFlow(false)
     private val parser = DateParser(env)
@@ -92,7 +92,14 @@ class DaylightStore internal constructor(private val db: DaylightDatabase, priva
             e.message?.take(120) ?: "Invalid command" else "Unable to save changes"))
     }
 
-    private fun readRows() = queries.allRecords().executeAsList().associate { it.key to it.payload }
+    fun alertWork(): AlertWork = currentWork()
+    fun alertZone() = env.zone()
+    fun prepareChanges(changes: AlertChanges) = enqueueChanges(changes)
+    fun acknowledgeChanges(revision: Long, failures: Map<String, String>) = finishChanges(revision, failures)
+    fun respondToAlert(request: Delivery, action: String, authenticated: Boolean) =
+        performAlertAction(request, action, authenticated)
+
+    internal fun readRows() = queries.allRecords().executeAsList().associate { it.key to it.payload }
     private fun operations() = queries.history(env.now().toEpochMilliseconds() - 30 * DAY).executeAsList()
 
     private fun rewind(redo: Boolean) {
@@ -101,7 +108,9 @@ class DaylightStore internal constructor(private val db: DaylightDatabase, priva
             else history.firstOrNull { it.undone == 0L }) { "No history available" }
         val journal = codec.decodeFromString<Journal>(op.changes)
         require(!journal.privateAccess || unlocked.value) { "Unlock Private first" }
+        val previous = readRows()
         journal.changes.forEach { write(it.key, if (redo) it.after else it.before) }
+        invalidateAlerts(previous, readRows())
         queries.toggleOperation(if (redo) 0L else 1L, op.seq)
     }
 
@@ -114,11 +123,12 @@ class DaylightStore internal constructor(private val db: DaylightDatabase, priva
         }
     }
 
-    private fun commit(before: Map<String, String>, after: Map<String, String>, editor: Editor, label: String) {
+    internal fun commit(before: Map<String, String>, after: Map<String, String>, editor: Editor, label: String) {
         val changed = (before.keys + after.keys).filter { before[it] != after[it] }
         if (changed.isEmpty()) return
         val changes = changed.map { Change(it, before[it], after[it]) }
         changes.forEach { write(it.key, it.after) }
+        invalidateAlerts(before, after)
         if (editor.purged.isNotEmpty()) {
             for (op in queries.allOperations().executeAsList()) {
                 val journal = codec.decodeFromString<Journal>(op.changes)

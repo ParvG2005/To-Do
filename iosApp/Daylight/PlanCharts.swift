@@ -106,7 +106,7 @@ struct MonthGrid: View {
             ForEach(0..<7,id:\.self) { n in
                 Text(cal.shortWeekdaySymbols[(cal.firstWeekday-1+n)%7]).font(.bodyText(12,bold:true)).frame(maxWidth:.infinity,minHeight:32).background(Color.tray)
             }
-            ForEach(0..<offset,id:\.self) { _ in Color.clear.frame(height:65) }
+            ForEach(7..<(7+offset),id:\.self) { _ in Color.clear.frame(height:65) }
             ForEach(report.days) { day in
                 let date = day.date.planDate ?? selected
                 let today = day.date == Dates.day(model.now)

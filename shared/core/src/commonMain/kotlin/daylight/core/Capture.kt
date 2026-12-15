@@ -6,9 +6,10 @@ import kotlin.time.Duration.Companion.minutes
 
 @Serializable data class ParsedCapture(
     val title: String, val deadline: Deadline? = null, val phrase: String? = null, val suggestions: List<Preset> = emptyList(),
-    val block: WorkBlock? = null, val repeatRule: RepeatRule? = null
+    val block: WorkBlock? = null, val repeatRule: RepeatRule? = null,
+    val alerts: List<Alert> = emptyList()
 ) {
-    fun command(listId: String? = null) = CreateTask(title = title, deadline = deadline, listId = listId, block = block, repeatRule = repeatRule)
+    fun command(listId: String? = null) = CreateTask(title = title, deadline = deadline, listId = listId, block = block, repeatRule = repeatRule, alerts = alerts.ifEmpty { null })
 }
 
 private val weekdays = DayOfWeek.entries.flatMap { listOf(it.name, it.name.take(3)) }.joinToString("|")
@@ -23,7 +24,9 @@ private val grammar = Regex(
 )
 
 class DateParser(private val env: Environment) {
-    fun parse(input: String): ParsedCapture {
+    fun parse(input: String): ParsedCapture = parseReminder(input, env, ::parseBase) ?: parseBase(input)
+
+    private fun parseBase(input: String): ParsedCapture {
         val text = input.trim()
         val keep = ParsedCapture(text)
         if (Regex("\\bremind me\\b", RegexOption.IGNORE_CASE).containsMatchIn(text)) return keep

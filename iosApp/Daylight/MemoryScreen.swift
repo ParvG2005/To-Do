@@ -12,6 +12,7 @@ extension Suggestion {
             }
         }
         if let repeatRule { parts.append(repeatRule.description) }
+        if let alert = alerts.first { parts.append(alert.label) }
         return parts.joined(separator:" · ")
     }
 }
@@ -85,6 +86,7 @@ struct MemoryEditor: View {
     @State private var muted = false
     @State private var confirm = false
     @State private var editingRepeat = false
+    @State private var alerts = [TaskReminder]()
     @State private var time:Date?
     @State private var duration:Int?
     @State private var rule:RepeatRule?
@@ -111,12 +113,29 @@ struct MemoryEditor: View {
                 WeekdayButtons(days:$days)
                 Button(rule?.description ?? "Add repeat") { editingRepeat = true }
             }
+            Section("Alerts") {
+                ForEach(Array(alerts.enumerated()), id: \.offset) { index, alert in
+                    Button(role: .destructive) { alerts.remove(at: index) } label: { Label(alert.label, systemImage: "minus.circle") }
+                }
+                Menu("Add alert") {
+                    ForEach([0, 5, 10, 15, 30, 60], id: \.self) { n in
+                        Button(n == 0 ? "At time" : "\(n.reminderInterval) before") {
+                            let alert = TaskReminder(anchor: "deadline", offsetMin: -n)
+                            if !alerts.contains(alert) { alerts.append(alert) }
+                        }
+                    }
+                    Button("Day before at 9 AM") {
+                        let alert = TaskReminder(anchor: "deadline", daysBefore: 1, time: "09:00")
+                        if !alerts.contains(alert) { alerts.append(alert) }
+                    }
+                }
+            }
             Button("Forget",role:.destructive) { confirm = true }
         }.onAppear {
             name = setup.name; tags = setup.tags.joined(separator:", "); steps = setup.steps.joined(separator:"\n")
             list = setup.listId; priority = setup.priority; days = setup.weekdays; pinned = setup.pinned; muted = setup.muted
             time = setup.timeOfDay.flatMap { Dates.format("HH:mm").date(from:$0) }
-            duration = setup.durationMin; rule = setup.repeatRule
+            duration = setup.durationMin; rule = setup.repeatRule; alerts = setup.alerts
         }.sheet(isPresented:$editingRepeat) {
             RepeatEditor(title:name,initial:rule,anchor:model.now) { value in rule = value; return true }
         }.confirmationDialog("Forget this suggestion? This cannot be undone.",isPresented:$confirm,titleVisibility:.visible) {
@@ -127,6 +146,7 @@ struct MemoryEditor: View {
         var fields:[String:Any] = ["id":setup.id,"pinned":pinned,"muted":muted,"name":name.clean,"tags":tags.wordsByComma,"steps":steps.nonemptyLines,"priority":priority,"weekdays":days]
         fields["timeOfDay"] = time?.label("HH:mm")
         fields["durationMin"] = duration
+        fields["alerts"] = alerts.map { $0.payload }
         fields["repeatRule"] = rule?.payload
         fields["listId"] = list
         fields["clear"] = ["timeOfDay","durationMin","repeatRule","listId"].filter { fields[$0] == nil }

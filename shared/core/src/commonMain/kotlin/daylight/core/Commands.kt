@@ -15,7 +15,8 @@ data class CreateTask(
     val priority: String = "none", val deadline: Deadline? = null, val steps: List<String> = emptyList(),
     val block: WorkBlock? = null, val repeatRule: RepeatRule? = null, val suggestionId: String? = null,
     val prerequisites: List<String> = emptyList()
-) : Command
+,
+    val alerts: List<Alert>? = null) : Command
 
 @Serializable @SerialName("editTask")
 data class EditTask(
@@ -116,7 +117,8 @@ data class DeleteRange(val id: String) : Command
 @Serializable @SerialName("editMemory")
 data class EditMemory(val id: String, val pinned: Boolean? = null, val muted: Boolean? = null, val name: String? = null,
     val listId: String? = null, val priority: String? = null, val tags: List<String>? = null, val steps: List<String>? = null,
-    val durationMin: Int? = null, val timeOfDay: String? = null, val weekdays: List<Int>? = null, val repeatRule: RepeatRule? = null, val clear: List<String> = emptyList()) : Command
+    val durationMin: Int? = null, val timeOfDay: String? = null, val weekdays: List<Int>? = null, val repeatRule: RepeatRule? = null, val clear: List<String> = emptyList(),
+    val alerts: List<Alert>? = null) : Command
 
 @Serializable @SerialName("dismissSuggestion")
 data class DismissSuggestion(val id: String) : Command
@@ -135,7 +137,11 @@ fun Command.validate() {
     fun validIds(ids: List<String>) = require(ids.isNotEmpty() && ids.all(String::isNotBlank) && ids.distinct() == ids) { "Select distinct tasks" }
     fun validPriority(value: String) = require(value in listOf("none", "low", "medium", "high")) { "Invalid priority" }
     when (this) {
-        is CreateTask -> { validName(title); validPriority(priority); steps.forEach(::validName) }
+        is SaveAlert -> { validName(id); alert.validateDefinition() }
+        is DeleteAlert -> { validName(id); validName(alertId) }
+        is SetReady -> validName(id)
+        is SetAlertDefaults -> validated()
+        is CreateTask -> { alerts?.forEach { it.validateDefinition() }; validName(title); validPriority(priority); steps.forEach(::validName) }
         is EditTask -> { title?.let(::validName); priority?.let(::validPriority); require(deadline == null || !clearDeadline) }
         is MoveTasks -> { validIds(ids); require(index == null || index >= 0) }
         is CompleteTasks -> validIds(ids)
@@ -150,6 +156,7 @@ fun Command.validate() {
         is ForgetMemory -> require(confirmed)
         is ForgetAll -> require(confirmed)
         is EditMemory -> {
+            alerts?.forEach { it.validateDefinition(); require(it.anchor != "none") }
             name?.let(::validName)
             priority?.let(::validPriority)
             require(durationMin == null || durationMin in 1..525600)

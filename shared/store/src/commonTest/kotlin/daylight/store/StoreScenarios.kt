@@ -10,7 +10,7 @@ import kotlin.test.*
 internal class Rig(val db: DaylightDatabase) {
     var now = Instant.parse("2026-12-15T04:30:00Z")
     private val environment = Environment({ now }, { TimeZone.of("Asia/Kolkata") })
-    private var store = DaylightStore(db, environment)
+    internal var store = DaylightStore(db, environment)
     fun restart() { store = DaylightStore(db, environment) }
     fun snapshot(): Snapshot = codec.decodeFromString(store.snapshot())
     fun task(id: String) = snapshot().tasks.single { it.id == id }

@@ -5,6 +5,8 @@
 <key>NSMicrophoneUsageDescription</key><string>Dictate a task directly into Quick Capture.</string>
 <key>NSSpeechRecognitionUsageDescription</key><string>Convert your spoken task into text on this device.</string>
 <key>NSFaceIDUsageDescription</key><string>Unlock your private lists.</string>
+<key>BGTaskSchedulerPermittedIdentifiers</key><array><string>com.daylight.alerts.refresh</string></array>
+<key>UIBackgroundModes</key><array><string>fetch</string></array>
 <key>UIAppFonts</key><array><string>BricolageGrotesque.ttf</string><string>AtkinsonHyperlegibleNext.ttf</string></array>
 <key>UILaunchScreen</key><dict/>
 <key>UIApplicationSceneManifest</key><dict><key>UIApplicationSupportsMultipleScenes</key><false/></dict>

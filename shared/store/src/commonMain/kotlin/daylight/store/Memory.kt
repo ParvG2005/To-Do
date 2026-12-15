@@ -14,7 +14,7 @@ internal fun State.setup(task: Task): Preset {
         tags = task.tags, priority = task.priority, steps = steps, source = "pattern",
         durationMin = block?.durationMin, timeOfDay = block?.time ?: task.deadline?.time,
         weekdays = task.repeatRule?.weekdays ?: block?.let { listOf(LocalDate.parse(it.date).weekday()) }.orEmpty(),
-        repeatRule = task.repeatRule, prerequisites = dependencies
+        repeatRule = task.repeatRule, prerequisites = dependencies, alerts = task.presetAlerts()
     )
 }
 
@@ -111,7 +111,7 @@ internal fun State.editMemory(command: Command, env: Environment) {
                 tags = command.tags ?: v.tags, priority = command.priority ?: v.priority,
                 steps = command.steps ?: v.steps, durationMin = if ("durationMin" in command.clear) null else command.durationMin ?: v.durationMin,
                 timeOfDay = if ("timeOfDay" in command.clear) null else command.timeOfDay ?: v.timeOfDay, weekdays = command.weekdays ?: v.weekdays,
-                repeatRule = if ("repeatRule" in command.clear) null else command.repeatRule ?: v.repeatRule)
+                repeatRule = if ("repeatRule" in command.clear) null else command.repeatRule ?: v.repeatRule, alerts = command.alerts ?: v.alerts)
             memory[id] = record.copy(value = updated)
         }
         is DismissSuggestion -> if (!preferences.pauseLearning) memory[id] = record.copy(
