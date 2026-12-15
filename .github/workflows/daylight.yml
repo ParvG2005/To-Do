@@ -8,8 +8,6 @@ permissions:
 jobs:
   verify:
     runs-on: xcode-27
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -26,8 +24,13 @@ jobs:
           python3 -m pip install jsonschema==4.26.0
           python3 tools/generate.py --check
       - uses: android-actions/setup-android@v3
-      - name: Install shared library SDK
-        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+        with:
+          packages: 'platforms;android-35 build-tools;35.0.0'
+      - name: Select Xcode 27.2 when present
+        run: |
+          if [ -d /Applications/Xcode_27.2.app/Contents/Developer ]; then
+            echo "DEVELOPER_DIR=/Applications/Xcode_27.2.app/Contents/Developer" >> "$GITHUB_ENV"
+          fi
       - name: Choose an available iPhone simulator
         run: |
           xcodebuild -version

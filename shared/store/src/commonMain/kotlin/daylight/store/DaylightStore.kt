@@ -4,6 +4,7 @@ import app.cash.sqldelight.coroutines.asFlow
 import daylight.core.*
 import daylight.db.DaylightDatabase
 import daylight.db.Operation
+import kotlinx.datetime.LocalDate
 import kotlinx.coroutines.flow.*
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -46,10 +47,25 @@ class DaylightStore internal constructor(private val db: DaylightDatabase, priva
     fun observe(): Flow<String> = combine(queries.allRecords().asFlow(), unlocked) { _, _ -> snapshot() }
         .distinctUntilChanged()
 
-    fun parse(text: String): String {
+    fun plan(start: String, end: String, listId: String?, tag: String?): String = try {
+        codec.encodeToString(State(readRows()).planner(env).plan(LocalDate.parse(start), LocalDate.parse(end), listId, tag, unlocked.value))
+    } catch (e: IllegalArgumentException) {
+        codec.encodeToString(Response(false, error = e.message))
+    }
+
+    fun preview(rule: String): String = runCatching {
+        val schedule = codec.decodeFromString<RepeatRule>(rule)
+        val first = maxOf(env.today(), LocalDate.parse(schedule.startDate))
+        val result = Recurrence.expand("preview", schedule, first, first.shift(12 * 366), env.zone())
+        codec.encodeToString(result.map { it.start.date }.distinct().take(3))
+    }.getOrDefault("[]")
+
+    fun parse(text: String): String = parseInList(text, null)
+
+    fun parseInList(text: String, listId: String?): String {
         val capture = parser.parse(text)
         val inputs = queries.presetInputs().executeAsList().associate { it.key to it.payload }
-        val suggestions = State(inputs).availablePresets().filter { matchesPreset(it.name, capture.title) }.take(3)
+        val suggestions = State(inputs).suggestions(capture.title, listId, env)
         return codec.encodeToString(capture.copy(suggestions = suggestions))
     }
 

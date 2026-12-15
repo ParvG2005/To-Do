@@ -42,7 +42,7 @@ struct DetailScreen: View {
                     }
                     if !item.tags.isEmpty { Text(item.tags.map {"#" + $0}.joined(separator:"   ")).foregroundStyle(Color.muted) }
                     Text("Deadline").sectionLabel()
-                    Button { model.modal = .schedule([id]) } label: {
+                    Button { model.modal = .deadline([id]) } label: {
                         HStack {
                             Image(systemName:"flag")
                             Text(item.deadline?.label(model.now,model.state.settings.timeFormat) ?? "Set deadline")
@@ -50,6 +50,7 @@ struct DetailScreen: View {
                             if !model.isArchived { Image(systemName:"chevron.right") }
                         }.padding().surface()
                     }.disabled(model.isArchived)
+                    TaskPlanning(item:item)
                     let children = model.state.children(id)
                     if !children.isEmpty {
                         Text("Steps · \(item.completed) of \(item.total)").sectionLabel()
@@ -71,7 +72,7 @@ struct DetailScreen: View {
                         DisclosureGroup("Completion history") {
                             ForEach(Array(item.history.reversed().enumerated()),id:\.offset) { _, value in
                                 HStack {
-                                    Text(value.done ? "Completed" : "Reopened")
+                                    Text(value.overrideBlocked == true ? "Completed while blocked" : value.done ? "Completed" : "Reopened")
                                     Spacer()
                                     Text(Date(timeIntervalSince1970:Double(value.at)/1000).formatted(date:.abbreviated,time:.shortened))
                                 }.font(.bodyText(14)).padding(.vertical,6)
@@ -101,8 +102,8 @@ struct ActionSheetContent: View {
     var body: some View {
         Group {
             switch modal {
-            case .schedule(let ids):
-                EditorForm(title:"Schedule",enabled:true,save:{
+            case .deadline(let ids):
+                EditorForm(title:"Deadline",enabled:true,save:{
                     var fields:[String:Any] = ["ids":ids]
                     fields["deadline"] = due?.fields
                     return model.send("scheduleTasks",fields,toast:due == nil ? "Deadline cleared":"Deadline updated")

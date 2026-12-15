@@ -42,9 +42,9 @@ class DomainTest {
             assertEquals(expected, listOfNotNull(d.date, d.time).joinToString(" "), input)
             assertEquals(d, capture.command().deadline)
         }
-        for (literal in listOf("Read Friday Night Lights", "Water plants every Tue", "Stand up at 3",
-            "Pay rent on 10/12", "Water plants every 3 days", "Stretch every Mon and Thu", "Pay card every month on the 1st",
-            "Dentist Fri 9am remind me 1 hour before", "Take pill remind me at 9pm", "Read 3pm for 20 min",
+        for (literal in listOf("Read Friday Night Lights", "Stand up at 3",
+            "Pay rent on 10/12",
+            "Dentist Fri 9am remind me 1 hour before", "Take pill remind me at 9pm",
             "Try Feb 31", "Call 25:99", "Meeting Friday tomorrow", "Run at 3:90pm")) {
             assertEquals(ParsedCapture(literal), parser.parse(literal), literal)
         }

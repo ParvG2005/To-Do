@@ -70,10 +70,11 @@ struct SearchScreen: View {
             if !range.contains(day) { return false }
         }
         switch status {
+        case "Ready": return item.ready
         case "Open": return !item.done
         case "Done": return item.done
         case "Overdue": return !item.done && item.deadline?.overdue(at: model.now) == true
-        case "Unplanned": return item.deadline == nil
+        case "Unplanned": return item.deadline == nil && item.blocks.isEmpty
         default: return true
         }
     }
@@ -195,7 +196,7 @@ struct SearchScreen: View {
         let tags = Set(tasks.flatMap(\.tags)).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                filter("Status", value: $status, choices: ["Open", "Done", "Overdue", "Unplanned"].map { ($0, $0) })
+                filter("Status", value: $status, choices: ["Open", "Ready", "Done", "Overdue", "Unplanned"].map { ($0, $0) })
                 filter("List", value: $folder, choices: [(Self.inbox, "Inbox")] + folders.map { ($0.id, $0.name) })
                 filter("Tag", value: $tag, choices: tags.map { ($0, $0) })
                 Button {

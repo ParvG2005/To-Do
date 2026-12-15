@@ -19,6 +19,11 @@ struct PreferencesScreen: View {
                     menu("Time format", "timeFormat", options.timeFormat,
                          [("system", "System"), ("12", "12-hour"), ("24", "24-hour")])
                 }
+                group("Planning") {
+                    Button { model.path.append(.capacity) } label: { row("Daily capacity", "") }
+                    Divider()
+                    Button { model.path.append(.memory) } label: { row("Memory", options.pauseLearning ? "Paused" : "") }
+                }
                 group("Privacy") {
                     menu("Private lock delay", "lockDelay", options.lockDelay,
                          [(0, "Immediately"), (60, "1 minute"), (300, "5 minutes")])

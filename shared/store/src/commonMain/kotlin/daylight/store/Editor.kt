@@ -14,6 +14,7 @@ internal class Editor(private val state: State, private val env: Environment, pr
     private val tasks = state.tasks
     private val lists = state.lists
     private val edges = state.edges
+    private val series = SeriesChanges(state, env)
     private val now = env.now().toEpochMilliseconds()
     val purged = mutableSetOf<String>()
     var privateAccess = false
@@ -81,7 +82,16 @@ internal class Editor(private val state: State, private val env: Environment, pr
         val id = freshId()
         val root = Task(id, c.title.trim(), c.notes, c.links.clean(), c.tags.clean(),
             c.priority, owner, c.parentId, deadline = c.deadline?.resolved(env.zone()))
-        insert(listOf(root), c.parentId, owner, null)
+        c.repeatRule?.validate()
+        val block = c.block?.copy(id = freshId())?.resolved(env.zone())
+        insert(listOf(root.copy(blocks = listOfNotNull(block), repeatRule = c.repeatRule, createdAt = now)), c.parentId, owner, null)
+        c.prerequisites.forEach { name ->
+            val previous = tasks.values.filter { it.title.equals(name, true) && it.id != id && !it.done &&
+                it.deletedAt == null && lists[it.listId]?.let { l -> l.archived || l.isPrivate } != true }.maxByOrNull { it.createdAt }
+            if (previous != null && !Tree(tasks).related(previous.id, id)) {
+                edges[previous.id + "/" + id] = Dependency(previous.id, id, now)
+            }
+        }
         c.steps.forEachIndexed { index, title ->
             val step = Task(freshId(), title.trim(), listId = owner, parentId = id, order = index)
             tasks[step.id] = step
@@ -185,6 +195,8 @@ internal class Editor(private val state: State, private val env: Environment, pr
         tasks.values.filter { it.parentId in removed }.forEach { tasks[it.id] = it.copy(parentId = null) }
         edges.entries.removeAll { it.value.from in removed || it.value.to in removed }
         state.presets.entries.removeAll { it.value.listId == id }
+        state.exceptions.entries.removeAll { it.value.taskId in removed }
+        state.ranges.entries.removeAll { it.value.listId == id }
         state.templates.entries.removeAll { it.value.privateListId == id }
     }
 
@@ -211,8 +223,15 @@ internal class Editor(private val state: State, private val env: Environment, pr
                 val day = anchor.plus(oldAnchor.daysUntil(LocalDate.parse(it.date)), DateTimeUnit.DAY)
                 Deadline(day.toString(), it.time).resolved(env.zone())
             }
+            val shift = oldAnchor.daysUntil(anchor)
+            val copyBlocks = t.blocks.map { it.shifted(shift, env.zone()).copy(id = freshId()) }
+            val copyRule = t.repeatRule?.let { rule ->
+                rule.copy(startDate = LocalDate.parse(rule.startDate).shift(shift).toString(),
+                    until = rule.until?.let { LocalDate.parse(it).shift(shift).toString() }, pauses = emptyList())
+            }
             val copy = t.copy(id = mapping.getValue(t.id), listId = owner,
-                parentId = mapping[t.parentId], deadline = deadline)
+                parentId = mapping[t.parentId], deadline = deadline, blocks = copyBlocks,
+                repeatRule = copyRule, versions = emptyList(), createdAt = now)
             if (copy.parentId == null) insert(listOf(copy), null, owner, null)
             else tasks[copy.id] = copy
         }
@@ -233,8 +252,9 @@ internal class Editor(private val state: State, private val env: Environment, pr
             normalizedWords(it.name).joinToString(" ") == key
         }) { "Confirm replacement" }
         val id = state.presets.values.firstOrNull { normalizedWords(it.name).joinToString(" ") == key }?.id ?: freshId()
-        state.presets[id] = Preset(id, t.title, t.listId, t.tags, t.priority,
-            Tree(tasks).childrenOf(t.id).map { it.title }, "user")
+        state.presets[id] = state.setup(t).copy(id = id, source = "user")
+        state.memory.remove(id)
+        state.forgotten.remove(id)
         return id
     }
 
@@ -252,11 +272,39 @@ internal class Editor(private val state: State, private val env: Environment, pr
             is CreateTask -> result = create(c)
             is EditTask -> changeTask(c)
             is MoveTasks -> move(c)
-            is CompleteTasks -> {
-                val tree = Tree(tasks)
-                for (t in roots(c.ids, tree)) {
-                    tree.branch(t.id).forEach { tasks[it.id] = it.mark(c.done, now) }
-                }
+            is CompleteTasks -> series.complete(c, roots(c.ids, Tree(tasks)))
+            is ScheduleBlocks -> c.ids.map(::task).forEach {
+                val block = c.block.copy(id = freshId()).resolved(env.zone())
+                tasks[it.id] = it.copy(blocks = it.blocks + block)
+            }
+            is EditBlock -> series.block(task(c.id), c.block.id, c.block, c.occurrenceId, c.scope)
+            is DeleteBlock -> series.block(task(c.id), c.blockId, null, c.occurrenceId, c.scope)
+            is SetRepeat -> series.setRule(task(c.id), c)
+            is PauseSeries -> series.pause(task(c.id), c.paused)
+            is EditOccurrence -> series.edit(task(c.id), c)
+            is SaveRange -> {
+                c.listId?.let { list(it) }
+                val id = c.id ?: freshId()
+                val saved = SavedRange(id, c.name.trim(), c.start, c.end, c.rollingDays, c.listId, c.tag,
+                    c.order ?: state.ranges[id]?.order ?: state.ranges.size)
+                saved.dates(env.today())
+                state.ranges[id] = saved
+                result = id
+            }
+            is DeleteRange -> {
+                val range = requireNotNull(state.ranges[c.id])
+                if (lists[range.listId]?.isPrivate == true) requireUnlocked()
+                state.ranges.remove(c.id)
+            }
+            is EditMemory, is DismissSuggestion, is ForgetMemory -> {
+                state.editMemory(c, env)
+                if (c is ForgetMemory) purged.add("memory:" + c.id)
+            }
+            is ForgetAll -> {
+                state.memory.clear()
+                state.presets.clear()
+                state.forgotten.clear()
+                purged.add("memory:")
             }
             is ScheduleTasks -> c.ids.forEach { tasks[it] = task(it).copy(deadline = c.deadline?.resolved(env.zone())) }
             is TagTasks -> c.ids.map(::task).forEach { tasks[it.id] = it.copy(tags = (it.tags + c.tags).clean()) }
@@ -299,11 +347,32 @@ internal class Editor(private val state: State, private val env: Environment, pr
             }
             is Settings -> state.preferences = state.preferences.let {
                 Preferences(c.appearance ?: it.appearance, c.firstWeekday ?: it.firstWeekday,
-                    c.timeFormat ?: it.timeFormat, c.lockDelay ?: it.lockDelay)
+                    c.timeFormat ?: it.timeFormat, c.lockDelay ?: it.lockDelay,
+                    c.capacity ?: it.capacity, c.pauseLearning ?: it.pauseLearning)
             }
             Undo, Redo -> error("Handled by journal")
         }
-        Tree(tasks).recompute(tasks, now)
+        val tree = Tree(tasks)
+        tree.recompute(tasks, now)
+        for (item in tasks.values.filter { it.deletedAt == null && it.parentId != null &&
+            (it.deadline != null || it.repeatRule != null || it.blocks.isNotEmpty()) }) {
+            require(tree.ancestors(item.id).none { tasks[it]?.repeatRule != null }) {
+                "A repeating task owns the dates of its steps"
+            }
+        }
+        when (c) {
+            is CreateTask -> {
+                val captured = tasks.getValue(requireNotNull(result))
+                state.learn(captured, c.suggestionId, env)
+                captured.parentId?.let { state.learn(tasks.getValue(it), null, env, true) }
+            }
+            is EditTask -> state.learn(task(c.id), null, env, true)
+            is ScheduleBlocks -> c.ids.forEach { state.learn(task(it), null, env, true) }
+            is MoveTasks -> c.ids.forEach { state.learn(task(it), null, env, true) }
+            is SetRepeat -> state.learn(task(c.id), null, env, true)
+            is AddDependency -> state.learn(task(c.to), null, env, true)
+            else -> Unit
+        }
         return result
     }
 }

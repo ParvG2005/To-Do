@@ -20,6 +20,9 @@ class JvmStoreTest {
     @Test fun templates() = scenario { checkTemplatesAndDependencies() }
     @Test fun bulkRecovery() = scenario { checkBulkRecovery() }
     @Test fun bridge() = scenario { checkPresetBridge() }
+    @Test fun planning() = scenario { checkPlanning() }
+    @Test fun recurrence() = scenario { checkRepeat() }
+    @Test fun suggestions() = scenario { checkSuggestions() }
     @Test fun privacy() = scenario { checkPrivacy() }
 
     @Test fun operationLimitsAndExpiry() = scenario {

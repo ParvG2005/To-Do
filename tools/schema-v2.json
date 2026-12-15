@@ -1,0 +1,1803 @@
+{
+  "version": 2,
+  "tools": [
+    {
+      "name": "createTask",
+      "description": "Create a task with optional steps. Omit the list for Inbox. Use a parent ID for a subtask.",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "listId": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "parentId": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "notes": {
+            "type": "string"
+          },
+          "links": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "\\S"
+            }
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "\\S"
+            }
+          },
+          "priority": {
+            "type": "string",
+            "pattern": "\\S",
+            "enum": [
+              "none",
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "deadline": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "date"
+            ],
+            "properties": {
+              "date": {
+                "type": "string",
+                "format": "date",
+                "pattern": "^\\d{4}-\\d\\d-\\d\\d$"
+              },
+              "time": {
+                "type": "string",
+                "pattern": "^(?:[01]\\d|2[0-3]):[0-5]\\d$"
+              },
+              "zone": {
+                "type": "string",
+                "pattern": "\\S",
+                "description": "IANA time zone of the timed deadline."
+              }
+            },
+            "dependentRequired": {
+              "zone": [
+                "time"
+              ]
+            }
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "\\S"
+            }
+          },
+          "block": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "date"
+            ],
+            "properties": {
+              "date": {
+                "type": "string",
+                "format": "date",
+                "pattern": "^\\d{4}-\\d\\d-\\d\\d$"
+              },
+              "time": {
+                "type": "string",
+                "pattern": "^(?:[01]\\d|2[0-3]):[0-5]\\d$"
+              },
+              "zone": {
+                "type": "string",
+                "pattern": "\\S",
+                "description": "IANA time zone of the timed deadline."
+              },
+              "durationMin": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 525600
+              },
+              "days": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 366
+              }
+            },
+            "dependentRequired": {
+              "zone": [
+                "time"
+              ]
+            }
+          },
+          "repeatRule": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "frequency",
+              "startDate"
+            ],
+            "properties": {
+              "frequency": {
+                "enum": [
+                  "daily",
+                  "weekly",
+                  "monthly",
+                  "yearly"
+                ]
+              },
+              "startDate": {
+                "type": "string",
+                "format": "date",
+                "pattern": "^\\d{4}-\\d\\d-\\d\\d$"
+              },
+              "interval": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9999
+              },
+              "weekdays": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 7
+                }
+              },
+              "monthDay": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 31
+              },
+              "nth": {
+                "enum": [
+                  -1,
+                  1,
+                  2,
+                  3,
+                  4,
+                  5
+                ]
+              },
+              "times": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^(?:[01]\\d|2[0-3]):[0-5]\\d$"
+                },
+                "uniqueItems": true
+              },
+              "until": {
+                "type": "string",
+                "format": "date",
+                "pattern": "^\\d{4}-\\d\\d-\\d\\d$"
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "zone": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "skipWeekends": {
+                "type": "boolean"
+              },
+              "pauses": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "start": {
+                      "type": "string",
+                      "format": "date",
+                      "pattern": "^\\d{4}-\\d\\d-\\d\\d$"
+                    },
+                    "end": {
+                      "type": "string",
+                      "format": "date",
+                      "pattern": "^\\d{4}-\\d\\d-\\d\\d$"
+                    }
+                  },
+                  "required": [
+                    "start"
+                  ]
+                }
+              }
+            },
+            "allOf": [
+              {
+                "not": {
+                  "required": [
+                    "count",
+                    "until"
+                  ]
+                }
+              },
+              {
+                "not": {
+                  "required": [
+                    "monthDay",
+                    "nth"
+                  ]
+                }
+              },
+              {
+                "if": {
+                  "required": [
+                    "nth"
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "weekdays"
+                  ],
+                  "properties": {
+                    "weekdays": {
+                      "minItems": 1,
+                      "maxItems": 1
+                    },
+                    "frequency": {
+                      "const": "monthly"
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "suggestionId": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "prerequisites": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "\\S"
+            }
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "editTask",
+      "description": "Change only the supplied task fields. Use clearDeadline to remove the deadline.",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "title": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "notes": {
+            "type": "string"
+          },
+          "links": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "\\S"
+            }
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "\\S"
+            }
+          },
+          "priority": {
+            "type": "string",
+            "pattern": "\\S",
+            "enum": [
+              "none",
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "deadline": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "date"
+            ],
+            "properties": {
+              "date": {
+                "type": "string",
+                "format": "date",
+                "pattern": "^\\d{4}-\\d\\d-\\d\\d$"
+              },
+              "time": {
+                "type": "string",
+                "pattern": "^(?:[01]\\d|2[0-3]):[0-5]\\d$"
+              },
+              "zone": {
+                "type": "string",
+                "pattern": "\\S",
+                "description": "IANA time zone of the timed deadline."
+              }
+            },
+            "dependentRequired": {
+              "zone": [
+                "time"
+              ]
+            }
+          },
+          "clearDeadline": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "minProperties": 2,
+        "not": {
+          "required": [
+            "deadline",
+            "clearDeadline"
+          ],
+          "properties": {
+            "clearDeadline": {
+              "const": true
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "moveTasks",
+      "description": "Move ordered branches together. The position is zero-based. Omit both destination IDs for Inbox.",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "\\S"
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "listId": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "parentId": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "index": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "ids"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "completeTasks",
+      "description": "Complete or reopen tasks. Confirm before completing unfinished branches.",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "\\S"
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "done": {
+            "type": "boolean"
+          },
+          "overrideBlocked": {
+            "const": false
+          },
+          "occurrenceId": {
+            "type": "string",
+            "pattern": "\\S"
+          }
+        },
+        "required": [
+          "ids",
+          "done"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "scheduleTasks",
+      "description": "Set a deadline for one or more tasks. Omit deadline to clear it.",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "\\S"
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "deadline": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "date"
+            ],
+            "properties": {
+              "date": {
+                "type": "string",
+                "format": "date",
+                "pattern": "^\\d{4}-\\d\\d-\\d\\d$"
+              },
+              "time": {
+                "type": "string",
+                "pattern": "^(?:[01]\\d|2[0-3]):[0-5]\\d$"
+              },
+              "zone": {
+                "type": "string",
+                "pattern": "\\S",
+                "description": "IANA time zone of the timed deadline."
+              }
+            },
+            "dependentRequired": {
+              "zone": [
+                "time"
+              ]
+            }
+          }
+        },
+        "required": [
+          "ids"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "deleteTasks",
+      "description": "After confirmation, move selected tasks and their descendants to Recently Deleted.",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "\\S"
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "ids"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "tagTasks",
+      "description": "Add tags to selected tasks without removing other tags.",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "\\S"
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "\\S"
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "ids",
+          "tags"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "createList",
+      "description": "Create a list. A private list needs device authentication.",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "color": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "icon": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "isPrivate": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "editList",
+      "description": "Edit the list, change its position or set its archive status.",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "name": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "color": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "icon": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "isPrivate": {
+            "type": "boolean"
+          },
+          "archived": {
+            "type": "boolean"
+          },
+          "index": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "minProperties": 2
+      }
+    },
+    {
+      "name": "deleteList",
+      "description": "After confirmation, move a list and its contents to Recently Deleted.",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "\\S"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "restore",
+      "description": "Restore a deleted task branch or deleted list.",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "moreIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "\\S"
+            },
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "saveTemplate",
+      "description": "Save the task and nested steps as a reusable template.",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "name": {
+            "type": "string",
+            "pattern": "\\S"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "applyTemplate",
+      "description": "Copy a template with fresh IDs into a list or Inbox, anchored to a date.",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "listId": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "anchor": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^\\d{4}-\\d\\d-\\d\\d$"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "deleteTemplate",
+      "description": "After confirmation, remove a template without changing existing copies.",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "\\S"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "renameTemplate",
+      "description": "Give an existing template a new name.",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "name": {
+            "type": "string",
+            "pattern": "\\S"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "savePreset",
+      "description": "Save a task setup as a preset. The app obtains any replacement confirmation.",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "confirmed": {
+            "const": false
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "renameTag",
+      "description": "Rename a tag across tasks.",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "newName": {
+            "type": "string",
+            "pattern": "\\S"
+          }
+        },
+        "required": [
+          "name",
+          "newName"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "deleteTag",
+      "description": "After confirmation, remove the tag from all tasks. Keep the tasks.",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "\\S"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "addDependency",
+      "description": "Make the task identified by from a prerequisite of the task identified by to.",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "to": {
+            "type": "string",
+            "pattern": "\\S"
+          }
+        },
+        "required": [
+          "from",
+          "to"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "removeDependency",
+      "description": "Remove a prerequisite link from one task to another.",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "to": {
+            "type": "string",
+            "pattern": "\\S"
+          }
+        },
+        "required": [
+          "from",
+          "to"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "settings",
+      "description": "Update the given preferences only. Weekday 1 is Sunday, 7 is Saturday and 0 uses system settings.",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "appearance": {
+            "type": "string",
+            "pattern": "\\S",
+            "enum": [
+              "system",
+              "light",
+              "dark"
+            ]
+          },
+          "firstWeekday": {
+            "type": "integer",
+            "minimum": 0,
+            "enum": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7
+            ]
+          },
+          "timeFormat": {
+            "type": "string",
+            "pattern": "\\S",
+            "enum": [
+              "system",
+              "12",
+              "24"
+            ]
+          },
+          "lockDelay": {
+            "type": "integer",
+            "minimum": 0,
+            "enum": [
+              0,
+              60,
+              300
+            ]
+          },
+          "capacity": {
+            "type": "array",
+            "minItems": 7,
+            "maxItems": 7,
+            "items": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1440
+            }
+          },
+          "pauseLearning": {
+            "type": "boolean"
+          }
+        },
+        "required": [],
+        "additionalProperties": false,
+        "minProperties": 1
+      }
+    },
+    {
+      "name": "scheduleBlocks",
+      "description": "Reserve time for the selected tasks without changing deadlines. Omit time for all-day blocks.",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "\\S"
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "block": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "date"
+            ],
+            "properties": {
+              "date": {
+                "type": "string",
+                "format": "date",
+                "pattern": "^\\d{4}-\\d\\d-\\d\\d$"
+              },
+              "time": {
+                "type": "string",
+                "pattern": "^(?:[01]\\d|2[0-3]):[0-5]\\d$"
+              },
+              "zone": {
+                "type": "string",
+                "pattern": "\\S",
+                "description": "IANA time zone of the timed deadline."
+              },
+              "durationMin": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 525600
+              },
+              "days": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 366
+              }
+            },
+            "dependentRequired": {
+              "zone": [
+                "time"
+              ]
+            }
+          }
+        },
+        "required": [
+          "ids",
+          "block"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "editBlock",
+      "description": "Change a work block, preserving its ID. Supply the occurrence for one or future changes.",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "block": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "date",
+              "id"
+            ],
+            "properties": {
+              "date": {
+                "type": "string",
+                "format": "date",
+                "pattern": "^\\d{4}-\\d\\d-\\d\\d$"
+              },
+              "time": {
+                "type": "string",
+                "pattern": "^(?:[01]\\d|2[0-3]):[0-5]\\d$"
+              },
+              "zone": {
+                "type": "string",
+                "pattern": "\\S",
+                "description": "IANA time zone of the timed deadline."
+              },
+              "durationMin": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 525600
+              },
+              "days": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 366
+              },
+              "id": {
+                "type": "string",
+                "pattern": "\\S"
+              }
+            },
+            "dependentRequired": {
+              "zone": [
+                "time"
+              ]
+            }
+          },
+          "occurrenceId": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "scope": {
+            "enum": [
+              "all",
+              "future",
+              "one"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "block"
+        ],
+        "additionalProperties": false,
+        "if": {
+          "required": [
+            "scope"
+          ],
+          "properties": {
+            "scope": {
+              "enum": [
+                "one",
+                "future"
+              ]
+            }
+          }
+        },
+        "then": {
+          "required": [
+            "occurrenceId"
+          ]
+        }
+      }
+    },
+    {
+      "name": "deleteBlock",
+      "description": "Remove one work block without deleting its task. Scope may be one, future or all.",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "blockId": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "occurrenceId": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "scope": {
+            "enum": [
+              "all",
+              "future",
+              "one"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "blockId"
+        ],
+        "additionalProperties": false,
+        "if": {
+          "required": [
+            "scope"
+          ],
+          "properties": {
+            "scope": {
+              "enum": [
+                "one",
+                "future"
+              ]
+            }
+          }
+        },
+        "then": {
+          "required": [
+            "occurrenceId"
+          ]
+        }
+      }
+    },
+    {
+      "name": "setRepeat",
+      "description": "Start or update a repeat schedule. Omit repeatRule to stop repeating.",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "repeatRule": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "frequency",
+              "startDate"
+            ],
+            "properties": {
+              "frequency": {
+                "enum": [
+                  "daily",
+                  "weekly",
+                  "monthly",
+                  "yearly"
+                ]
+              },
+              "startDate": {
+                "type": "string",
+                "format": "date",
+                "pattern": "^\\d{4}-\\d\\d-\\d\\d$"
+              },
+              "interval": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9999
+              },
+              "weekdays": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 7
+                }
+              },
+              "monthDay": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 31
+              },
+              "nth": {
+                "enum": [
+                  -1,
+                  1,
+                  2,
+                  3,
+                  4,
+                  5
+                ]
+              },
+              "times": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^(?:[01]\\d|2[0-3]):[0-5]\\d$"
+                },
+                "uniqueItems": true
+              },
+              "until": {
+                "type": "string",
+                "format": "date",
+                "pattern": "^\\d{4}-\\d\\d-\\d\\d$"
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "zone": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "skipWeekends": {
+                "type": "boolean"
+              },
+              "pauses": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "start": {
+                      "type": "string",
+                      "format": "date",
+                      "pattern": "^\\d{4}-\\d\\d-\\d\\d$"
+                    },
+                    "end": {
+                      "type": "string",
+                      "format": "date",
+                      "pattern": "^\\d{4}-\\d\\d-\\d\\d$"
+                    }
+                  },
+                  "required": [
+                    "start"
+                  ]
+                }
+              }
+            },
+            "allOf": [
+              {
+                "not": {
+                  "required": [
+                    "count",
+                    "until"
+                  ]
+                }
+              },
+              {
+                "not": {
+                  "required": [
+                    "monthDay",
+                    "nth"
+                  ]
+                }
+              },
+              {
+                "if": {
+                  "required": [
+                    "nth"
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "weekdays"
+                  ],
+                  "properties": {
+                    "weekdays": {
+                      "minItems": 1,
+                      "maxItems": 1
+                    },
+                    "frequency": {
+                      "const": "monthly"
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "occurrenceId": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "scope": {
+            "enum": [
+              "all",
+              "future"
+            ]
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "if": {
+          "required": [
+            "scope"
+          ],
+          "properties": {
+            "scope": {
+              "enum": [
+                "one",
+                "future"
+              ]
+            }
+          }
+        },
+        "then": {
+          "required": [
+            "occurrenceId"
+          ]
+        }
+      }
+    },
+    {
+      "name": "pauseSeries",
+      "description": "Pause a repeating task or resume it without making up missed dates.",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "paused": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "paused"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "editOccurrence",
+      "description": "Complete, cancel, skip, reopen or postpone one occurrence using its original ID.",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "occurrenceId": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "status": {
+            "enum": [
+              "open",
+              "done",
+              "canceled",
+              "skipped",
+              "postponed"
+            ]
+          },
+          "start": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "date"
+            ],
+            "properties": {
+              "date": {
+                "type": "string",
+                "format": "date",
+                "pattern": "^\\d{4}-\\d\\d-\\d\\d$"
+              },
+              "time": {
+                "type": "string",
+                "pattern": "^(?:[01]\\d|2[0-3]):[0-5]\\d$"
+              },
+              "zone": {
+                "type": "string",
+                "pattern": "\\S",
+                "description": "IANA time zone of the timed deadline."
+              }
+            },
+            "dependentRequired": {
+              "zone": [
+                "time"
+              ]
+            }
+          },
+          "deadline": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "date"
+            ],
+            "properties": {
+              "date": {
+                "type": "string",
+                "format": "date",
+                "pattern": "^\\d{4}-\\d\\d-\\d\\d$"
+              },
+              "time": {
+                "type": "string",
+                "pattern": "^(?:[01]\\d|2[0-3]):[0-5]\\d$"
+              },
+              "zone": {
+                "type": "string",
+                "pattern": "\\S",
+                "description": "IANA time zone of the timed deadline."
+              }
+            },
+            "dependentRequired": {
+              "zone": [
+                "time"
+              ]
+            }
+          },
+          "overrideBlocked": {
+            "const": false
+          }
+        },
+        "required": [
+          "id",
+          "occurrenceId",
+          "status"
+        ],
+        "additionalProperties": false,
+        "if": {
+          "properties": {
+            "status": {
+              "const": "postponed"
+            }
+          }
+        },
+        "then": {
+          "required": [
+            "start"
+          ]
+        }
+      }
+    },
+    {
+      "name": "saveRange",
+      "description": "Create a named fixed or rolling planning range. An existing ID updates that range.",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "id": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "start": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^\\d{4}-\\d\\d-\\d\\d$"
+          },
+          "end": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^\\d{4}-\\d\\d-\\d\\d$"
+          },
+          "rollingDays": {
+            "type": "integer",
+            "minimum": 2,
+            "maximum": 92
+          },
+          "listId": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "tag": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "order": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false,
+        "oneOf": [
+          {
+            "required": [
+              "rollingDays"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "start"
+                  ]
+                },
+                {
+                  "required": [
+                    "end"
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "required": [
+              "start",
+              "end"
+            ],
+            "not": {
+              "required": [
+                "rollingDays"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "deleteRange",
+      "description": "Remove a saved planning range without changing its tasks.",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "\\S"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "editMemory",
+      "description": "Change a local suggestion or preset. Pinning a suggestion unmutes it.",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "pinned": {
+            "type": "boolean"
+          },
+          "muted": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "listId": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "priority": {
+            "type": "string",
+            "pattern": "\\S",
+            "enum": [
+              "none",
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "\\S"
+            }
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "\\S"
+            }
+          },
+          "durationMin": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 525600
+          },
+          "timeOfDay": {
+            "type": "string",
+            "pattern": "^(?:[01]\\d|2[0-3]):[0-5]\\d$"
+          },
+          "weekdays": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 7
+            }
+          },
+          "repeatRule": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "frequency",
+              "startDate"
+            ],
+            "properties": {
+              "frequency": {
+                "enum": [
+                  "daily",
+                  "weekly",
+                  "monthly",
+                  "yearly"
+                ]
+              },
+              "startDate": {
+                "type": "string",
+                "format": "date",
+                "pattern": "^\\d{4}-\\d\\d-\\d\\d$"
+              },
+              "interval": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9999
+              },
+              "weekdays": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 7
+                }
+              },
+              "monthDay": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 31
+              },
+              "nth": {
+                "enum": [
+                  -1,
+                  1,
+                  2,
+                  3,
+                  4,
+                  5
+                ]
+              },
+              "times": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^(?:[01]\\d|2[0-3]):[0-5]\\d$"
+                },
+                "uniqueItems": true
+              },
+              "until": {
+                "type": "string",
+                "format": "date",
+                "pattern": "^\\d{4}-\\d\\d-\\d\\d$"
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "zone": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "skipWeekends": {
+                "type": "boolean"
+              },
+              "pauses": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "start": {
+                      "type": "string",
+                      "format": "date",
+                      "pattern": "^\\d{4}-\\d\\d-\\d\\d$"
+                    },
+                    "end": {
+                      "type": "string",
+                      "format": "date",
+                      "pattern": "^\\d{4}-\\d\\d-\\d\\d$"
+                    }
+                  },
+                  "required": [
+                    "start"
+                  ]
+                }
+              }
+            },
+            "allOf": [
+              {
+                "not": {
+                  "required": [
+                    "count",
+                    "until"
+                  ]
+                }
+              },
+              {
+                "not": {
+                  "required": [
+                    "monthDay",
+                    "nth"
+                  ]
+                }
+              },
+              {
+                "if": {
+                  "required": [
+                    "nth"
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "weekdays"
+                  ],
+                  "properties": {
+                    "weekdays": {
+                      "minItems": 1,
+                      "maxItems": 1
+                    },
+                    "frequency": {
+                      "const": "monthly"
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "clear": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "enum": [
+                "listId",
+                "timeOfDay",
+                "durationMin",
+                "repeatRule"
+              ]
+            }
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "minProperties": 2
+      }
+    },
+    {
+      "name": "dismissSuggestion",
+      "description": "Record one explicit dismissal of a suggestion without deleting the preset.",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "\\S"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "undo",
+      "description": "Undo the most recent reversible command.",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "redo",
+      "description": "Reapply the most recently undone command.",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    }
+  ]
+}

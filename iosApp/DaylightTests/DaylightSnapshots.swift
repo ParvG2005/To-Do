@@ -8,6 +8,7 @@ import XCTest
 /// The first run without references still checks rendering, theme changes and fixture integrity.
 final class DaylightSnapshots: XCTestCase {
     private enum Scene: String, CaseIterable {
+        case planDay, planWeek, planMonth, planCustom, memory, capacity, repeatEditor, scheduling
         case firstLaunch, today, inbox, bulk, lists, folder, detail, privateLock, search
         case templates, archived, deleted, settings, capture, newList, editTask, undo
     }
@@ -51,6 +52,7 @@ final class DaylightSnapshots: XCTestCase {
         planner.state.canUndo = true
         planner.state.settings.timeFormat = "12"
         switch scene {
+        case .planDay, .planWeek, .planMonth, .planCustom: planner.tab = .plan
         case .inbox, .bulk, .undo: planner.tab = .inbox
         case .lists, .folder, .privateLock, .templates, .archived: planner.tab = .lists
         default: break
@@ -77,6 +79,14 @@ final class DaylightSnapshots: XCTestCase {
     @MainActor @ViewBuilder
     private func content(_ scene: Scene, model: Planner) -> some View {
         switch scene {
+        case .planDay: PlanScreen(period:.day)
+        case .planWeek: PlanScreen(period:.week)
+        case .planMonth: PlanScreen(period:.month)
+        case .planCustom: PlanScreen(period:.custom)
+        case .memory: MemoryScreen()
+        case .capacity: CapacityScreen()
+        case .repeatEditor: RepeatEditor(title:"Water plants",initial:nil,anchor:model.now) { _ in true }
+        case .scheduling: BlockEditor(ids:["deck"])
         case .firstLaunch, .today: TodayScreen()
         case .inbox, .bulk, .undo: InboxScreen()
         case .lists: FoldersScreen()

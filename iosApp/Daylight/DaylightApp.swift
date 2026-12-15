@@ -33,6 +33,7 @@ struct RootScreen: View {
             Group {
                 switch model.tab {
                 case .today: TodayScreen()
+                case .plan: PlanScreen()
                 case .inbox: InboxScreen()
                 case .lists: FoldersScreen()
                 }
@@ -44,6 +45,8 @@ struct RootScreen: View {
                     case .folder(let id): FolderScreen(id:id)
                     case .item(let id): DetailScreen(id:id)
                     case .settings: PreferencesScreen()
+                    case .memory: MemoryScreen()
+                    case .capacity: CapacityScreen()
                     case .trash: TrashScreen()
                     case .archive: ArchiveScreen()
                     case .templates: TemplatesScreen()
@@ -63,6 +66,12 @@ struct RootScreen: View {
                 case let .capture(list,parent,mic): CaptureSheet(list:list,parent:parent,mic:mic)
                 case .folder(let id): FolderEditor(id:id)
                 case .edit(let item): EditItemSheet(item:item)
+                case .schedule(let ids): BlockEditor(ids:ids)
+                case let .block(id,block,occurrence): BlockEditor(ids:[id],original:block,occurrence:occurrence)
+                case .repeatTask(let id): TaskRepeatEditor(id:id)
+                case let .links(id,prerequisites): LinkEditor(id:id,prerequisites:prerequisites)
+                case .postpone(let event): PostponeEditor(event:event)
+                case .memory(let setup): MemoryEditor(setup:setup)
                 default: ActionSheetContent(modal:modal)
                 }
             }.font(.bodyText()).foregroundStyle(Color.ink).tint(.blueInk)
@@ -71,9 +80,10 @@ struct RootScreen: View {
         }
         .errorAlert(model,active:model.modal == nil)
         .confirmationDialog("Complete all unfinished steps?",isPresented:Binding(get:{ !model.toConfirm.isEmpty }, set:{ if !$0 { model.toConfirm = [] } }),titleVisibility:.visible, presenting:model.toConfirm) { ids in
-            Button("Complete all") { model.toggle(ids,complete:true,confirmed:true) }
+            Button("Complete all") { model.toggle(ids,complete:true,confirmed:true,occurrence:model.confirmationOccurrence) }
             Button("Cancel",role:.cancel) {}
         } message: { _ in Text("Every unfinished step will be marked done. You can undo this.") }
+        .overlay { if let action = model.blockedAction { BlockedDialog(action:action) } }
         .onChange(of:model.path) { model.deselect() }
         .onChange(of:model.lock.isUnlocked) { model.syncPrivacy() }
         .onChange(of:phase,initial:true) {
@@ -136,7 +146,7 @@ struct BottomBar: View {
                             model.path = []; model.tab = tab; model.deselect()
                         } label: {
                             VStack(spacing:4) {
-                                Image(systemName:tab == .today ? "calendar" : tab == .inbox ? "tray" : "checklist").font(.system(size:18))
+                                Image(systemName:tab == .today ? "calendar" : tab == .inbox ? "tray" : tab == .plan ? "calendar.day.timeline.left" : "checklist").font(.system(size:18))
                                 Text(tab.rawValue).font(.bodyText(11,bold:true))
                             }.frame(minWidth:56,minHeight:48).background(active ? Color.wash : Color.clear,in:RoundedRectangle(cornerRadius:12))
                                 .foregroundStyle(active ? Color.blueInk : Color.muted).frame(maxWidth:.infinity).contentShape(Rectangle())
@@ -153,7 +163,7 @@ struct BottomBar: View {
     }
     var showTabs: Bool {
         switch model.path.last {
-        case .settings, .trash, .archive, .item: false
+        case .settings, .trash, .archive, .item, .capacity, .memory: false
         default: true
         }
     }

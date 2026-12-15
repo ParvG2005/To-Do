@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate or check the Phase 1 Kotlin command schema and held-out fixtures."""
+"""Generate or check the Phase 2 Kotlin command schema and held-out fixtures."""
 from argparse import ArgumentParser
 from collections import Counter
 from datetime import datetime
@@ -13,8 +13,8 @@ from jsonschema import Draft202012Validator, FormatChecker
 
 HERE = Path(__file__).resolve().parent
 COMMANDS = HERE.parent / "shared/core/src/commonMain/kotlin/daylight/core/Commands.kt"
-VERSION = 1
-IRREVERSIBLE = {"deleteNow", "deleteAll"}
+VERSION = 2
+IRREVERSIBLE = {"deleteNow", "deleteAll", "forgetMemory", "forgetAll"}
 DESCRIPTIONS = {
     "createTask": "Create a task with optional steps. Omit the list for Inbox. Use a parent ID for a subtask.",
     "editTask": "Change only the supplied task fields. Use clearDeadline to remove the deadline.",
@@ -37,6 +37,16 @@ DESCRIPTIONS = {
     "addDependency": "Make the task identified by from a prerequisite of the task identified by to.",
     "removeDependency": "Remove a prerequisite link from one task to another.",
     "settings": "Update the given preferences only. Weekday 1 is Sunday, 7 is Saturday and 0 uses system settings.",
+    "scheduleBlocks": "Reserve time for the selected tasks without changing deadlines. Omit time for all-day blocks.",
+    "editBlock": "Change a work block, preserving its ID. Supply the occurrence for one or future changes.",
+    "deleteBlock": "Remove one work block without deleting its task. Scope may be one, future or all.",
+    "setRepeat": "Start or update a repeat schedule. Omit repeatRule to stop repeating.",
+    "pauseSeries": "Pause a repeating task or resume it without making up missed dates.",
+    "editOccurrence": "Complete, cancel, skip, reopen or postpone one occurrence using its original ID.",
+    "saveRange": "Create a named fixed or rolling planning range. An existing ID updates that range.",
+    "deleteRange": "Remove a saved planning range without changing its tasks.",
+    "editMemory": "Change a local suggestion or preset. Pinning a suggestion unmutes it.",
+    "dismissSuggestion": "Record one explicit dismissal of a suggestion without deleting the preset.",
     "undo": "Undo the most recent reversible command.",
     "redo": "Reapply the most recently undone command.",
 }
@@ -52,6 +62,32 @@ DEADLINE = {
     },
     "dependentRequired": {"zone": ["time"]},
 }
+TIME = DEADLINE["properties"]["time"]
+WEEKDAYS = {"type": "array", "uniqueItems": True, "items": {"type": "integer", "minimum": 1, "maximum": 7}}
+DURATION = {"type": "integer", "minimum": 1, "maximum": 525600}
+BLOCK = {
+    "type": "object", "additionalProperties": False, "required": ["date"],
+    "properties": {**DEADLINE["properties"], "durationMin": DURATION, "days": {"type": "integer", "minimum": 1, "maximum": 366}},
+    "dependentRequired": {"zone": ["time"]},
+}
+REPEAT = {
+    "type": "object", "additionalProperties": False, "required": ["frequency", "startDate"],
+    "properties": {
+        "frequency": {"enum": ["daily", "weekly", "monthly", "yearly"]}, "startDate": DAY,
+        "interval": {"type": "integer", "minimum": 1, "maximum": 9999}, "weekdays": WEEKDAYS,
+        "monthDay": {"type": "integer", "minimum": 1, "maximum": 31}, "nth": {"enum": [-1, 1, 2, 3, 4, 5]},
+        "times": {"type": "array", "items": TIME, "uniqueItems": True}, "until": DAY,
+        "count": {"type": "integer", "minimum": 1}, "zone": TEXT, "skipWeekends": {"type": "boolean"},
+        "pauses": {"type": "array", "items": {"type": "object", "additionalProperties": False,
+                   "properties": {"start": DAY, "end": DAY}, "required": ["start"]}},
+    },
+    "allOf": [
+        {"not": {"required": ["count", "until"]}},
+        {"not": {"required": ["monthDay", "nth"]}},
+        {"if": {"required": ["nth"]}, "then": {"required": ["weekdays"],
+         "properties": {"weekdays": {"minItems": 1, "maxItems": 1}, "frequency": {"const": "monthly"}}}},
+    ],
+}
 ENUMS = {
     "priority": ["none", "low", "medium", "high"],
     "timeFormat": ["system", "12", "24"],
@@ -62,6 +98,34 @@ ENUMS = {
 
 
 def prop(tool, key, kind):
+    if kind == "WorkBlock":
+        if tool == "editBlock":
+            return {**BLOCK, "properties": {**BLOCK["properties"], "id": TEXT}, "required": ["date", "id"]}
+        return BLOCK
+    if kind == "RepeatRule":
+        return REPEAT
+    if key == "weekdays":
+        return WEEKDAYS
+    if key == "capacity":
+        return {"type": "array", "minItems": 7, "maxItems": 7,
+                "items": {"type": "integer", "minimum": 0, "maximum": 1440}}
+    if key == "scope":
+        return {"enum": ["all", "future"] if tool == "setRepeat" else ["all", "future", "one"]}
+    if key == "status" and tool == "editOccurrence":
+        return {"enum": ["open", "done", "canceled", "skipped", "postponed"]}
+    if key == "clear" and tool == "editMemory":
+        return {"type": "array", "uniqueItems": True,
+                "items": {"enum": ["listId", "timeOfDay", "durationMin", "repeatRule"]}}
+    if key == "timeOfDay":
+        return TIME
+    if key == "durationMin":
+        return DURATION
+    if key == "rollingDays":
+        return {"type": "integer", "minimum": 2, "maximum": 92}
+    if (key in {"start", "end"} and tool == "saveRange") or key == "anchor":
+        return DAY
+    if key == "overrideBlocked":
+        return {"const": False}
     if kind == "List<String>":
         spec = {"type": "array", "items": TEXT}
         if key == "moreIds":
@@ -108,10 +172,21 @@ def schema():
                 required.append(key)
         spec = {"$schema": "https://json-schema.org/draft/2020-12/schema", "type": "object",
                 "properties": fields, "required": required, "additionalProperties": False}
-        if name in {"editTask", "editList", "settings"}:
+        if name in {"editTask", "editList", "settings", "editMemory"}:
             spec["minProperties"] = len(required) + 1
         if name == "editTask":
             spec["not"] = {"required": ["deadline", "clearDeadline"], "properties": {"clearDeadline": {"const": True}}}
+        if "scope" in fields:
+            spec["if"] = {"required": ["scope"], "properties": {"scope": {"enum": ["one", "future"]}}}
+            spec["then"] = {"required": ["occurrenceId"]}
+        if name == "editOccurrence":
+            spec["if"] = {"properties": {"status": {"const": "postponed"}}}
+            spec["then"] = {"required": ["start"]}
+        if name == "saveRange":
+            spec["oneOf"] = [
+                {"required": ["rollingDays"], "not": {"anyOf": [{"required": ["start"]}, {"required": ["end"]}]}},
+                {"required": ["start", "end"], "not": {"required": ["rollingDays"]}},
+            ]
         Draft202012Validator.check_schema(spec)
         tools.append({"name": name, "description": DESCRIPTIONS[name], "input_schema": spec})
     return {"version": VERSION, "tools": tools}
@@ -132,6 +207,10 @@ def validate_examples(path, validators, frozen, seen):
             context = row["context"]
             lists = {item["id"] for item in context["lists"]}
             tasks = {item["id"] for item in context["tasks"]}
+            memory = {item["id"] for item in context.get("memory", [])}
+            ranges = {item["id"] for item in context.get("ranges", [])}
+            blocks = {item["id"]: item["taskId"] for item in context.get("blocks", [])}
+            occurrences = {item["id"]: item["taskId"] for item in context.get("occurrences", [])}
             templates = {item["id"] for item in context.get("templates", [])}
             if any(t["listId"] is not None and t["listId"] not in lists for t in context["tasks"]):
                 raise ValueError("Unknown task list")
@@ -141,6 +220,8 @@ def validate_examples(path, validators, frozen, seen):
                 tool, args = call["tool"], call["arguments"]
                 validators[tool].validate(args)
                 targets = (lists if tool in {"editList", "deleteList"} else
+                           ranges if tool in {"saveRange", "deleteRange"} else
+                           memory if tool in {"editMemory", "dismissSuggestion"} else
                            templates if tool in {"applyTemplate", "deleteTemplate", "renameTemplate"} else
                            lists | tasks if tool == "restore" else tasks)
                 for key, allowed in [("id", targets), ("parentId", tasks), ("listId", lists), ("from", tasks), ("to", tasks)]:
@@ -152,8 +233,22 @@ def validate_examples(path, validators, frozen, seen):
                     raise ValueError("Unknown or repeated target in bulk operation")
                 if "from" in args and args["from"] == args["to"]:
                     raise ValueError("Self dependency")
-                if "zone" in args.get("deadline", {}):
-                    ZoneInfo(args["deadline"]["zone"])
+                if "suggestionId" in args and args["suggestionId"] not in memory:
+                    raise ValueError("Unknown suggestion")
+                if "occurrenceId" in args and occurrences.get(args["occurrenceId"]) not in ([args["id"]] if "id" in args else args["ids"]):
+                    raise ValueError("Unknown occurrence for this task")
+                if tool in {"editBlock", "deleteBlock"}:
+                    block = args["block"]["id"] if tool == "editBlock" else args["blockId"]
+                    if blocks.get(block) != args["id"]:
+                        raise ValueError("Unknown work block for this task")
+                if tool == "saveRange" and "start" in args:
+                    span = datetime.fromisoformat(args["end"]) - datetime.fromisoformat(args["start"])
+                    if not 1 <= span.days <= 91:
+                        raise ValueError("A range must include 2 to 92 days")
+                for key in ("deadline", "block", "repeatRule", "start"):
+                    value = args.get(key)
+                    if isinstance(value, dict) and "zone" in value:
+                        ZoneInfo(value["zone"])
                 totals[tool] += 1
         except Exception as error:
             raise ValueError(f"{path}:{n}: {error}") from error

@@ -1,0 +1,186 @@
+package daylight.core
+
+import kotlinx.datetime.*
+
+/** One projection for Today, Day, Week, Month, and saved custom ranges. */
+class PlanningEngine(
+    private val tasks: Map<String, Task>, private val lists: Map<String, TaskList>,
+    private val dependencies: Collection<Dependency>, private val exceptions: Map<String, Occurrence>,
+    private val env: Environment, private val settings: Preferences
+) {
+    private val zone = env.zone()
+    private val series = SeriesEngine(env, exceptions)
+    private val edges = dependencies.groupBy { it.to }
+    private val tree = Tree(tasks)
+    private val due = mutableMapOf<String, Pair<Occurrence?, Int>>()
+    fun next(task: Task) = due.getOrPut(task.id) { series.due(task) }
+    private fun active(task: Task) = task.deletedAt == null && lists[task.listId]?.archived != true
+
+    fun blocking(task: Task, occurrence: Occurrence? = null): List<String> =
+        edges[task.id].orEmpty().mapNotNull { link ->
+            val prereq = tasks[link.from]?.takeIf(::active) ?: return@mapNotNull null
+            val rule = prereq.repeatRule
+            val blocked = if (rule == null) !prereq.done else {
+                val matching = task.repeatRule?.let(rule::sameSchedule) == true && occurrence != null
+                if (matching) {
+                    val key = prereq.id + "@" + occurrence.id.substringAfter('@')
+                    runCatching { series.find(prereq, key) }.getOrNull()?.active == true
+                } else {
+                    val limit = occurrence?.start?.moment(zone) ?: env.now().toEpochMilliseconds()
+                    val date = Instant.fromEpochMilliseconds(limit).toLocalDateTime(zone).date
+                    series.between(prereq, series.firstDay(prereq).shift(-1), date)
+                        .lastOrNull { it.start.moment(zone) <= limit }?.active == true
+                }
+            }
+            if (blocked) prereq.id else null
+        }
+
+    fun project(task: Task): Task {
+        if (task.deletedAt != null) return task
+        val owner = if (task.repeatRule != null) task else tree.ancestors(task.id).mapNotNull { tasks[it] }.firstOrNull { it.repeatRule != null }
+        val (occ, missed) = owner?.let(::next) ?: (null to 0)
+        val blocked = blocking(task, occ)
+        val blocks = if (owner == task && occ != null) occ.blocks else task.blocks
+        val warning = blocks.any { b ->
+            val begin = b.start().moment(zone)
+            blocked.any { id ->
+                val prior = tasks.getValue(id)
+                val source = if (prior.repeatRule != null) next(prior).first else null
+                val end = (source?.blocks ?: prior.blocks).maxOfOrNull { block ->
+                    block.epochMillis?.plus(block.durationMin * 60000L) ?:
+                        LocalDate.parse(block.date).shift(block.days).atStartOfDayIn(zone).toEpochMilliseconds()
+                }
+                (end != null && begin < end) || (source?.deadline ?: prior.deadline)?.let { begin < it.moment(zone) } == true
+            }
+        }
+        val completed = if (owner == null) task.completed else if (occ == null) {
+            if (exceptions.values.any { it.taskId == owner.id && it.status == "done" }) task.total else 0
+        } else tree.branch(task.id).count { it.id in occ.completedSteps && tree.childrenOf(it.id).isEmpty() }
+        val done = if (owner == null) task.done else completed == task.total
+        return task.copy(blockedBy = if (done) emptyList() else blocked, warning = warning,
+            reopenedPrerequisite = done && blocked.isNotEmpty(), nextOccurrenceId = occ?.id,
+            done = done, completed = completed, missed = missed, blocks = blocks,
+            deadline = if (task == owner && occ != null) occ.deadline else task.deadline)
+    }
+
+    fun plan(start: LocalDate, end: LocalDate, listId: String?, tag: String?, unlocked: Boolean): Plan {
+        require(start.daysUntil(end) in 0..91)
+        val dates = (0..start.daysUntil(end)).map { start.shift(it) }
+        val slots = dates.associateWith { mutableListOf<PlanEvent>() }
+        val hidden = dates.associateWith { mutableSetOf<String>() }
+        val completed = dates.associateWith { mutableSetOf<String>() }
+        val commitments = mutableSetOf<String>()
+        val unscheduled = mutableListOf<String>()
+        val included = mutableSetOf<String>()
+        val overdue = mutableListOf<PlanEvent>()
+        val today = env.today()
+        val firstMs = start.atStartOfDayIn(zone).toEpochMilliseconds()
+        val lastMs = end.shift(1).atStartOfDayIn(zone).toEpochMilliseconds()
+
+        for (task in tasks.values) {
+            if (!active(task) || listId != null && task.listId != listId || tag != null && tag !in task.tags) continue
+            if (tree.ancestors(task.id).any { tasks[it]?.repeatRule != null }) continue
+            val locked = !unlocked && lists[task.listId]?.isPrivate == true
+            var hasBlock = false
+            var inRange = false
+            val recurring = task.repeatRule != null || task.versions.isNotEmpty()
+            fun completion(key: String, at: Long) {
+                if (!locked) completed[Instant.fromEpochMilliseconds(at).toLocalDateTime(zone).date]?.add(key)
+            }
+            fun add(occ: Occurrence?, missed: Int = 0, onlyOverdue: Boolean = false) {
+                if (occ != null && !occ.visible) return
+                val id = occ?.id ?: task.id
+                val blocks = occ?.blocks ?: task.blocks
+                val deadline = if (occ == null) task.deadline else occ.deadline
+                val done = if (occ == null) task.done else occ.status == "done"
+                val status = occ?.status ?: if (done) "done" else "open"
+                val blockers by lazy { if (done || locked) emptyList() else blocking(task, occ) }
+                fun enter(date: LocalDate, event: PlanEvent, key: String?) {
+                    if (date !in slots) return
+                    if (locked) { if (!done) hidden.getValue(date).add(task.id); return }
+                    slots.getValue(date).add(event)
+                    included.add(task.id)
+                    if (key != null) commitments.add(id + "/" + key)
+                }
+                if (deadline != null) {
+                    val day = deadline.localDate(zone)
+                    val event = PlanEvent(task.id, occ?.id, "deadline", null, deadline, 0, false, done, blockers, missed, status)
+                    if (!done && !locked && today in slots && deadline.isOverdue(env.now(), zone) && (!recurring || onlyOverdue)) {
+                        overdue.add(event)
+                    }
+                    if (!done && locked && today in slots && deadline.isOverdue(env.now(), zone)) hidden.getValue(today).add(task.id)
+                    if (!onlyOverdue) {
+                        if (day in slots && !done) inRange = true
+                        enter(day, event, if (deadline.time != null) "deadline" else null)
+                    }
+                }
+                if (onlyOverdue) return
+                if (occ != null) occ.completedAt?.let { completion(id, it) }
+                for (block in blocks) {
+                    val anchor = block.start()
+                    val from = anchor.moment(zone)
+                    val to = if (block.time == null) LocalDate.parse(block.date).shift(block.days).atStartOfDayIn(zone).toEpochMilliseconds()
+                        else from + block.durationMin * 60000L
+                    if (from >= lastMs || to <= firstMs) continue
+                    hasBlock = true
+                    var d = maxOf(anchor.localDate(zone), start)
+                    while (d <= end && d.atStartOfDayIn(zone).toEpochMilliseconds() < to) {
+                        val left = maxOf(from, d.atStartOfDayIn(zone).toEpochMilliseconds())
+                        val right = minOf(to, d.shift(1).atStartOfDayIn(zone).toEpochMilliseconds())
+                        val minutes = if (block.time == null) 0 else ((right - left) / 60000).toInt()
+                        enter(d, PlanEvent(task.id, occ?.id, "block", block, anchor, minutes, false, done, blockers, 0, status), block.id)
+                        d = d.shift(1)
+                    }
+                }
+                if (occ != null && blocks.isEmpty() && deadline == null) {
+                    enter(occ.start.localDate(zone), PlanEvent(task.id, id, "occurrence", null, occ.start, 0,
+                        false, done, blockers, 0, status), "occurrence")
+                }
+            }
+
+            if (recurring) {
+                // Include starts outside the requested range when an offset or multi-day block reaches into it.
+                val offsets = mutableListOf(0)
+                fun offsetsFor(rule: RepeatRule, deadline: Deadline?, blocks: List<WorkBlock>) {
+                    val origin = LocalDate.parse(rule.startDate)
+                    deadline?.let { offsets.add(origin.daysUntil(LocalDate.parse(it.date))) }
+                    blocks.forEach {
+                        val offset = origin.daysUntil(LocalDate.parse(it.date))
+                        offsets.add(offset)
+                        offsets.add(offset + if (it.time == null) it.days else 1 + it.durationMin / 1440)
+                    }
+                }
+                task.repeatRule?.let { offsetsFor(it, task.deadline, task.blocks) }
+                task.versions.forEach { offsetsFor(it.rule, it.deadline, it.blocks) }
+                val candidates = series.between(task, start.shift(-offsets.max() - 1), end.shift(-offsets.min() + 1))
+                (candidates + exceptions.values.filter { it.taskId == task.id }).distinctBy { it.id }.forEach { add(it) }
+                if (today in slots) {
+                    val (occ, missed) = next(task)
+                    if (missed > 0 && occ != null) add(occ, missed, true)
+                }
+            } else {
+                add(null)
+                task.history.lastOrNull()?.takeIf { it.done }?.let { completion(task.id, it.at) }
+            }
+            if (!locked && !hasBlock && !task.done && (inRange || task.deadline == null && !recurring)) unscheduled.add(task.id)
+        }
+        val days = dates.map { date ->
+            val events = slots.getValue(date).sortedBy { it.start.moment(zone) }.map { e ->
+                val b = e.block
+                if (b?.epochMillis == null) e else e.copy(overlap = slots.getValue(date).any { other ->
+                    val o = other.block
+                    other !== e && o?.epochMillis != null &&
+                        o.epochMillis < b.epochMillis + b.durationMin * 60000L &&
+                        b.epochMillis < o.epochMillis + o.durationMin * 60000L
+                })
+            }
+            DayPlan(date.toString(), events.sumOf { it.minutes }, settings.capacity[date.weekday() - 1],
+                events.filter { it.occurrenceId != null }.sumOf { it.minutes },
+                events.count { it.kind != "deadline" || it.start.time != null }, completed.getValue(date).size,
+                events.count { it.kind == "deadline" }, hidden.getValue(date).size, events)
+        }
+        return Plan(days, days.sumOf { it.minutes }, days.sumOf { it.capacity }, days.sumOf { it.recurringMinutes },
+            commitments.size, days.sumOf { it.completed }, days.sumOf { it.deadlines }, included.size, unscheduled,
+            overdue.sortedBy { it.start.moment(zone) })
+    }
+}

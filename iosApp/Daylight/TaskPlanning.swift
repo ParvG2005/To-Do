@@ -1,0 +1,194 @@
+import SwiftUI
+
+struct BlockFields: View {
+    @Binding var block:WorkBlock
+    var body: some View {
+        Toggle("All day",isOn:Binding(get:{block.time == nil},set:{ all in
+            block.time = all ? nil : "09:00"; block.zone = all ? nil : TimeZone.current.identifier; block.epochMillis = nil
+        }))
+        DatePicker("Start",selection:Binding(get:{ block.start.localDate },set:{ date in
+            block.date = Dates.day(date); block.epochMillis = nil
+            if block.time != nil { block.time = date.label("HH:mm"); block.zone = TimeZone.current.identifier }
+        }),displayedComponents:block.time == nil ? [.date] : [.date,.hourAndMinute])
+        if block.time == nil { Stepper("\(block.days) days",value:$block.days,in:1...366) }
+        else {
+            HStack {
+                Text("Minutes")
+                TextField("Minutes",value:$block.durationMin,format:.number).keyboardType(.numberPad).multilineTextAlignment(.trailing)
+                Stepper("Duration",value:$block.durationMin,in:1...525600,step:5).labelsHidden()
+            }
+        }
+    }
+}
+struct BlockEditor: View {
+    @Environment(Planner.self) var model
+    @Environment(\.dismiss) var dismiss
+    let ids:[String]
+    var original:WorkBlock?
+    var occurrence:String?
+    @State private var block = WorkBlock.new(Date())
+    @State private var scope = false
+    @State private var deleting = false
+    var existing:Bool { original?.id.isEmpty == false }
+    var warning:Bool {
+        model.state.dependencies.filter { ids.contains($0.to) }.contains { edge in
+            guard let task = model.state.item(edge.from), !task.done else { return false }
+            let start = block.start.localDate
+            if let deadline = task.deadline, deadline.localDate > start { return true }
+            return task.blocks.contains { b in
+                (b.time == nil ? b.start.localDate.daysLater(b.days) : b.start.localDate.addingTimeInterval(Double(b.durationMin)*60)) > start
+            }
+        }
+    }
+    var body: some View {
+        EditorForm(title:existing ? "Edit work block" : "Schedule",enabled:block.durationMin > 0,save:{
+            deleting = false
+            if occurrence != nil { scope = true; return false }
+            return commit("all")
+        }) {
+            Section("Work block") { BlockFields(block:$block) }
+            if warning { Label("A prerequisite is scheduled to finish after this starts.",systemImage:"link").foregroundStyle(Color.signal) }
+            if existing {
+                Button("Delete block",role:.destructive) {
+                    deleting = true
+                    if occurrence != nil { scope = true }
+                    else if commit("all") { dismiss() }
+                }
+            }
+        }.onAppear { block = original ?? .new(model.now.addingTimeInterval(3600)) }
+        .confirmationDialog("Change repeating task",isPresented:$scope,titleVisibility:.visible) {
+            Button("This one") { if commit("one") { dismiss() } }
+            Button("This and future") { if commit("future") { dismiss() } }
+            Button("All") { if commit("all") { dismiss() } }
+            Button("Cancel",role:.cancel) {}
+        } message: { Text("Which occurrences should this change apply to?") }
+    }
+    func commit(_ scope:String) -> Bool {
+        if !existing { return model.send("scheduleBlocks",["ids":ids,"block":block.payload],toast:"Work scheduled") }
+        var fields:[String:Any] = ["id":ids[0],"scope":scope]
+        fields["occurrenceId"] = occurrence
+        if deleting { fields["blockId"] = block.id } else { fields["block"] = block.payload }
+        return model.send(deleting ? "deleteBlock" : "editBlock",fields,toast:deleting ? "Block removed" : "Block updated")
+    }
+}
+struct PostponeEditor: View {
+    @Environment(Planner.self) var model
+    let event:PlanEvent
+    @State var date = Date()
+    var body: some View {
+        EditorForm(title:"Postpone",enabled:true,save:{
+            model.changeOccurrence(event,status:"postponed",start:Dates.due(date,timed:event.start.time != nil))
+            return model.error == nil
+        }) {
+            DatePicker("Move to",selection:$date,displayedComponents:event.start.time == nil ? [.date] : [.date,.hourAndMinute])
+        }.onAppear { date = event.start.localDate.daysLater(1) }
+    }
+}
+struct TaskPlanning: View {
+    @Environment(Planner.self) var model
+    let item:Item
+    var body: some View {
+        Text("Schedule").sectionLabel()
+        VStack(spacing:0) {
+            ForEach(item.blocks) { block in
+                Button { model.modal = .block(item.id,block,item.nextOccurrenceId) } label: {
+                    HStack {
+                        Image(systemName:"clock")
+                        Text(block.start.label(model.now,model.state.settings.timeFormat))
+                        Spacer()
+                        Text(block.time == nil ? "All day" : block.durationMin.durationLabel)
+                    }.frame(minHeight:48)
+                }
+                Divider()
+            }
+            Button { model.modal = .schedule([item.id]) } label: { Label("Add work block",systemImage:"plus").frame(maxWidth:.infinity,minHeight:48,alignment:.leading) }
+            Divider()
+            Button { model.modal = .repeatTask(item.id) } label: {
+                HStack { Label("Repeat",systemImage:"repeat"); Spacer(); Text(item.repeatRule?.description ?? "Never"); Image(systemName:"chevron.right") }.frame(minHeight:48)
+            }
+            if let key = item.nextOccurrenceId {
+                let date = String(key.split(separator:"@").last?.prefix(10) ?? "")
+                let event = PlanEvent(taskId:item.id,kind:"occurrence",occurrenceId:key,start:Due(date:date,time:key.contains("T") ? String(key.suffix(5)) : nil),minutes:0,missed:item.missed,overlap:false,done:false,blockedBy:item.blockedBy,status:"open")
+                Divider()
+                HStack {
+                    Text("Next · \(date)").font(.bodyText(14)); Spacer()
+                    Menu {
+                        Button("Skip this occurrence") { model.changeOccurrence(event,status:"skipped") }
+                        Button("Postpone") { model.modal = .postpone(event) }
+                    } label: { Image(systemName:"ellipsis").frame(width:44,height:44) }.accessibilityLabel("Occurrence options")
+                }
+            }
+        }.padding(.horizontal,14).surface().disabled(model.isArchived)
+        if item.warning { Label("Scheduled before a prerequisite finishes",systemImage:"exclamationmark.triangle").foregroundStyle(Color.signal) }
+        if item.reopenedPrerequisite { Label("A prerequisite was reopened",systemImage:"link").foregroundStyle(Color.muted) }
+        relationship(true)
+        relationship(false)
+    }
+    @ViewBuilder func relationship(_ upstream:Bool) -> some View {
+        let edges = model.state.dependencies.filter { upstream ? $0.to == item.id : $0.from == item.id }
+        let ids = edges.map { upstream ? $0.from : $0.to }
+        HStack {
+            Label(upstream ? "Blocked by" : "Blocks",systemImage:"link").sectionLabel()
+            Spacer()
+            if !model.isArchived {
+                Button { model.modal = .links(item.id,upstream) } label: { Image(systemName:"plus").frame(width:44,height:44) }
+                    .accessibilityLabel(upstream ? "Add prerequisite" : "Add dependent")
+            }
+        }
+        if !ids.isEmpty {
+            VStack(spacing:0) {
+                ForEach(ids,id:\.self) { other in
+                    HStack {
+                        if let target = model.state.item(other) {
+                            TaskLine(item:target)
+                            if !model.isArchived {
+                                Button { model.send("removeDependency",["from":upstream ? other : item.id,"to":upstream ? item.id : other],toast:"Link removed") } label: {
+                                    Image(systemName:"minus.circle").frame(width:44,height:44)
+                                }.accessibilityLabel("Remove link to \(target.title)")
+                            }
+                        } else { Button("Private task") { Task { await model.unlock() } }.frame(minHeight:44) }
+                    }
+                }
+            }.surface()
+        }
+    }
+}
+struct LinkEditor: View {
+    @Environment(Planner.self) var model
+    @Environment(\.dismiss) var dismiss
+    let id:String
+    let prerequisites:Bool
+    @State private var query = ""
+    var body: some View {
+        NavigationStack {
+            List(model.state.visible.filter { $0.id != id && (query.isEmpty || $0.title.localizedStandardContains(query)) }) { task in
+                Button {
+                    if model.send("addDependency",["from":prerequisites ? task.id : id,"to":prerequisites ? id : task.id],toast:"Link added") { dismiss() }
+                } label: { VStack(alignment:.leading) { Text(task.title); Text(model.state.folder(task.listId)?.name ?? "Inbox").foregroundStyle(Color.muted).font(.bodyText(13)) } }
+            }.navigationTitle(prerequisites ? "Blocked by" : "Blocks").searchable(text:$query)
+                .toolbar { Button("Cancel") { dismiss() } }
+        }
+    }
+}
+struct BlockedDialog: View {
+    @Environment(Planner.self) var model
+    let action:BlockedAction
+    var body: some View {
+        let task = action.ids.compactMap { model.state.item($0) }.first(where:{!$0.blockedBy.isEmpty})
+        let blocker = task?.blockedBy.first(where:{!action.ids.contains($0)}).flatMap { model.state.item($0)?.title } ?? "A prerequisite"
+        ZStack {
+            Color.black.opacity(0.34).ignoresSafeArea().onTapGesture { model.blockedAction = nil }
+            VStack(spacing:13) {
+                Image(systemName:"link").foregroundStyle(Color.muted)
+                Text("Complete anyway?").font(.head(22))
+                Text("“\(blocker)” is still open. \(task?.title ?? "This task") depends on it.").multilineTextAlignment(.center)
+                Text("The override is saved in your history.").font(.bodyText(14)).foregroundStyle(Color.muted)
+                Divider()
+                HStack {
+                    Button("Cancel") { model.blockedAction = nil }.frame(maxWidth:.infinity,minHeight:44)
+                    Button { model.blockedAction = nil; model.toggle(action.ids,complete:true,confirmed:true,occurrence:action.occurrence,overrideBlocked:true) } label: { Text("Complete anyway").fullButton() }
+                }
+            }.padding(20).surface().frame(maxWidth:360).padding(24).accessibilityAddTraits(.isModal)
+        }
+    }
+}

@@ -59,6 +59,14 @@ struct CaptureSheet: View {
     @State private var ignoreDate = false
     @State private var expanded = false
     @State private var matched = false
+    @State private var suggestionId: String?
+    @State private var prerequisites = ""
+    @State private var block: WorkBlock?
+    @State private var rule: RepeatRule?
+    @State private var showingRepeat = false
+    @State private var previousTitle = ""
+    @State private var previousList: String?
+    @State private var manualPlan = false
     @State private var parsed = CaptureResult(title:"",deadline:nil,suggestions:[])
     @State private var detent = PresentationDetent.height(320)
     let parent: String?
@@ -69,7 +77,10 @@ struct CaptureSheet: View {
         self.mic = mic
     }
     var due: Due? { ignoreDate ? manual : parsed.deadline ?? manual }
-    var actualTitle: String { ignoreDate || parsed.deadline == nil ? title.clean : parsed.title.clean }
+    var actualTitle: String { ignoreDate && !manualPlan && parsed.block == nil && parsed.repeatRule == nil ? title.clean : parsed.title.clean }
+    var planBlock:WorkBlock? { manualPlan ? block : parsed.block }
+    var planRule:RepeatRule? { manualPlan ? rule : parsed.repeatRule }
+    func editPlan() { if !manualPlan { block = parsed.block; rule = parsed.repeatRule; manualPlan = true } }
     var body: some View {
         VStack(spacing:12) {
             HStack {
@@ -87,7 +98,7 @@ struct CaptureSheet: View {
                         TextField("What needs doing?",text:$title,axis:.vertical).lineLimit(1...4).font(.bodyText(19))
                             .focused($focused).accessibilityIdentifier("TaskTitle")
                             .onChange(of:title) {
-                                parsed = model.parse(title)
+                                parsed = model.parse(title,list:list)
                                 if !matched && manual == nil { ignoreDate = false }
                             }
                         if model.speech.isAvailable {
@@ -100,20 +111,15 @@ struct CaptureSheet: View {
                             HStack { Image(systemName:"calendar"); Text(due.label(model.now,model.state.settings.timeFormat)); Image(systemName:"xmark") }.chip(active:true)
                         }.accessibilityLabel("Remove parsed date")
                     }
-                    if !matched && !parsed.suggestions.isEmpty {
-                        ScrollView(.horizontal,showsIndicators:false) {
-                            HStack {
-                                ForEach(parsed.suggestions) { preset in
-                                    Button { apply(preset) } label: {
-                                        VStack(alignment:.leading) {
-                                            Text(preset.name).font(.bodyText(15,bold:true))
-                                            if let label = model.state.folder(preset.listId)?.name ?? preset.tags.first { Text(label).font(.bodyText(12)) }
-                                        }.chip(active:preset.id == parsed.suggestions.first?.id)
-                                    }
-                                }
-                            }
+                    if let planBlock {
+                        Button { editPlan(); block = nil } label: {
+                            Label(planBlock.start.label(model.now,model.state.settings.timeFormat) + " · " + planBlock.durationMin.durationLabel,systemImage:"xmark.circle").chip(active:true)
                         }
                     }
+                    if let planRule {
+                        Button { editPlan(); rule = nil } label: { Label(planRule.description,systemImage:"xmark.circle").chip(active:true) }
+                    }
+                    suggestions
                     Divider()
                     ScrollView(.horizontal,showsIndicators:false) {
                         HStack(spacing:18) {
@@ -121,12 +127,21 @@ struct CaptureSheet: View {
                                 Menu { DestinationPicker(selection:$list) } label: { Label(model.state.folder(list)?.name ?? "Inbox",systemImage:"tray") }
                             }
                             Menu { PriorityPicker(value:$priority) } label: { Label(priority == "none" ? "Priority":priority.capitalized,systemImage:"flag") }
+                            Button { editPlan(); focused = false; showingRepeat = true } label: { Label("Repeat",systemImage:"repeat") }
                             Button { expand() } label: { Label("Details",systemImage:"slider.horizontal.3") }
                         }.foregroundStyle(Color.ink).frame(minHeight:44)
                     }
                     if expanded {
                         VStack(spacing:14) {
                             DeadlineControls(due:Binding(get:{ due },set:{ manual = $0; ignoreDate = true }))
+                            Divider()
+                            Toggle("Schedule work",isOn:Binding(get:{planBlock != nil},set:{ on in
+                                editPlan(); block = on ? .new(due?.localDate ?? model.now.addingTimeInterval(3600)) : nil
+                            }))
+                            if let b = planBlock {
+                                BlockFields(block:Binding(get:{b},set:{editPlan(); block = $0}))
+                            }
+                            TextField("Prerequisites, one title per line",text:$prerequisites,axis:.vertical)
                             Divider()
                             TextField("Tags, separated by commas",text:$tags)
                             Divider()
@@ -145,7 +160,37 @@ struct CaptureSheet: View {
         .presentationDetents([.height(320),.large],selection:$detent)
         .interactiveDismissDisabled(!title.isEmpty || expanded)
         .onAppear { if mic { listen() } else { focused = true } }
+        .onChange(of:list) { parsed = model.parse(title,list:list) }
         .onDisappear { model.speech.stop() }
+        .sheet(isPresented:$showingRepeat) {
+            RepeatEditor(title:actualTitle,initial:rule,anchor:planBlock?.start.localDate ?? due?.localDate ?? model.now) { value in rule = value; return true }
+        }
+    }
+    @ViewBuilder var suggestions: some View {
+        if matched { Button("Revert suggestion") { revertSuggestion() } }
+        if !matched && !parsed.suggestions.isEmpty {
+            Text("Suggestions").sectionLabel()
+            ForEach(parsed.suggestions) { preset in
+                HStack {
+                    Button { apply(preset) } label: {
+                        HStack {
+                            if preset.id == parsed.suggestions.first?.id { Image(systemName:"clock.arrow.circlepath") }
+                            VStack(alignment:.leading,spacing:3) {
+                                Text(preset.name).font(.bodyText(16,bold:true))
+                                let line = preset.summary(model.state)
+                                if !line.isEmpty { Text(line).font(.bodyText(13)).foregroundStyle(Color.muted) }
+                            }
+                        }.frame(maxWidth:.infinity,minHeight:50,alignment:.leading).contentShape(Rectangle())
+                    }
+                    Button { if model.send("dismissSuggestion",["id":preset.id]) { parsed.suggestions.removeAll { $0.id == preset.id } } } label: {
+                        Image(systemName:"xmark").font(.system(size:13)).frame(width:44,height:44)
+                    }.accessibilityLabel("Dismiss \(preset.name)")
+                }.padding(.leading,14).padding(.vertical,3)
+                    .background(preset.id == parsed.suggestions.first?.id ? Color.wash : Color.sheet,in:RoundedRectangle(cornerRadius:12))
+                    .overlay(RoundedRectangle(cornerRadius:12).stroke(preset.id == parsed.suggestions.first?.id ? Color.blueInk : Color.line))
+            }
+            Text("Tap to fill every field. You can still edit before adding.").font(.bodyText(13)).foregroundStyle(Color.muted)
+        }
     }
     func expand() {
         focused = false
@@ -158,8 +203,14 @@ struct CaptureSheet: View {
         Task { await model.speech.start { text in title = prefix.isEmpty ? text : prefix + " " + text } }
     }
     func apply(_ preset: Suggestion) {
+        previousTitle = title; previousList = list
         matched = true
-        manual = due
+        suggestionId = preset.id
+        manualPlan = true
+        block = planBlock ?? parsed.block ?? preset.block
+        rule = parsed.repeatRule ?? preset.repeatRule
+        prerequisites = preset.prerequisites.joined(separator:"\n")
+        manual = due ?? preset.deadline
         ignoreDate = true
         title = preset.name
         priority = preset.priority
@@ -168,12 +219,21 @@ struct CaptureSheet: View {
         tags = preset.tags.joined(separator:", ")
         expand()
     }
+    func revertSuggestion() {
+        matched = false; suggestionId = nil; manualPlan = false; block = nil; rule = nil
+        title = previousTitle; list = previousList; manual = nil; ignoreDate = false
+        priority = "none"; steps = ""; tags = ""; prerequisites = ""
+    }
     func save() {
         guard !actualTitle.isEmpty else { return }
         var fields: [String:Any] = ["title":actualTitle,"tags":tags.wordsByComma,"priority":priority,"steps":steps.nonemptyLines,"notes":notes.clean,"links":links.nonemptyLines]
         fields["deadline"] = due?.fields
         fields["listId"] = list
         fields["parentId"] = parent
+        fields["suggestionId"] = suggestionId
+        fields["prerequisites"] = prerequisites.nonemptyLines
+        fields["block"] = planBlock?.payload
+        fields["repeatRule"] = planRule?.payload
         if model.send("createTask",fields,toast:"Task added") { dismiss() }
     }
 }

@@ -4,19 +4,17 @@ struct TodayScreen: View {
     @Environment(Planner.self) var model
     @State private var expanded = true
     var body: some View {
-        let due = model.state.visible.filter { item in
-            guard let date = item.deadline else { return false }
-            return Calendar.current.isDate(date.localDate,inSameDayAs:model.now) || (!item.done && date.overdue(at:model.now))
-        }.sorted { ($0.deadline?.localDate ?? .distantFuture) < ($1.deadline?.localDate ?? .distantFuture) }
-        let late = due.filter { !$0.done && $0.deadline?.overdue(at:model.now) == true }
-        let today = due.filter { $0.done || $0.deadline?.overdue(at:model.now) != true }
+        let report = model.report(model.now,model.now)
+        let late = report.overdue
+        let day = report.days.first
         ScrollView {
             VStack(alignment:.leading,spacing:22) {
                 HStack(alignment:.top) {
                     VStack(alignment:.leading,spacing:4) {
-                        Text("Today").sectionLabel()
-                        Text(model.now.formatted(.dateTime.weekday(.wide).day().month(.wide)))
+                        Text(model.now.label("EEEE")).sectionLabel()
+                        Text(model.now.label("d MMMM"))
                             .font(.head()).tracking(-0.6).fixedSize(horizontal:false,vertical:true)
+                        Text("\(report.minutes.durationLabel) planned · \(report.deadlines) due").font(.bodyText(14)).foregroundStyle(Color.muted)
                     }
                     Spacer()
                     Menu { HistoryButtons() } label: { Image(systemName:"ellipsis").frame(width:44,height:44) }.accessibilityLabel("More")
@@ -27,18 +25,11 @@ struct TodayScreen: View {
                         HStack { Text("Overdue · \(late.count)"); Spacer(); Image(systemName:expanded ? "chevron.up":"chevron.down") }
                             .font(.bodyText(13,bold:true)).textCase(.uppercase).foregroundStyle(Color.signal)
                     }
-                    if expanded { TaskGroup(items:late) }
+                    if expanded { ForEach(late) { EventRow(event:$0).surface() } }
                 }
-                if !today.isEmpty {
-                    Text("Due today · \(today.count)").sectionLabel()
-                    TaskGroup(items:today)
-                }
-                if model.state.privateCount > 0 {
-                    Button { Task { await model.unlock() } } label: {
-                        Label("\(model.state.privateCount) private tasks",systemImage:"lock").frame(maxWidth:.infinity,alignment:.leading).padding().surface()
-                    }.foregroundStyle(Color.muted)
-                }
-                if due.isEmpty && model.state.privateCount == 0 {
+                if let day { DayContent(day:day,today:true) }
+                UnscheduledTray(ids:report.unscheduled)
+                if day?.events.isEmpty != false && late.isEmpty && (day?.privateCount ?? 0) == 0 && report.unscheduled.isEmpty {
                     VStack(spacing:16) {
                         Image(systemName:"sunrise").font(.system(size:32)).foregroundStyle(Color.blueInk).frame(width:64,height:64).background(Color.wash,in:Circle())
                         Text("A clear day").font(.head(24))
@@ -144,7 +135,7 @@ struct TaskLine: View {
                     }.font(.bodyText(13)).foregroundStyle(Color.muted)
                 }.padding(.vertical,11).frame(maxWidth:.infinity,minHeight:56,alignment:.leading).contentShape(Rectangle())
             }
-        }.buttonStyle(.borderless).padding(.trailing,8)
+        }.opacity(item.blockedBy.isEmpty ? 1 : 0.72).buttonStyle(.borderless).padding(.trailing,8)
             .background(model.selecting && selected ? Color.wash : Color.clear)
             .contextMenu {
                 if !model.isArchived && !model.selecting {
@@ -165,6 +156,8 @@ struct TaskLine: View {
         return result
     }
     @ViewBuilder var metadata: some View {
+        if !item.blockedBy.isEmpty { Label("Blocked by \(item.blockedBy.count)",systemImage:"link") }
+        if item.repeatRule != nil { Image(systemName:"repeat").foregroundStyle(Color.plum).accessibilityLabel("Repeats") }
         if let due = item.deadline {
             Label(due.label(model.now,model.state.settings.timeFormat),systemImage:"flag")
                 .foregroundStyle(!item.done && due.overdue(at:model.now) ? Color.signal : Color.muted)

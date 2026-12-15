@@ -7,7 +7,7 @@ struct TaskFolder: Decodable, Identifiable {
     let deletedAt: Int64?
 }
 struct Item: Decodable, Identifiable {
-    struct Change: Decodable { let at: Int64; let done: Bool }
+    struct Change: Decodable { let at: Int64; let done: Bool; var overrideBlocked: Bool? }
     let id, title, notes, priority: String
     let links, tags: [String]
     let listId, parentId: String?
@@ -16,6 +16,13 @@ struct Item: Decodable, Identifiable {
     let history: [Change]
     let deletedAt: Int64?
     let deadline: Due?
+    var blocks = [WorkBlock]()
+    var repeatRule: RepeatRule?
+    var blockedBy = [String]()
+    var reopenedPrerequisite = false, warning = false
+    var nextOccurrenceId: String?
+    var missed = 0
+    var ready: Bool { !done && blockedBy.isEmpty }
 }
 struct Due: Codable, Equatable {
     let date: String
@@ -65,12 +72,27 @@ struct Suggestion: Decodable, Identifiable {
     let id, name, priority: String
     let tags, steps: [String]
     let listId: String?
+    var durationMin: Int?
+    var timeOfDay: String?
+    var weekdays = [Int]()
+    var repeatRule: RepeatRule?
+    var prerequisites = [String]()
+    var seen = 0, accepted = 0, dismissed = 0
+    var muted = false, pinned = false
+    var source = "built-in"
+    var block: WorkBlock?
+    var deadline: Due?
+    var lastUsedAt: Int64?
 }
-struct CaptureResult: Decodable { let title: String; let deadline: Due?; let suggestions: [Suggestion] }
+struct CaptureResult: Decodable { let title: String; let deadline: Due?; var suggestions: [Suggestion]; var block: WorkBlock?; var repeatRule: RepeatRule? }
 struct DisplayOptions: Decodable {
+    var capacity = [120,360,360,360,360,360,120], pauseLearning = false
     var appearance = "system", firstWeekday = 0, timeFormat = "system", lockDelay = 0
 }
 struct LibraryState: Decodable {
+    var dependencies = [TaskEdge]()
+    var ranges = [SavedPeriod]()
+    var memory = [Suggestion]()
     var lists: [TaskFolder] = []
     var tasks: [Item] = []
     var templates: [Recipe] = []
@@ -88,17 +110,19 @@ struct LibraryState: Decodable {
     func roots(_ list: String?) -> [Item] { tasks.filter { $0.parentId == nil && $0.deletedAt == nil && $0.listId == list } }
 }
 enum Page: Hashable {
-    case folder(String), item(String), settings, trash, search, templates, archive
+    case folder(String), item(String), settings, trash, search, templates, archive, memory, capacity
 }
 enum Modal: Identifiable {
     case capture(String?, String?, Bool), folder(String?), schedule([String]), move([String]), tags([String])
+    case deadline([String]), block(String,WorkBlock,String?), repeatTask(String), links(String,Bool)
+    case postpone(PlanEvent), memory(Suggestion)
     case template(Recipe), pickTemplate, edit(Item)
     var id: String { String(describing: self) }
 }
-enum SectionTab: String, CaseIterable { case today = "Today", inbox = "Inbox", lists = "Lists" }
+enum SectionTab: String, CaseIterable { case today = "Today", inbox = "Inbox", lists = "Lists", plan = "Plan" }
 
 @Observable @MainActor final class Planner {
-    private let store: DaylightStore
+    let store: DaylightStore
     private let clock: () -> Date
     var now: Date
     var state = LibraryState()
@@ -107,6 +131,8 @@ enum SectionTab: String, CaseIterable { case today = "Today", inbox = "Inbox", l
     var modal: Modal?
     var error: String?
     var toast: String?
+    var confirmationOccurrence: String?
+    var blockedAction: BlockedAction?
     var toConfirm = [String]()
     var selected: Set<String> = []
     var selecting = false
@@ -128,8 +154,8 @@ enum SectionTab: String, CaseIterable { case today = "Today", inbox = "Inbox", l
     func listen() async {
         for await _ in store.observe() { reload() }
     }
-    func parse(_ value: String) -> CaptureResult {
-        (try? JSONDecoder().decode(CaptureResult.self, from: Data(store.parse(text: value).utf8))) ??
+    func parse(_ value: String, list:String? = nil) -> CaptureResult {
+        (try? JSONDecoder().decode(CaptureResult.self, from: Data(store.parseInList(text:value,listId:list).utf8))) ??
             CaptureResult(title: value, deadline: nil, suggestions: [])
     }
     func unlock() async -> Bool {
@@ -142,6 +168,7 @@ enum SectionTab: String, CaseIterable { case today = "Today", inbox = "Inbox", l
             modal = nil
             selected.removeAll()
             selecting = false
+            blockedAction = nil
             toConfirm = []
             path = []
             toast = nil
@@ -167,17 +194,23 @@ enum SectionTab: String, CaseIterable { case today = "Today", inbox = "Inbox", l
                     if !_Concurrency.Task.isCancelled { self?.toast = nil }
                 }
             }
-            if ["moveTasks","deleteTasks","completeTasks","scheduleTasks","tagTasks"].contains(op) { deselect() }
+            if ["moveTasks","deleteTasks","completeTasks","scheduleTasks","scheduleBlocks","tagTasks"].contains(op) { deselect() }
             return true
         } catch { self.error = error.localizedDescription; return false }
     }
     func deselect() { selecting = false; selected = [] }
-    func toggle(_ ids: [String], complete: Bool, confirmed: Bool = false) {
+    func toggle(_ ids: [String], complete: Bool, confirmed: Bool = false, occurrence:String? = nil, overrideBlocked:Bool = false) {
         if complete && !confirmed && ids.contains(where: { !state.children($0).isEmpty && state.item($0)?.done == false }) {
+            confirmationOccurrence = occurrence
             toConfirm = ids
             return
         }
-        send("completeTasks", ["ids":ids, "done":complete], toast: (ids.count > 1 || confirmed || selecting) ? "Tasks updated" : nil)
+        var fields:[String:Any] = ["ids":ids,"done":complete,"overrideBlocked":overrideBlocked]
+        fields["occurrenceId"] = occurrence
+        if !send("completeTasks",fields,toast:(ids.count > 1 || confirmed || selecting || overrideBlocked) ? "Tasks updated" : nil), error == "Complete anyway?" {
+            error = nil
+            blockedAction = BlockedAction(ids:ids,occurrence:occurrence)
+        }
     }
     func capture(mic: Bool = false) {
         var list: String?, parent: String?

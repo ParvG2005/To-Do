@@ -66,4 +66,48 @@ struct PlannerIntegrationTests {
         #expect(app.send("undo"))
         #expect(app.state.roots(nil).map(\.id) == [task.id])
     }
+
+    @Test func schedulingAndDependencies() throws {
+        let app = Planner(path:try database())
+        let now = app.now
+        let day = Dates.day(now)
+        let block = WorkBlock(date:day,time:"23:00",zone:TimeZone.current.identifier,durationMin:120)
+        #expect(app.send("createTask",["title":"Reserve venue","block":block.payload]))
+        let first = try #require(app.state.visible.first)
+        #expect(app.send("createTask",["title":"Send invitations","deadline":["date":day]]))
+        let second = try #require(app.state.visible.first { $0.id != first.id })
+        #expect(app.send("addDependency",["from":first.id,"to":second.id]))
+        #expect(app.state.item(second.id)?.ready == false)
+        let report = app.report(now,now.daysLater(1))
+        #expect(report.days.map(\.minutes) == [60,60])
+        #expect(report.deadlines == 1)
+        #expect(report.unscheduled == [second.id])
+        app.toggle([second.id],complete:true)
+        #expect(app.blockedAction?.ids == [second.id])
+        app.toggle([second.id],complete:true,confirmed:true,overrideBlocked:true)
+        #expect(app.state.item(second.id)?.history.last?.overrideBlocked == true)
+        #expect(app.send("undo"))
+        app.toggle([first.id],complete:true)
+        #expect(app.state.item(second.id)?.ready == true)
+        #expect(app.send("saveRange",["name":"Sprint","rollingDays":14]))
+        #expect(app.state.ranges.first?.rollingDays == 14)
+    }
+
+    @Test func seriesAndMemory() throws {
+        let app = Planner(path:try database())
+        let parsed = app.parse("Walk every weekday")
+        let rule = try #require(parsed.repeatRule)
+        #expect(rule.weekdays == [2,3,4,5,6])
+        #expect(app.send("createTask",["title":parsed.title,"repeatRule":rule.payload]))
+        let next = try #require(app.report(app.now,app.now.daysLater(7)).days.flatMap(\.events).first)
+        app.changeOccurrence(next,status:"skipped")
+        let remaining = app.report(app.now,app.now.daysLater(7)).days.flatMap(\.events)
+        #expect(!remaining.map(\.id).contains(next.id))
+        let setup = try #require(app.parse("gy").suggestions.first)
+        #expect(setup.block?.durationMin == 60)
+        for _ in 0..<3 { #expect(app.send("dismissSuggestion",["id":setup.id])) }
+        #expect(app.parse("gy").suggestions.isEmpty)
+        #expect(app.send("editMemory",["id":setup.id,"pinned":true]))
+        #expect(app.parse("gy").suggestions.first?.id == setup.id)
+    }
 }

@@ -1,0 +1,163 @@
+import SwiftUI
+
+struct LoadChart: View {
+    @Environment(Planner.self) var model
+    let report:PlanReport
+    let selected:Date
+    var choose:(Date)->Void
+    @State private var target:String?
+    @State private var move:PlanEvent?
+    @State private var destination = ""
+    var maximum: CGFloat { CGFloat(max(60,report.days.map { max($0.capacity,$0.minutes) }.max() ?? 60)) * 1.15 }
+    var body: some View {
+        VStack(spacing:0) {
+            ForEach(report.days) { day in
+                let date = day.date.planDate ?? selected
+                let over = day.minutes > day.capacity
+                VStack(alignment:.leading,spacing:5) {
+                    Button { choose(date) } label: {
+                        HStack(spacing:10) {
+                            VStack(alignment:.leading,spacing:3) {
+                                Text(date.label("EEE d")).font(.bodyText(16,bold:true))
+                                if day.deadlines > 0 { Label("\(day.deadlines)",systemImage:"flag").font(.bodyText(12)) }
+                            }.frame(width:67,alignment:.leading)
+                            GeometryReader { geo in
+                                let unit = geo.size.width / maximum
+                                ZStack(alignment:.leading) {
+                                    Capsule().fill(Color.tray)
+                                    Capsule().fill(over ? Color.signal : Color.action).frame(width:unit*CGFloat(day.minutes))
+                                    Capsule().fill(Color.action).frame(width:unit*CGFloat(min(day.capacity,day.minutes)))
+                                    Rectangle().fill(Color.muted).frame(width:1,height:20).offset(x:unit*CGFloat(day.capacity))
+                                }.frame(height:9)
+                            }.frame(height:10)
+                            Text(day.minutes == 0 ? "Free" : day.minutes.durationLabel).monospacedDigit().frame(width:74,alignment:.trailing)
+                                .foregroundStyle(over ? Color.signal : Color.ink)
+                        }.frame(minHeight:44).contentShape(Rectangle())
+                    }.foregroundStyle(day.date == Dates.day(model.now) ? Color.blueInk : Color.ink)
+                    if over { Label(day.load,systemImage:"exclamationmark.triangle").font(.bodyText(13,bold:true)).foregroundStyle(Color.signal).frame(maxWidth:.infinity,alignment:.trailing) }
+                    let blocks = day.events.filter { $0.block != nil }
+                    if !blocks.isEmpty {
+                        ScrollView(.horizontal,showsIndicators:false) {
+                            HStack {
+                                ForEach(blocks) { event in
+                                    Button { model.modal = .block(event.taskId,event.block!,event.occurrenceId) } label: {
+                                        Label(model.state.item(event.taskId)?.title ?? "Work",systemImage:event.blockedBy.isEmpty ? "circle.grid.2x2" : "link")
+                                            .font(.bodyText(13,bold:true)).padding(.horizontal,10).padding(.vertical,6).background(Color.paper,in:Capsule())
+                                    }.draggable(event.id)
+                                }
+                            }
+                        }
+                    }
+                }.padding(.horizontal,14).padding(.vertical,7)
+                .background(target == day.date || day.date == Dates.day(selected) ? Color.wash : Color.clear)
+                .dropDestination(for:String.self) { values,_ in
+                    guard let key = values.first else { return false }
+                    if key.hasPrefix("unscheduled:") {
+                        let id = String(key.dropFirst("unscheduled:".count))
+                        guard model.state.item(id) != nil else { return false }
+                        model.modal = .block(id,WorkBlock(date:day.date,time:"09:00"),nil)
+                        return true
+                    }
+                    guard let event = report.days.flatMap(\.events).first(where:{$0.id == key}), event.block != nil else { return false }
+                    destination = day.date
+                    if event.occurrenceId != nil { move = event } else { reschedule(event,"all") }
+                    return true
+                } isTargeted: { target = $0 ? day.date : nil }
+                if day.id != report.days.last?.id { Divider() }
+            }
+        }.clipShape(RoundedRectangle(cornerRadius:12)).surface()
+        .confirmationDialog("Change repeating task",isPresented:Binding(get:{move != nil},set:{if !$0 {move = nil}}),titleVisibility:.visible,presenting:move) { event in
+            Button("This one") { reschedule(event,"one") }
+            Button("This and future") { reschedule(event,"future") }
+            Button("All") { reschedule(event,"all") }
+        }
+        HStack { Label("Work blocks",systemImage:"square.fill").foregroundStyle(Color.blueInk); Spacer(); Label("Capacity",systemImage:"line.diagonal"); Spacer(); Label("Deadlines",systemImage:"flag") }.font(.bodyText(12)).foregroundStyle(Color.muted)
+    }
+    func reschedule(_ event:PlanEvent,_ scope:String) {
+        guard var block = event.block else { return }
+        block.date = destination; block.epochMillis = nil
+        var args:[String:Any] = ["id":event.taskId,"block":block.payload,"scope":scope]
+        args["occurrenceId"] = event.occurrenceId
+        if model.send("editBlock",args,toast:"Block moved"), model.state.item(event.taskId)?.warning == true {
+            model.error = "This work starts before a prerequisite is scheduled to finish."
+        }
+    }
+}
+
+struct MonthGrid: View {
+    @Environment(Planner.self) var model
+    let report:PlanReport
+    @Binding var filter:String
+    let selected:Date
+    var choose:(Date)->Void
+    var body: some View {
+        let cal = model.calendar
+        let first = report.days.first?.date.planDate ?? selected
+        let offset = (cal.component(.weekday,from:first)-cal.firstWeekday+7)%7
+        ScrollView(.horizontal,showsIndicators:false) {
+            HStack {
+                ForEach(["All","Deadlines","Recurring","Done"],id:\.self) { option in
+                    Button(option) { filter = option }.font(.bodyText(14,bold:true)).padding(.horizontal,14).frame(height:40)
+                        .foregroundStyle(filter == option ? Color.white : Color.ink).background(filter == option ? Color.action : Color.sheet,in:Capsule())
+                }
+            }
+        }
+        LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:0),count:7),spacing:0) {
+            ForEach(0..<7,id:\.self) { n in
+                Text(cal.shortWeekdaySymbols[(cal.firstWeekday-1+n)%7]).font(.bodyText(12,bold:true)).frame(maxWidth:.infinity,minHeight:32).background(Color.tray)
+            }
+            ForEach(0..<offset,id:\.self) { _ in Color.clear.frame(height:65) }
+            ForEach(report.days) { day in
+                let date = day.date.planDate ?? selected
+                let today = day.date == Dates.day(model.now)
+                let recurring = day.events.filter { $0.occurrenceId != nil }.count
+                Button { choose(date) } label: {
+                    VStack(spacing:2) {
+                        Text(date.label("d")).font(.bodyText(14,bold:true)).frame(width:26,height:26)
+                            .foregroundStyle(today ? Color.white : Color.ink).background(today ? Color.action : Color.clear,in:Circle())
+                        HStack(alignment:.bottom,spacing:2) {
+                            let units = filter == "Deadlines" ? day.deadlines : filter == "Done" ? day.completed : filter == "Recurring" ? recurring : day.commitments
+                            ForEach(0..<min(5,units),id:\.self) { i in
+                                RoundedRectangle(cornerRadius:1).fill(filter == "Done" ? Color.moss : Color.blueInk.opacity(0.5)).frame(width:4,height:CGFloat(10-i))
+                            }
+                        }.frame(height:10)
+                        HStack(spacing:2) {
+                            if filter == "All" || filter == "Recurring" { if recurring > 0 { Circle().fill(Color.plum).frame(width:5,height:5) } }
+                            if filter == "All" || filter == "Deadlines" { if day.deadlines > 0 { Image(systemName:"flag") } }
+                            if day.completed > 0 && (filter == "All" || filter == "Done") { Text("✓\(day.completed)").foregroundStyle(Color.moss) }
+                        }.font(.bodyText(10)).frame(height:15)
+                    }.frame(maxWidth:.infinity,minHeight:65)
+                    .background(day.date == Dates.day(selected) ? Color.wash : Color.clear)
+                    .overlay(Rectangle().stroke(Color.line,lineWidth:0.5))
+                }.accessibilityLabel("\(date.label("EEEE, MMMM d")), \(day.commitments) commitments, \(day.deadlines) deadlines, \(day.completed) done")
+            }
+        }.clipShape(RoundedRectangle(cornerRadius:12)).surface()
+        if let day = report.days.first(where:{$0.date == Dates.day(selected)}) {
+            VStack(alignment:.leading) {
+                HStack { Text(selected.label("EEE d MMM")).font(.head(19)); Spacer(); Button("Open day") { choose(selected) } }
+                ForEach(day.events) { EventRow(event:$0) }
+            }.padding(14).surface()
+        }
+    }
+}
+
+struct UnscheduledTray: View {
+    @Environment(Planner.self) var model
+    let ids:[String]
+    var body: some View {
+        if !ids.isEmpty {
+            VStack(alignment:.leading,spacing:4) {
+                Text("Unscheduled · \(ids.count)").sectionLabel().padding(.horizontal,12)
+                ForEach(ids,id:\.self) { id in
+                    if let item = model.state.item(id) {
+                        HStack {
+                            TaskLine(item:item)
+                            Button { model.modal = .schedule([id]) } label: { Image(systemName:"calendar.badge.plus").frame(width:44,height:44) }
+                                .accessibilityLabel("Schedule \(item.title)")
+                        }.draggable("unscheduled:" + id)
+                    }
+                }
+            }.padding(.vertical,14).padding(.horizontal,4).background(Color.tray,in:RoundedRectangle(cornerRadius:14))
+        }
+    }
+}

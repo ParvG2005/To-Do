@@ -5,9 +5,10 @@ import kotlinx.serialization.Serializable
 import kotlin.time.Duration.Companion.minutes
 
 @Serializable data class ParsedCapture(
-    val title: String, val deadline: Deadline? = null, val phrase: String? = null, val suggestions: List<Preset> = emptyList()
+    val title: String, val deadline: Deadline? = null, val phrase: String? = null, val suggestions: List<Preset> = emptyList(),
+    val block: WorkBlock? = null, val repeatRule: RepeatRule? = null
 ) {
-    fun command(listId: String? = null) = CreateTask(title = title, deadline = deadline, listId = listId)
+    fun command(listId: String? = null) = CreateTask(title = title, deadline = deadline, listId = listId, block = block, repeatRule = repeatRule)
 }
 
 private val weekdays = DayOfWeek.entries.flatMap { listOf(it.name, it.name.take(3)) }.joinToString("|")
@@ -23,6 +24,46 @@ private val grammar = Regex(
 
 class DateParser(private val env: Environment) {
     fun parse(input: String): ParsedCapture {
+        val text = input.trim()
+        val keep = ParsedCapture(text)
+        if (Regex("\\bremind me\\b", RegexOption.IGNORE_CASE).containsMatchIn(text)) return keep
+        val repeat = Regex("\\s+every\\s+(.+)$", RegexOption.IGNORE_CASE).find(text)
+        val prefix = repeat?.let { text.take(it.range.first) } ?: text
+        val duration = Regex("\\s+for\\s+(\\d+)\\s*(min|m|h|hour|hours)$", RegexOption.IGNORE_CASE).find(prefix)
+        val base = parseDeadline(duration?.let { prefix.take(it.range.first) } ?: prefix)
+        if (base.title.isBlank()) return keep
+        val block = if (duration == null) null else {
+            val start = base.deadline?.takeIf { it.time != null } ?: return keep
+            val count = duration.groupValues[1].toIntOrNull()?.takeIf { it in 1..8736 } ?: return keep
+            val minutes = count * if (duration.groupValues[2].lowercase().startsWith("h")) 60 else 1
+            WorkBlock(date = start.date, time = start.time, durationMin = minutes).resolved(env.zone())
+        }
+        val rule = repeat?.let {
+            val day = base.deadline?.date ?: env.today().toString()
+            val phrase = it.groupValues[1].lowercase()
+            val weekdays = phrase.split(" and ").mapNotNull { name ->
+                DayOfWeek.entries.find { it.name.lowercase() == name || it.name.take(3).lowercase() == name }?.let { (it.ordinal + 1) % 7 + 1 }
+            }
+            val everyDays = Regex("(\\d+) days").matchEntire(phrase)
+            val monthly = Regex("month on the (\\d{1,2})(st|nd|rd|th)").matchEntire(phrase)
+            when {
+                phrase == "day" -> RepeatRule("daily", day)
+                phrase == "weekday" -> RepeatRule("weekly", day, weekdays = (2..6).toList())
+                phrase == "week" -> RepeatRule("weekly", day)
+                phrase == "month" -> RepeatRule("monthly", day)
+                phrase == "year" -> RepeatRule("yearly", day)
+                everyDays != null -> RepeatRule("daily", day, interval = everyDays.groupValues[1].toIntOrNull() ?: return keep)
+                monthly != null -> RepeatRule("monthly", day, monthDay = monthly.groupValues[1].toInt())
+                weekdays.isNotEmpty() && weekdays.size == phrase.split(" and ").size -> RepeatRule("weekly", day, weekdays = weekdays)
+                else -> return keep
+            }.also { r -> if (runCatching { r.validate() }.isFailure) return keep }
+        }
+        if (block == null && rule == null) return base
+        val phrase = listOfNotNull(base.phrase, duration?.value?.trim(), repeat?.value?.trim()).joinToString(" ")
+        return base.copy(deadline = if (block == null) base.deadline else null, phrase = phrase, block = block, repeatRule = rule)
+    }
+
+    private fun parseDeadline(input: String): ParsedCapture {
         val text = input.trim()
         val keep = ParsedCapture(text)
         if (Regex("\\b(every|remind me)\\b", RegexOption.IGNORE_CASE).containsMatchIn(text)) return keep

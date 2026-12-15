@@ -14,7 +14,12 @@ internal class State(rows: Map<String, String>) {
     val templates = linkedMapOf<String, Template>()
     val presets = linkedMapOf<String, Preset>()
     val edges = linkedMapOf<String, Dependency>()
+    val ranges = linkedMapOf<String, SavedRange>()
+    val exceptions = linkedMapOf<String, Occurrence>()
+    val memory = linkedMapOf<String, MemoryRecord>()
+    val forgotten = mutableSetOf<String>()
     var preferences = Preferences()
+    fun planner(env: Environment) = PlanningEngine(tasks, lists, edges.values, exceptions, env, preferences)
 
     init {
         for ((key, value) in rows) {
@@ -25,6 +30,10 @@ internal class State(rows: Map<String, String>) {
                 "template" -> templates[id] = codec.decodeFromString(value)
                 "preset" -> presets[id] = codec.decodeFromString(value)
                 "edge" -> edges[id] = codec.decodeFromString(value)
+                "range" -> ranges[id] = codec.decodeFromString(value)
+                "occurrence" -> exceptions[id] = codec.decodeFromString(value)
+                "memory" -> memory[id] = codec.decodeFromString(value)
+                "forgotten" -> forgotten.add(id)
                 "settings" -> preferences = codec.decodeFromString(value)
             }
         }
@@ -36,6 +45,10 @@ internal class State(rows: Map<String, String>) {
         templates.forEach { (id, value) -> put("template:$id", codec.encodeToString(value)) }
         presets.forEach { (id, value) -> put("preset:$id", codec.encodeToString(value)) }
         edges.forEach { (id, value) -> put("edge:$id", codec.encodeToString(value)) }
+        ranges.forEach { (id, value) -> put("range:$id", codec.encodeToString(value)) }
+        exceptions.forEach { (id, value) -> put("occurrence:$id", codec.encodeToString(value)) }
+        memory.forEach { (id, value) -> put("memory:$id", codec.encodeToString(value)) }
+        forgotten.forEach { put("forgotten:$it", "true") }
         if (preferences != Preferences()) put("settings", codec.encodeToString(preferences))
     }
 
@@ -46,13 +59,11 @@ internal class State(rows: Map<String, String>) {
 
     fun snapshot(env: Environment, unlocked: Boolean, canUndo: Boolean, canRedo: Boolean): Snapshot {
         val hidden = if (unlocked) emptySet() else lists.values.filter { it.isPrivate }.map { it.id }.toSet()
-        var privateCount = 0
+        val planning = planner(env)
         val today = env.today()
-        val zone = env.zone()
+        val privateCount = if (hidden.isEmpty()) 0 else planning.plan(today, today, null, null, false).days.single().privateCount
         val visible = tasks.values.mapNotNull { task ->
-            if (task.listId !in hidden) task else {
-                if (!task.done && lists[task.listId]?.archived == false && task.deletedAt == null &&
-                    task.deadline?.localDate(zone)?.let { it <= today } == true) privateCount++
+            if (task.listId !in hidden) planning.project(task) else {
                 if (task.trashRoot) Task(task.id, "Private task", listId = task.listId,
                     deletedAt = task.deletedAt, trashRoot = true) else null
             }
@@ -70,7 +81,9 @@ internal class State(rows: Map<String, String>) {
                 TemplateSummary(template.id, template.name, template.tasks.size, template.lastUsedAt, sections)
             },
             availablePresets(), preferences, canUndo, canRedo, privateCount, unlocked,
-            edges.values.filter { it.from in visibleIds && it.to in visibleIds }
+            edges.values.filter { (it.from in visibleIds || it.to in visibleIds) &&
+                tasks[it.from]?.deletedAt == null && tasks[it.to]?.deletedAt == null },
+            ranges.values.filter { it.listId !in hidden }.sortedBy { it.order }, memoryItems(env).map { it.value }
         )
     }
 }

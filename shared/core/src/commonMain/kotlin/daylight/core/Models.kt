@@ -29,7 +29,7 @@ data class Deadline(
     val deletedAt: Long? = null, val order: Int = 0
 )
 
-@Serializable data class Completion(val at: Long, val done: Boolean)
+@Serializable data class Completion(val at: Long, val done: Boolean, val overrideBlocked: Boolean = false)
 
 @Serializable data class Task(
     val id: String, val title: String, val notes: String = "", val links: List<String> = emptyList(),
@@ -37,10 +37,14 @@ data class Deadline(
     val parentId: String? = null, val order: Int = 0, val deadline: Deadline? = null,
     val done: Boolean = false, val completed: Int = 0, val total: Int = 1,
     val history: List<Completion> = emptyList(), val deletedAt: Long? = null,
-    val trashRoot: Boolean = false, val deletedBy: String? = null
+    val trashRoot: Boolean = false, val deletedBy: String? = null,
+    val blocks: List<WorkBlock> = emptyList(), val repeatRule: RepeatRule? = null,
+    val versions: List<RuleVersion> = emptyList(), val blockedBy: List<String> = emptyList(),
+    val reopenedPrerequisite: Boolean = false, val warning: Boolean = false, val nextOccurrenceId: String? = null,
+    val missed: Int = 0, val createdAt: Long = 0
 ) {
-    fun mark(value: Boolean, at: Long) = if (value == done) this
-        else copy(done = value, history = history + Completion(at, value))
+    fun mark(value: Boolean, at: Long, overrideBlocked: Boolean = false) = if (value == done) this
+        else copy(done = value, history = history + Completion(at, value, overrideBlocked))
 }
 
 @Serializable data class Dependency(val from: String, val to: String, val createdAt: Long = 0)
@@ -55,28 +59,34 @@ data class Deadline(
 )
 
 @Serializable data class Preferences(
-    val appearance: String = "system", val firstWeekday: Int = 0, val timeFormat: String = "system", val lockDelay: Int = 0
+    val appearance: String = "system", val firstWeekday: Int = 0, val timeFormat: String = "system", val lockDelay: Int = 0,
+    val capacity: List<Int> = listOf(120,360,360,360,360,360,120), val pauseLearning: Boolean = false
 )
 
 @Serializable data class Preset(
     val id: String, val name: String, val listId: String? = null, val tags: List<String> = emptyList(),
-    val priority: String = "none", val steps: List<String> = emptyList(), val source: String = "built-in"
+    val priority: String = "none", val steps: List<String> = emptyList(), val source: String = "built-in",
+    val durationMin: Int? = null, val timeOfDay: String? = null, val weekdays: List<Int> = emptyList(),
+    val repeatRule: RepeatRule? = null, val prerequisites: List<String> = emptyList(),
+    val seen: Int = 0, val accepted: Int = 0, val dismissed: Int = 0, val pinned: Boolean = false,
+    val muted: Boolean = false, val lastUsedAt: Long? = null, val block: WorkBlock? = null, val deadline: Deadline? = null
 )
 
 @Serializable data class Snapshot(
     val lists: List<TaskList>, val tasks: List<Task>, val templates: List<TemplateSummary>,
     val presets: List<Preset>, val settings: Preferences, val canUndo: Boolean, val canRedo: Boolean,
-    val privateCount: Int, val unlocked: Boolean, val dependencies: List<Dependency>
+    val privateCount: Int, val unlocked: Boolean, val dependencies: List<Dependency>,
+    val ranges: List<SavedRange> = emptyList(), val memory: List<Preset> = emptyList()
 )
 
 val builtInPresets = listOf(
-    Preset("gym", "Gym", tags = listOf("health")),
+    Preset("gym", "Gym", tags = listOf("health"), durationMin = 60, timeOfDay = "07:00"),
     Preset("pay bills", "Pay bills", tags = listOf("money"), priority = "medium"),
     Preset("laundry", "Laundry", tags = listOf("home"), steps = listOf("Wash", "Dry", "Fold")),
     Preset("dentist", "Dentist", tags = listOf("health"), priority = "medium"),
     Preset("water plants", "Water plants", tags = listOf("home")),
     Preset("groceries", "Groceries", tags = listOf("errands")),
-    Preset("weekly review", "Weekly review", tags = listOf("planning")),
+    Preset("weekly review", "Weekly review", tags = listOf("planning"), durationMin = 30, timeOfDay = "16:00", weekdays = listOf(6)),
     Preset("packing", "Packing", tags = listOf("travel"), steps = listOf("Clothes", "Chargers", "Documents", "Toiletries"))
 )
 

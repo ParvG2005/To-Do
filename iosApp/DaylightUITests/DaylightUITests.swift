@@ -49,7 +49,7 @@ final class DaylightUITests: XCTestCase {
     @MainActor
     func testPhaseOneNavigationInDarkMode() {
         let app = start(dark: true)
-        XCTAssertFalse(app.buttons["Plan"].exists)
+        XCTAssertTrue(app.buttons["Plan"].exists)
         XCTAssertFalse(app.buttons["Track"].exists)
         tap(app.buttons["Inbox"])
         XCTAssertTrue(app.staticTexts["Inbox zero"].waitForExistence(timeout: 5))
@@ -61,5 +61,20 @@ final class DaylightUITests: XCTestCase {
         tap(app.buttons["Today"])
         tap(app.buttons["Settings"])
         XCTAssertTrue(app.staticTexts["Settings"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    func testPlanPeriods() {
+        let app = start()
+        tap(app.buttons["Plan"])
+        for tab in ["Week","Month","Custom","Day"] {
+            let button = app.segmentedControls.buttons[tab].firstMatch
+            tap(button)
+            XCTAssertTrue(button.isSelected)
+        }
+        tap(app.buttons["Next"])
+        tap(app.buttons["Previous"])
+        tap(app.buttons["Today"])
+        XCTAssertTrue(app.buttons["FirstCapture"].waitForExistence(timeout:5))
     }
 }

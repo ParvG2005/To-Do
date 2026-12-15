@@ -136,13 +136,14 @@ struct LockScreen: View {
 struct FolderContent: View {
     @Environment(Planner.self) var model
     var folder: TaskFolder
+    @State private var ready = false
     var body: some View {
         let roots = model.state.roots(folder.id)
         let count = roots.reduce(0) { $0 + $1.total }
         let done = roots.reduce(0) { $0 + $1.completed }
         ScrollView {
             VStack(alignment:.leading,spacing:16) {
-                if model.selecting { SelectionHeader(items:model.state.visible.filter { $0.listId == folder.id }) }
+                if model.selecting { SelectionHeader(items:model.state.visible.filter { $0.listId == folder.id && (!ready || $0.ready) }) }
                 else {
                     HStack {
                         NavBack(title:folder.archived ? "Archived" : "Lists")
@@ -168,7 +169,10 @@ struct FolderContent: View {
                     Text("\(done) of \(count) tasks done").font(.bodyText(14)).foregroundStyle(Color.muted)
                 }
                 if folder.archived { Label("Archived · Read only",systemImage:"archivebox").foregroundStyle(Color.muted) }
-                if !roots.isEmpty { TaskGroup(items:roots,nested:true) }
+                let available = model.state.visible.filter { $0.listId == folder.id && $0.ready }
+                Button { ready.toggle() } label: { Label("Ready · \(available.count)",systemImage:ready ? "checkmark.circle.fill" : "circle").chip(active:ready) }
+                if ready { TaskGroup(items:available) }
+                else if !roots.isEmpty { TaskGroup(items:roots,nested:true) }
                 if !folder.archived && !model.selecting {
                     Button { model.modal = .capture(folder.id,nil,false) } label: {
                         Label(roots.isEmpty ? "Add your first task" : "Add task",systemImage:"plus")

@@ -12,7 +12,9 @@ val codec = Json { classDiscriminator = "op"; encodeDefaults = true }
 data class CreateTask(
     val title: String, val listId: String? = null, val parentId: String? = null,
     val notes: String = "", val links: List<String> = emptyList(), val tags: List<String> = emptyList(),
-    val priority: String = "none", val deadline: Deadline? = null, val steps: List<String> = emptyList()
+    val priority: String = "none", val deadline: Deadline? = null, val steps: List<String> = emptyList(),
+    val block: WorkBlock? = null, val repeatRule: RepeatRule? = null, val suggestionId: String? = null,
+    val prerequisites: List<String> = emptyList()
 ) : Command
 
 @Serializable @SerialName("editTask")
@@ -26,7 +28,7 @@ data class EditTask(
 data class MoveTasks(val ids: List<String>, val listId: String? = null, val parentId: String? = null, val index: Int? = null) : Command
 
 @Serializable @SerialName("completeTasks")
-data class CompleteTasks(val ids: List<String>, val done: Boolean) : Command
+data class CompleteTasks(val ids: List<String>, val done: Boolean, val overrideBlocked: Boolean = false, val occurrenceId: String? = null) : Command
 
 @Serializable @SerialName("scheduleTasks")
 data class ScheduleTasks(val ids: List<String>, val deadline: Deadline? = null) : Command
@@ -83,7 +85,47 @@ data class AddDependency(val from: String, val to: String) : Command
 data class RemoveDependency(val from: String, val to: String) : Command
 
 @Serializable @SerialName("settings")
-data class Settings(val appearance: String? = null, val firstWeekday: Int? = null, val timeFormat: String? = null, val lockDelay: Int? = null) : Command
+data class Settings(val appearance: String? = null, val firstWeekday: Int? = null, val timeFormat: String? = null, val lockDelay: Int? = null, val capacity: List<Int>? = null, val pauseLearning: Boolean? = null) : Command
+
+@Serializable @SerialName("scheduleBlocks")
+data class ScheduleBlocks(val ids: List<String>, val block: WorkBlock) : Command
+
+@Serializable @SerialName("editBlock")
+data class EditBlock(val id: String, val block: WorkBlock, val occurrenceId: String? = null, val scope: String = "all") : Command
+
+@Serializable @SerialName("deleteBlock")
+data class DeleteBlock(val id: String, val blockId: String, val occurrenceId: String? = null, val scope: String = "all") : Command
+
+@Serializable @SerialName("setRepeat")
+data class SetRepeat(val id: String, val repeatRule: RepeatRule? = null, val occurrenceId: String? = null, val scope: String = "all") : Command
+
+@Serializable @SerialName("pauseSeries")
+data class PauseSeries(val id: String, val paused: Boolean) : Command
+
+@Serializable @SerialName("editOccurrence")
+data class EditOccurrence(val id: String, val occurrenceId: String, val status: String, val start: Deadline? = null,
+    val deadline: Deadline? = null, val overrideBlocked: Boolean = false) : Command
+
+@Serializable @SerialName("saveRange")
+data class SaveRange(val name: String, val id: String? = null, val start: String? = null, val end: String? = null,
+    val rollingDays: Int? = null, val listId: String? = null, val tag: String? = null, val order: Int? = null) : Command
+
+@Serializable @SerialName("deleteRange")
+data class DeleteRange(val id: String) : Command
+
+@Serializable @SerialName("editMemory")
+data class EditMemory(val id: String, val pinned: Boolean? = null, val muted: Boolean? = null, val name: String? = null,
+    val listId: String? = null, val priority: String? = null, val tags: List<String>? = null, val steps: List<String>? = null,
+    val durationMin: Int? = null, val timeOfDay: String? = null, val weekdays: List<Int>? = null, val repeatRule: RepeatRule? = null, val clear: List<String> = emptyList()) : Command
+
+@Serializable @SerialName("dismissSuggestion")
+data class DismissSuggestion(val id: String) : Command
+
+@Serializable @SerialName("forgetMemory")
+data class ForgetMemory(val id: String, val confirmed: Boolean) : Command
+
+@Serializable @SerialName("forgetAll")
+data class ForgetAll(val confirmed: Boolean) : Command
 
 @Serializable @SerialName("undo") data object Undo : Command
 @Serializable @SerialName("redo") data object Redo : Command
@@ -99,6 +141,21 @@ fun Command.validate() {
         is CompleteTasks -> validIds(ids)
         is DeleteTasks -> validIds(ids)
         is ScheduleTasks -> validIds(ids)
+        is ScheduleBlocks -> validIds(ids)
+        is EditBlock -> require(scope in listOf("one", "future", "all"))
+        is DeleteBlock -> require(scope in listOf("one", "future", "all"))
+        is SetRepeat -> { require(scope in listOf("future", "all")); repeatRule?.validate() }
+        is EditOccurrence -> require(status in listOf("open", "done", "skipped", "canceled", "postponed"))
+        is SaveRange -> validName(name)
+        is ForgetMemory -> require(confirmed)
+        is ForgetAll -> require(confirmed)
+        is EditMemory -> {
+            name?.let(::validName)
+            priority?.let(::validPriority)
+            require(durationMin == null || durationMin in 1..525600)
+            require(weekdays == null || weekdays.all { it in 1..7 })
+            repeatRule?.validate()
+        }
         is TagTasks -> { validIds(ids); require(tags.isNotEmpty()); tags.forEach(::validName) }
         is CreateList -> validName(name)
         is EditList -> { name?.let(::validName); require(index == null || index >= 0) }
@@ -111,6 +168,7 @@ fun Command.validate() {
             require(appearance == null || appearance in listOf("system", "dark", "light"))
             require(firstWeekday == null || firstWeekday in 0..7)
             require(timeFormat == null || timeFormat in listOf("system", "12", "24"))
+            require(capacity == null || capacity.size == 7 && capacity.all { it in 0..1440 })
             require(lockDelay == null || lockDelay in listOf(0, 60, 300))
         }
         is DeleteNow -> require(confirmed) { "Confirmation required" }
