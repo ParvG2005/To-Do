@@ -1,0 +1,15 @@
+-- v1 stored the entity table only. Existing tasks keep their tags in their payload.
+CREATE TABLE operation (
+  seq INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+  created INTEGER NOT NULL,
+  label TEXT NOT NULL,
+  changes TEXT NOT NULL,
+  undone INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX operation_timeline ON operation(undone, seq);
+CREATE TABLE task_tag (
+  taskId TEXT NOT NULL,
+  tag TEXT NOT NULL,
+  PRIMARY KEY(taskId, tag)
+);
+CREATE INDEX tasks_by_tag ON task_tag(tag);

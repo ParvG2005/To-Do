@@ -1,0 +1,4 @@
+DAYLIGHT_ID = com.parvg.daylight
+DAYLIGHT_GROUP = group.$(DAYLIGHT_ID)
+DEVELOPMENT_TEAM =
+#include? "Local.xcconfig"

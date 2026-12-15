@@ -1,0 +1,48 @@
+name: Daylight
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: android-actions/setup-android@v3
+      - name: Install shared library SDK
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Choose an available iPhone simulator
+        run: |
+          xcodebuild -version
+          DEVICE=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; phones = [d for devices in json.load(sys.stdin)["devices"].values() for d in devices if d["name"].startswith("iPhone")]; print(min(phones, key=lambda d: "Duo" not in d["name"])["udid"])')
+          echo "DEVICE=$DEVICE" >> "$GITHUB_ENV"
+          xcrun simctl bootstatus "$DEVICE" -b
+      - name: JVM, migrations and Android library compilation
+        run: ./gradlew jvmTest :shared:scheduler:assembleDebug
+      - name: iOS shared tests and Swift framework
+        run: ./gradlew iosSimulatorArm64Test :shared:scheduler:linkDebugFrameworkIosSimulatorArm64
+      - name: iOS unit, snapshot and acceptance tests
+        run: |
+          xcodebuild test -project iosApp/Daylight.xcodeproj -scheme Daylight \
+            -destination "platform=iOS Simulator,id=$DEVICE" -resultBundlePath Daylight.xcresult \
+            -parallel-testing-enabled NO
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: daylight-test-results
+          path: |
+            shared/*/build/reports/tests/
+            Daylight.xcresult

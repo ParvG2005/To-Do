@@ -1,0 +1,66 @@
+-- One typed JSON record per entity. An edit only rewrites affected records.
+CREATE TABLE entity (
+  key TEXT NOT NULL PRIMARY KEY,
+  payload TEXT NOT NULL
+);
+
+CREATE TABLE operation (
+  seq INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+  created INTEGER NOT NULL,
+  label TEXT NOT NULL,
+  changes TEXT NOT NULL,
+  undone INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX operation_timeline ON operation(undone, seq);
+
+CREATE TABLE task_tag (
+  taskId TEXT NOT NULL,
+  tag TEXT NOT NULL,
+  PRIMARY KEY(taskId, tag)
+);
+
+CREATE INDEX tasks_by_tag ON task_tag(tag);
+
+allRecords:
+SELECT * FROM entity ORDER BY rowid;
+
+-- Quick capture runs on each keystroke and must never load task notes or histories.
+presetInputs:
+SELECT * FROM entity WHERE key GLOB 'preset:*' OR key GLOB 'list:*';
+
+historyFlags:
+SELECT undone FROM operation WHERE created > ? ORDER BY seq DESC LIMIT 100;
+
+putRecord:
+INSERT OR REPLACE INTO entity(key, payload) VALUES (?, ?);
+
+removeRecord:
+DELETE FROM entity WHERE key = ?;
+
+deleteTags:
+DELETE FROM task_tag WHERE taskId = ?;
+
+addTag:
+INSERT INTO task_tag(taskId, tag) VALUES (?, ?);
+
+appendOperation:
+INSERT INTO operation(created, label, changes) VALUES (?, ?, ?);
+
+history:
+SELECT * FROM operation WHERE created > ? ORDER BY seq DESC LIMIT 100;
+
+allOperations:
+SELECT * FROM operation;
+
+toggleOperation:
+UPDATE operation SET undone = ? WHERE seq = ?;
+
+discard:
+DELETE FROM operation WHERE seq = ?;
+
+discardRedo:
+DELETE FROM operation WHERE undone = 1;
+
+compact:
+DELETE FROM operation WHERE created <= ?;

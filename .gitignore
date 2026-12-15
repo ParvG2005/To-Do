@@ -1,0 +1,16 @@
+.DS_Store
+.gradle/
+.kotlin/
+**/build/
+local.properties
+DerivedData/
+xcuserdata/
+*.xcuserstate
+.swiftpm/
+.claude/
+.remember/
+Blue Hour/
+First pass/
+iosApp/Local.xcconfig
+.idea/
+*.iml
