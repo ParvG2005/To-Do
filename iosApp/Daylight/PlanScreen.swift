@@ -193,24 +193,40 @@ struct RangeEditor: View {
 }
 
 struct RangeStrip: View {
+    @Environment(Planner.self) var model
     var start:Date, end:Date
     var choose:(Date)->Void
     var body: some View {
-        let length = Calendar.current.dateComponents([.day],from:start,to:end).day ?? 1
-        VStack(alignment:.leading) {
-            Text(start.label("MMMM yyyy")).sectionLabel()
-            ScrollView(.horizontal,showsIndicators:false) {
-                HStack(spacing:0) {
-                    ForEach(0...max(0,length),id:\.self) { offset in
-                        let day = start.daysLater(offset)
-                        Button { choose(day) } label: {
-                            VStack { Text(day.label("EE")).font(.bodyText(12)); Text(day.label("d")).font(.bodyText(15,bold:true)) }
-                                .frame(width:44,height:54).foregroundStyle(offset == 0 || offset == length ? Color.white : Color.blueInk)
-                                .background(offset == 0 || offset == length ? Color.action : Color.wash,in:Capsule())
-                        }
-                    }
+        let cal = model.calendar
+        let from = cal.startOfDay(for:start)
+        let through = cal.startOfDay(for:end)
+        let first = from.daysLater(-((cal.component(.weekday,from:from) - cal.firstWeekday + 7)%7))
+        let count = (cal.dateComponents([.day],from:first,to:through).day ?? 1) + 1
+        let slots = ((count+6)/7)*7
+        VStack(alignment:.leading,spacing:10) {
+            HStack {
+                Text(from.label("MMMM yyyy")).sectionLabel()
+                Spacer()
+                Text(from.label("d MMM") + " – " + through.label("d MMM")).font(.bodyText(13,bold:true)).foregroundStyle(Color.blueInk)
+            }
+            LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:0),count:7),spacing:4) {
+                ForEach(0..<7,id:\.self) { i in
+                    Text(cal.veryShortWeekdaySymbols[(i+cal.firstWeekday-1)%7]).font(.bodyText(12,bold:true)).foregroundStyle(Color.muted)
+                }
+                ForEach(7..<(7+slots),id:\.self) { i in
+                    let d = first.daysLater(i-7)
+                    let active = d >= from && d <= through
+                    let endpoint = d == from || d == through
+                    Button { choose(d) } label: {
+                        Text(d.label("d")).font(.bodyText(14,bold:active))
+                            .frame(width:34,height:34)
+                            .foregroundStyle(endpoint ? Color.white : active ? Color.blueInk : Color.muted)
+                            .background(endpoint ? Color.action : Color.clear,in:Circle())
+                            .frame(maxWidth:.infinity)
+                            .background { if active { Rectangle().fill(Color.wash).padding(.leading,d == from ? 16 : 0).padding(.trailing,d == through ? 16 : 0) } }
+                    }.accessibilityLabel(d.label("EEEE d MMMM")).accessibilityAddTraits(active ? .isSelected : [])
                 }
             }
-        }.padding(12).surface()
+        }.padding(14).surface()
     }
 }

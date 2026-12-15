@@ -51,6 +51,7 @@ struct DetailScreen: View {
                         }.padding().surface()
                     }.disabled(model.isArchived)
                     TaskPlanning(item:item)
+                    TrackerTaskLink(taskId:id)
                     let children = model.state.children(id)
                     if !children.isEmpty {
                         Text("Steps · \(item.completed) of \(item.total)").sectionLabel()

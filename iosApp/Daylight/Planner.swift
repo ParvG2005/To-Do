@@ -71,6 +71,7 @@ enum Dates {
 }
 struct Recipe: Decodable, Identifiable { let id, name: String; let count: Int; var lastUsedAt: Int64?; var sections: [String]? }
 struct Suggestion: Decodable, Identifiable {
+    var trackerLink: TrackLink?
     let id, name, priority: String
     let tags, steps: [String]
     let listId: String?
@@ -94,6 +95,7 @@ struct DisplayOptions: Decodable {
     var appearance = "system", firstWeekday = 0, timeFormat = "system", lockDelay = 0
 }
 struct LibraryState: Decodable {
+    var tracking = TrackData()
     var dependencies = [TaskEdge]()
     var ranges = [SavedPeriod]()
     var memory = [Suggestion]()
@@ -114,17 +116,19 @@ struct LibraryState: Decodable {
     func roots(_ list: String?) -> [Item] { tasks.filter { $0.parentId == nil && $0.deletedAt == nil && $0.listId == list } }
 }
 enum Page: Hashable {
-    case notifications
+    case tracker(String), trackExcuses(String)
+    case notifications, healthAccess
     case folder(String), item(String), settings, trash, search, templates, archive, memory, capacity
 }
 enum Modal: Identifiable {
+    case trackStart, trackEdit(Tracker), trackLog(LogContext)
     case capture(String?, String?, Bool), folder(String?), schedule([String]), move([String]), tags([String])
     case deadline([String]), block(String,WorkBlock,String?), repeatTask(String), links(String,Bool)
     case postpone(PlanEvent), memory(Suggestion)
     case template(Recipe), pickTemplate, edit(Item)
     var id: String { String(describing: self) }
 }
-enum SectionTab: String, CaseIterable { case today = "Today", inbox = "Inbox", lists = "Lists", plan = "Plan" }
+enum SectionTab: String, CaseIterable { case today = "Today", inbox = "Inbox", lists = "Lists", plan = "Plan", track = "Track" }
 
 @Observable @MainActor final class Planner {
     let store: DaylightStore
@@ -144,6 +148,7 @@ enum SectionTab: String, CaseIterable { case today = "Today", inbox = "Inbox", l
     var selecting = false
     var lock = PrivateLock()
     var speech = CaptureSpeech()
+    let health = TrackHealth()
     private var toastTask: _Concurrency.Task<Void, Never>?
     struct Result: Decodable { let ok: Bool; let error, id: String? }
     init(path: String, clock: @escaping () -> Date = { .now }) {
@@ -192,6 +197,11 @@ enum SectionTab: String, CaseIterable { case today = "Today", inbox = "Inbox", l
             let result = try JSONDecoder().decode(Result.self, from: Data(response.utf8))
             guard result.ok else { error = result.error ?? "Unable to save changes."; return false }
             reload()
+            if op == "logEntry", let id = result.id,
+               let entry = state.tracking.entries.first(where:{ $0.id == id && $0.source == "manual" }),
+               let tracker = state.tracking.item(entry.trackerId),tracker.healthWrite {
+                _Concurrency.Task { await health.writeLatest(tracker,model:self,id:id) }
+            }
             reminders.requestRefresh()
             self.toast = toast
             toastTask?.cancel()

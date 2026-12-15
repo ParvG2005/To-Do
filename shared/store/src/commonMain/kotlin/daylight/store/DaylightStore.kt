@@ -5,6 +5,7 @@ import daylight.core.*
 import daylight.db.DaylightDatabase
 import daylight.db.Operation
 import kotlinx.datetime.LocalDate
+import kotlinx.datetime.daysUntil
 import kotlinx.coroutines.flow.*
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -26,7 +27,7 @@ class DaylightStore internal constructor(internal val db: DaylightDatabase, inte
             queries.compact(now - 90 * DAY)
             val rows = readRows()
             val state = State(rows)
-            val expired = state.tasks.values.filter { it.trashRoot && it.deletedAt!! <= now - 30 * DAY }.map { it.id } +
+            val expired = state.trackingTrash(now - 30 * DAY) + state.tasks.values.filter { it.trashRoot && it.deletedAt!! <= now - 30 * DAY }.map { it.id } +
                 state.lists.values.filter { it.deletedAt?.let { d -> d <= now - 30 * DAY } == true }.map { it.id }
             if (expired.isNotEmpty()) {
                 val editor = Editor(state, env, true)
@@ -37,6 +38,34 @@ class DaylightStore internal constructor(internal val db: DaylightDatabase, inte
     }
 
     fun setUnlocked(unlocked: Boolean) { this.unlocked.value = unlocked }
+
+    // Only identifiers and opted-in Health types are available to the background importer.
+    fun healthImports(): String = db.transactionWithResult {
+        val cursors = db.healthQueries.cursors().executeAsList().associate { it.trackerId to it.throughMillis }
+        val imports = State(readRows()).trackers.values.filter { it.healthRead && !it.archived && it.deletedAt == null }
+            .map { HealthImport(it.id, requireNotNull(it.starterKind), cursors[it.id]) }
+        codec.encodeToString(imports)
+    }
+
+    /** Same local occurrence identities as reminders. A future or unscheduled log is never a due dose. */
+    fun adherence(trackerId: String, start: String, end: String): String = db.transactionWithResult {
+        val state = State(readRows())
+        val tracker = state.trackers[trackerId]
+        val rule = tracker?.repeatRule
+        val first = LocalDate.parse(start)
+        val last = LocalDate.parse(end)
+        if (tracker == null || rule == null || tracker.starterKind != "medication" ||
+            tracker.isPrivate && !unlocked.value || tracker.deletedAt != null || first.daysUntil(last) !in 0..366)
+            return@transactionWithResult "[0,0]"
+        val takenId = tracker.fields.firstOrNull { it.role == "medicationTaken" }?.id
+        val recorded = state.trackEntries.values.filter { it.trackerId == trackerId &&
+            it.deletedAt == null && takenId != null && it.value(takenId) == "true" }.mapNotNull { it.sourceId }.toSet()
+        val zone = env.zone()
+        val now = env.now().toEpochMilliseconds()
+        val due = Recurrence.expand(tracker.id, rule, first.shift(-1), last.shift(1), zone)
+            .filter { it.start.localDate(zone) in first..last && it.start.moment(zone) <= now }
+        codec.encodeToString(listOf(due.count { it.id in recorded }, due.size))
+    }
 
     fun snapshot(): String = db.transactionWithResult {
         val history = queries.historyFlags(env.now().toEpochMilliseconds() - 30 * DAY).executeAsList()
@@ -81,6 +110,10 @@ class DaylightStore internal constructor(internal val db: DaylightDatabase, inte
                     val state = State(rows)
                     val editor = Editor(state, env, unlocked.value)
                     val id = editor.applyCommand(typed)
+                    if (typed is ImportHealth && typed.samples.isNotEmpty()) {
+                        db.healthQueries.record(typed.trackerId, env.now().toEpochMilliseconds())
+                    }
+                    if (typed is SaveTracker && !typed.tracker.healthRead) db.healthQueries.clear(typed.tracker.id)
                     commit(rows, state.records(), editor, json.getValue("op").jsonPrimitive.content)
                     id
                 }
@@ -116,6 +149,7 @@ class DaylightStore internal constructor(internal val db: DaylightDatabase, inte
 
     private fun write(key: String, value: String?) {
         if (value == null) queries.removeRecord(key) else queries.putRecord(key, value)
+        if (key.startsWith("tracker:") && value == null) db.healthQueries.clear(key.substringAfter(':'))
         if (key.startsWith("task:")) {
             val id = key.substringAfter(':')
             queries.deleteTags(id)

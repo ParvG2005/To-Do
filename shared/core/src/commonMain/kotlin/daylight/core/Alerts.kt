@@ -42,7 +42,7 @@ import kotlinx.serialization.Serializable
     val timedMin: Int? = 0, val dateTime: String? = "09:00",
     val blockMin: Int? = 0, val allDayTime: String? = "09:00", val urgent: Boolean = true,
     val quiet: Boolean = false, val quietFrom: String = "22:00", val quietTo: String = "07:00",
-    val banner: Boolean = true
+    val banner: Boolean = true, val recurringMin: Int? = 0
 ) {
     fun isQuiet(at: Long, zone: TimeZone): Boolean {
         if (!quiet) return false
@@ -58,15 +58,15 @@ import kotlinx.serialization.Serializable
     val timedMin: Int? = 0, val dateTime: String? = "09:00",
     val blockMin: Int? = 0, val allDayTime: String? = "09:00", val urgent: Boolean = true,
     val quiet: Boolean = false, val quietFrom: String = "22:00", val quietTo: String = "07:00",
-    val banner: Boolean = true
+    val banner: Boolean = true, val recurringMin: Int? = 0
 ) : Command {
     fun validated() : AlertDefaults {
-        for (v in listOfNotNull(timedMin, blockMin)) require(v in -525600..525600)
+        for (v in listOfNotNull(timedMin, blockMin, recurringMin)) require(v in -525600..525600)
         for (v in listOfNotNull(dateTime, allDayTime, quietFrom, quietTo)) {
             require(v.length == 5 && LocalTime.parse(v).hour in 0..23) { "Use HH:mm" }
         }
         require(!quiet || quietFrom != quietTo) { "Choose different quiet hours" }
-        return AlertDefaults(timedMin, dateTime, blockMin, allDayTime, urgent, quiet, quietFrom, quietTo, banner)
+        return AlertDefaults(timedMin, dateTime, blockMin, allDayTime, urgent, quiet, quietFrom, quietTo, banner, recurringMin)
     }
 }
 

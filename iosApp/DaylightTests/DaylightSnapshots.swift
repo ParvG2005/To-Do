@@ -8,6 +8,7 @@ import XCTest
 /// The first run without references still checks rendering, theme changes and fixture integrity.
 final class DaylightSnapshots: XCTestCase {
     private enum Scene: String, CaseIterable {
+        case track, newTracker, editTracker, fitness, logSleep, sleep, cycle, excuses, health
         case planDay, planWeek, planMonth, planCustom, memory, capacity, repeatEditor, scheduling
         case permissionPrimer, reminderSettings, alertCoverage, alertEditor
         case firstLaunch, today, inbox, bulk, lists, folder, detail, privateLock, search
@@ -20,6 +21,13 @@ final class DaylightSnapshots: XCTestCase {
         planner.path = []
         planner.tab = .today
         planner.toast = nil
+        if [.track,.newTracker,.editTracker,.fitness,.logSleep,.sleep,.cycle,.excuses,.health,.planDay,.planWeek,.planMonth,.planCustom,.memory].contains(scene) {
+            planner.reload()
+            planner.tab = scene == .memory ? .today : [.planDay,.planWeek,.planMonth,.planCustom].contains(scene) ? .plan : .track
+            if scene == .memory { planner.path = [.settings,.memory] }
+            if scene == .health { planner.path = [.settings,.healthAccess] }
+            return
+        }
         planner.state = LibraryState()
         planner.reminders.report = ReminderReport()
         planner.reminders.permission = .authorized
@@ -92,6 +100,19 @@ final class DaylightSnapshots: XCTestCase {
     @MainActor @ViewBuilder
     private func content(_ scene: Scene, model: Planner) -> some View {
         switch scene {
+        case .track: TrackScreen()
+        case .newTracker: TrackStart()
+        case .health: HealthAccessScreen()
+        case .editTracker, .logSleep, .sleep, .fitness, .cycle, .excuses:
+            let kind = scene == .cycle ? "period" : scene == .fitness ? "fitness" : "sleep"
+            if let t = model.state.tracking.active.first(where:{ $0.starterKind == kind }) {
+                switch scene {
+                case .editTracker: TrackEdit(original:t)
+                case .logSleep: TrackLog(context:LogContext(tracker:t,initialDate:model.now))
+                case .excuses: TrackExcuses(id:t.id)
+                default: TrackDetail(id:t.id)
+                }
+            }
         case .planDay: PlanScreen(period:.day)
         case .planWeek: PlanScreen(period:.week)
         case .planMonth: PlanScreen(period:.month)
@@ -125,12 +146,25 @@ final class DaylightSnapshots: XCTestCase {
     }
 
     @MainActor
-    func testPhaseOneScreens() throws {
+    func testDaylightScreens() throws {
         let date = try XCTUnwrap(Dates.format("yyyy-MM-dd HH:mm").date(from: "2026-12-15 10:00"))
         let workspace = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: workspace) }
         let model = Planner(path: workspace.appendingPathComponent("snapshots.sqlite").path, clock: { date })
+        let populated = Planner(path:workspace.appendingPathComponent("populated.sqlite").path,clock:{date})
+        populated.store.setUnlocked(unlocked:true)
+        populated.reload()
+        for kind in ["water","fitness","sleep","hobby","period","reading"] {
+            let t = try XCTUnwrap(populated.state.tracking.starters.first { $0.starterKind == kind })
+            XCTAssertTrue(populated.send("saveTracker",["tracker":t.payload]))
+        }
+        let water = try XCTUnwrap(populated.state.tracking.active.first { $0.starterKind == "water" })
+        XCTAssertTrue(populated.send("logEntry",["trackerId":water.id,"values":[["fieldId":"amount","value":"5"]]]))
+        for (title,time,minutes) in [("Results chart","10:00",60),("Lunch with Ana","13:00",30),("Draft slides","15:00",60)] {
+            XCTAssertTrue(populated.send("createTask",["title":title,"block":["date":"2026-12-15","time":time,"durationMin":minutes]]))
+        }
+        XCTAssertTrue(populated.send("createTask",["title":"Book room for review"]))
         let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
         let references = source.appendingPathComponent("__Snapshots__/DaylightSnapshots")
         let record = ProcessInfo.processInfo.environment["SNAPSHOT_TESTING_RECORD"] == "all"
@@ -138,6 +172,8 @@ final class DaylightSnapshots: XCTestCase {
         if record { try FileManager.default.createDirectory(at: references, withIntermediateDirectories: true) }
 
         for scene in Scene.allCases {
+            let liveScenes: Set<Scene> = [.track,.newTracker,.editTracker,.fitness,.logSleep,.sleep,.cycle,.excuses,.health,.planDay,.planWeek,.planMonth,.planCustom,.memory]
+            let model = liveScenes.contains(scene) ? populated : model
             fixture(model, scene: scene)
             var outputs = Set<Data>()
             for dark in [false, true] {
@@ -153,7 +189,7 @@ final class DaylightSnapshots: XCTestCase {
                         }
                         let view = content(scene, model: model)
                             .safeAreaInset(edge: .bottom, spacing: 0) {
-                                if ![Scene.capture, .newList, .editTask, .permissionPrimer, .alertEditor, .alertCoverage].contains(scene) { BottomBar() }
+                                if ![Scene.capture, .newList, .editTask, .newTracker, .editTracker, .logSleep, .permissionPrimer, .alertEditor, .alertCoverage].contains(scene) { BottomBar() }
                             }
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .background(Color.paper.ignoresSafeArea())
@@ -172,6 +208,9 @@ final class DaylightSnapshots: XCTestCase {
                         XCTAssertEqual(image.size, CGSize(width: 390, height: 844), name)
                         XCTAssertGreaterThan(png.count, 10_000, "Unexpectedly empty render: \(name)")
                         outputs.insert(png)
+                        if FileManager.default.fileExists(atPath:source.appendingPathComponent(".preview-renders").path), !large {
+                            try png.write(to:workspace.deletingLastPathComponent().appendingPathComponent("preview-" + name + ".png"))
+                        }
                         let baseline = references.appendingPathComponent("phase1.\(name).png")
                         if record {
                             try png.write(to: baseline, options: .atomic)

@@ -132,6 +132,30 @@ data class ForgetAll(val confirmed: Boolean) : Command
 @Serializable @SerialName("undo") data object Undo : Command
 @Serializable @SerialName("redo") data object Redo : Command
 
+@Serializable @SerialName("saveTracker")
+data class SaveTracker(val tracker: Tracker) : Command
+
+@Serializable @SerialName("deleteTracker")
+data class DeleteTracker(val id: String) : Command
+
+@Serializable @SerialName("logEntry")
+data class LogEntry(val trackerId: String, val values: List<TrackValue> = emptyList(), val id: String? = null, val at: Long? = null, val occurrenceId: String? = null, val alertId: String? = null, val quick: Boolean = false) : Command
+
+@Serializable @SerialName("deleteEntry")
+data class DeleteEntry(val id: String) : Command
+
+@Serializable @SerialName("linkTracker")
+data class LinkTracker(val taskId: String, val trackerId: String? = null, val values: List<TrackValue> = emptyList()) : Command
+
+@Serializable @SerialName("excuseDays")
+data class ExcuseDays(val start: String, val end: String, val trackerId: String? = null, val note: String = "") : Command
+
+@Serializable @SerialName("removeExcuse")
+data class RemoveExcuse(val id: String) : Command
+
+@Serializable @SerialName("importHealth")
+data class ImportHealth(val trackerId: String, val samples: List<HealthSample>) : Command
+
 fun Command.validate() {
     fun validName(name: String) = require(name.isNotBlank()) { "Enter a name" }
     fun validIds(ids: List<String>) = require(ids.isNotEmpty() && ids.all(String::isNotBlank) && ids.distinct() == ids) { "Select distinct tasks" }

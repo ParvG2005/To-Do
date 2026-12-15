@@ -194,6 +194,7 @@ struct CaptureSheet: View {
                 HStack {
                     Button { apply(preset) } label: {
                         HStack {
+                            if let link = preset.trackerLink, let t = model.state.tracking.item(link.trackerId), !t.isPrivate { Image(systemName:t.icon).accessibilityLabel(t.name) }
                             if preset.id == parsed.suggestions.first?.id { Image(systemName:"clock.arrow.circlepath") }
                             VStack(alignment:.leading,spacing:3) {
                                 Text(preset.name).font(.bodyText(16,bold:true))

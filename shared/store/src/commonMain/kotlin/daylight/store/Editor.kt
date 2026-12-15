@@ -16,6 +16,7 @@ internal class Editor(private val state: State, private val env: Environment, pr
     private val edges = state.edges
     private val series = SeriesChanges(state, env)
     private val now = env.now().toEpochMilliseconds()
+    private val tracking = TrackEditor(state, env, ::requireUnlocked)
     val purged = mutableSetOf<String>()
     var privateAccess = false
         private set
@@ -159,6 +160,7 @@ internal class Editor(private val state: State, private val env: Environment, pr
     }
 
     private fun restore(id: String) {
+        if (tracking.trash(id, false)) return
         val l = lists[id]
         val root = tasks[id]
         if (l != null) {
@@ -183,6 +185,7 @@ internal class Editor(private val state: State, private val env: Environment, pr
     }
 
     fun purge(id: String) {
+        if (tracking.trash(id, true)) { purged.add(id); return }
         val l = lists[id]
         val root = tasks[id]
         require(l?.deletedAt != null || root?.trashRoot == true) { "Item is not in trash" }
@@ -319,6 +322,8 @@ internal class Editor(private val state: State, private val env: Environment, pr
             }
             is EditList -> editList(c)
             is DeleteList -> deleteList(c.id)
+            is SaveTracker, is DeleteTracker, is LogEntry, is DeleteEntry, is LinkTracker, is ExcuseDays,
+            is RemoveExcuse, is ImportHealth -> result = tracking.apply(c)
             is Restore -> {
                 val tree = Tree(tasks)
                 (listOf(c.id) + c.moreIds).distinct()
@@ -326,6 +331,7 @@ internal class Editor(private val state: State, private val env: Environment, pr
             }
             is DeleteNow -> (listOf(c.id) + c.moreIds).distinct().sortedBy { it in lists }.forEach(::purge)
             is DeleteAll -> {
+                state.trackingTrash().forEach(::purge)
                 tasks.values.filter { it.trashRoot }.map { it.id }.forEach(::purge)
                 lists.values.filter { it.deletedAt != null }.map { it.id }.forEach(::purge)
             }
@@ -370,9 +376,14 @@ internal class Editor(private val state: State, private val env: Environment, pr
         when (c) {
             is CreateTask -> {
                 val captured = tasks.getValue(requireNotNull(result))
+                c.suggestionId?.let { chosen ->
+                    val link = state.memoryItems(env).firstOrNull { it.value.id == chosen }?.value?.trackerLink
+                    if (link != null) state.trackLinks[captured.id] = link.copy(taskId = captured.id)
+                }
                 state.learn(captured, c.suggestionId, env)
                 captured.parentId?.let { state.learn(tasks.getValue(it), null, env, true) }
             }
+            is LinkTracker -> state.learn(task(c.taskId), null, env, true)
             is EditTask -> state.learn(task(c.id), null, env, true)
             is SaveAlert -> state.learn(task(c.id), null, env, true)
             is DeleteAlert -> state.learn(task(c.id), null, env, true)
@@ -382,6 +393,7 @@ internal class Editor(private val state: State, private val env: Environment, pr
             is AddDependency -> state.learn(task(c.to), null, env, true)
             else -> Unit
         }
+        tracking.finish()
         return result
     }
 }

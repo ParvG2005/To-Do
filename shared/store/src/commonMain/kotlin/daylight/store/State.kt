@@ -18,6 +18,10 @@ internal class State(rows: Map<String, String>) {
     val exceptions = linkedMapOf<String, Occurrence>()
     val memory = linkedMapOf<String, MemoryRecord>()
     val forgotten = mutableSetOf<String>()
+    val trackers = linkedMapOf<String, Tracker>()
+    val trackEntries = linkedMapOf<String, TrackEntry>()
+    val trackLinks = linkedMapOf<String, TrackLink>()
+    val excuses = linkedMapOf<String, Excuse>()
     var preferences = Preferences()
     fun planner(env: Environment) = PlanningEngine(tasks, lists, edges.values, exceptions, env, preferences)
 
@@ -34,12 +38,20 @@ internal class State(rows: Map<String, String>) {
                 "occurrence" -> exceptions[id] = codec.decodeFromString(value)
                 "memory" -> memory[id] = codec.decodeFromString(value)
                 "forgotten" -> forgotten.add(id)
+                "tracker" -> trackers[id] = codec.decodeFromString(value)
+                "entry" -> trackEntries[id] = codec.decodeFromString(value)
+                "trackLink" -> trackLinks[id] = codec.decodeFromString(value)
+                "excuse" -> excuses[id] = codec.decodeFromString(value)
                 "settings" -> preferences = codec.decodeFromString(value)
             }
         }
     }
 
     fun records() = buildMap {
+        excuses.forEach { (id, value) -> put("excuse:$id", codec.encodeToString(value)) }
+        trackLinks.forEach { (id, value) -> put("trackLink:$id", codec.encodeToString(value)) }
+        trackEntries.forEach { (id, value) -> put("entry:$id", codec.encodeToString(value)) }
+        trackers.forEach { (id, value) -> put("tracker:$id", codec.encodeToString(value)) }
         tasks.forEach { (id, value) -> put("task:$id", codec.encodeToString(value)) }
         lists.forEach { (id, value) -> put("list:$id", codec.encodeToString(value)) }
         templates.forEach { (id, value) -> put("template:$id", codec.encodeToString(value)) }
@@ -53,7 +65,7 @@ internal class State(rows: Map<String, String>) {
     }
 
     fun availablePresets(): List<Preset> =
-        (builtInPresets + presets.values).associateBy { normalizedWords(it.name).joinToString(" ") }.values.filter {
+        (builtInPresets + presets.values).map { it.copy(trackerLink = safeLink(it.trackerLink)) }.associateBy { normalizedWords(it.name).joinToString(" ") }.values.filter {
             it.listId == null || lists[it.listId]?.let { l -> !l.archived && !l.isPrivate && l.deletedAt == null } == true
         }.sortedBy { it.name.lowercase() }
 
@@ -83,7 +95,8 @@ internal class State(rows: Map<String, String>) {
             availablePresets(), preferences, canUndo, canRedo, privateCount, unlocked,
             edges.values.filter { (it.from in visibleIds || it.to in visibleIds) &&
                 tasks[it.from]?.deletedAt == null && tasks[it.to]?.deletedAt == null },
-            ranges.values.filter { it.listId !in hidden }.sortedBy { it.order }, memoryItems(env).map { it.value }
+            ranges.values.filter { it.listId !in hidden }.sortedBy { it.order }, memoryItems(env).map { it.value },
+            tracking = trackingData(env, unlocked, visibleIds)
         )
     }
 }

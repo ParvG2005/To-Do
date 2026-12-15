@@ -1,0 +1,208 @@
+import Foundation
+import Testing
+import UserNotifications
+import class DaylightShared.AlertScheduler
+@testable import Daylight
+
+/// Exercises the actual Swift JSON bridge and SQLDelight store, without requesting device permissions.
+@MainActor
+struct TrackerBridgeTests {
+    private func withPlanner(_ test: (Planner) throws -> Void) throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let model = Planner(path: folder.appending(path: "trackers.sqlite").path)
+        try test(model)
+    }
+
+    private func starter(_ kind: String, _ model: Planner) throws -> Tracker {
+        try #require(model.state.tracking.starters.first { $0.starterKind == kind })
+    }
+
+    private func create(_ tracker: Tracker, _ model: Planner) throws -> Tracker {
+        let ids = Set(model.state.tracking.trackers.map(\.id))
+        try #require(model.send("saveTracker", ["tracker": tracker.payload]))
+        return try #require(model.state.tracking.trackers.first { !ids.contains($0.id) })
+    }
+
+    private func batch(_ engine: AlertScheduler, pending: [DeviceReminder] = []) throws -> ReminderReport {
+        let json = String(decoding: try JSONEncoder().encode(pending), as: UTF8.self)
+        let raw = engine.prepare(pendingJson: json, allowed: true)
+        let report = try JSONDecoder().decode(ReminderReport.self, from: Data(raw.utf8))
+        try #require(engine.acknowledge(revision: report.revision, failuresJson: "{}"))
+        return report
+    }
+
+    @Test func everyStarterAcceptsAWeekOfLogs() throws {
+        try withPlanner { model in
+            model.store.setUnlocked(unlocked: true)
+            model.reload()
+            let starters = model.state.tracking.starters
+            #expect(Set(starters.compactMap(\.starterKind)) == [
+                "hobby", "fitness", "period", "food", "water", "sleep", "mood",
+                "medication", "weight", "reading", "meditation", "spending"
+            ])
+            #expect(starters.count == 13)
+            for var template in starters {
+                if template.starterKind == nil {
+                    template.fields = [TrackField(id: "count", name: "Sessions", type: "count")]
+                }
+                if let book = template.fields.firstIndex(where: { $0.id == "book" }) {
+                    template.fields[book].options = [TrackOption(id: "book1", name: "Dune")]
+                }
+                let saved = try create(template, model)
+                let values = try saved.fields.filter { $0.required && !$0.hidden && $0.type != "derived" }.map { field in
+                    switch field.type {
+                    case "single", "multi":
+                        let first = try #require(field.options.first)
+                        return TrackValue(fieldId: field.id, choices: [first.id])
+                    case "time": return TrackValue(fieldId: field.id, value: field.id == "bed" ? "23:00" : "07:00")
+                    case "yesNo": return TrackValue(fieldId: field.id, value: "true")
+                    case "text": return TrackValue(fieldId: field.id, value: "Lunch")
+                    default: return TrackValue(fieldId: field.id, value: "3")
+                    }
+                }
+                for days in 0..<7 {
+                    let at = Int64(model.now.daysLater(-days).timeIntervalSince1970 * 1000)
+                    try #require(model.send("logEntry", ["trackerId": saved.id, "at": at, "values": values.map(\.payload)]))
+                }
+                let entries = model.state.tracking.logs(saved.id)
+                #expect(entries.count == 7)
+                #expect(Set(entries.map(\.day)).count == 7)
+                if saved.starterKind == "sleep" { #expect(entries.allSatisfy { $0.value("duration") == "480" }) }
+            }
+            #expect(model.state.tracking.active.count == 13)
+            #expect(model.state.tracking.entries.count == 91)
+        }
+    }
+
+    @Test func repeatedNotificationCompletesOnlyOneLinkedOccurrenceAndUndoRemovesLog() throws {
+        try withPlanner { model in
+            let fitness = try create(starter("fitness", model), model)
+            let date = Dates.day(model.now.daysLater(2))
+            let series = RepeatRule(startDate: date, times: ["07:00"], count: 3)
+            try #require(model.send("createTask", ["title": "Morning run", "repeatRule": series.payload,
+                "alerts": [TaskReminder(anchor: "occurrence").payload]]))
+            let item = try #require(model.state.visible.first)
+            let values = [TrackValue(fieldId: "workout", choices: ["run"]), TrackValue(fieldId: "duration", value: "32")]
+            try #require(model.send("linkTracker", ["taskId": item.id, "trackerId": fitness.id, "values": values.map(\.payload)]))
+            let engine = AlertScheduler(store: model.store)
+            let original = try batch(engine).add
+            #expect(original.count == 3)
+            let first = try #require(original.first)
+            let request = try first.request(timeSensitive: false)
+            let raw = try #require(request.content.userInfo["delivery"] as? String)
+            for _ in 0..<2 {
+                #expect(engine.respond(payload: raw, action: "complete", authenticated: false))
+            }
+            model.reload()
+            let logs = model.state.tracking.logs(fitness.id)
+            #expect(logs.count == 1)
+            #expect(logs.first?.source == "task")
+            #expect(logs.first?.sourceId == first.occurrenceId)
+            #expect(logs.first?.value("duration") == "32")
+            let changed = try batch(engine, pending: original)
+            #expect(changed.remove == [first.key])
+            #expect(changed.add.isEmpty)
+            try #require(model.send("undo"))
+            #expect(model.state.tracking.logs(fitness.id).isEmpty)
+            let restored = try batch(engine, pending: Array(original.dropFirst()))
+            #expect(restored.add.map(\.key) == [first.key])
+        }
+    }
+
+    @Test func gymSuggestionCarriesFitnessPrefillsInOneUndoableCommand() throws {
+        try withPlanner { model in
+            let fitness = try create(starter("fitness", model), model)
+            try #require(model.send("createList", ["name": "Health"]))
+            let folder = try #require(model.state.folders.first)
+            let values = [TrackValue(fieldId: "workout", choices: ["strength"]), TrackValue(fieldId: "duration", value: "60")]
+            for n in 1...3 {
+                let existing = Set(model.state.visible.map(\.id))
+                let block = WorkBlock(date: Dates.day(model.now.daysLater(n)), time: "07:00", durationMin: 60)
+                try #require(model.send("createTask", ["title": "Gym", "listId": folder.id, "block": block.payload]))
+                let task = try #require(model.state.visible.first { !existing.contains($0.id) })
+                try #require(model.send("linkTracker", ["taskId": task.id, "trackerId": fitness.id, "values": values.map(\.payload)]))
+            }
+            let setup = try #require(model.parse("gy", list: folder.id).suggestions.first)
+            #expect(setup.name == "Gym")
+            #expect(setup.listId == folder.id)
+            #expect(setup.trackerLink?.trackerId == fitness.id)
+            let block = try #require(setup.block)
+            #expect(block.time == "07:00")
+            #expect(block.durationMin == 60)
+            let existing = Set(model.state.visible.map(\.id))
+            try #require(model.send("createTask", ["title": setup.name, "listId": folder.id,
+                "block": block.payload, "suggestionId": setup.id]))
+            let created = try #require(model.state.visible.first { !existing.contains($0.id) })
+            let link = try #require(model.state.tracking.links.first { $0.taskId == created.id })
+            #expect(link.trackerId == fitness.id)
+            #expect(link.values.first { $0.fieldId == "workout" }?.choices == ["strength"])
+            try #require(model.send("undo"))
+            #expect(model.state.item(created.id) == nil)
+            #expect(!model.state.tracking.links.contains { $0.taskId == created.id })
+        }
+    }
+
+    @Test func privatePeriodIsRedactedAndNeverOffersQuickLog() throws {
+        try withPlanner { model in
+            model.store.setUnlocked(unlocked: true)
+            var period = try starter("period", model)
+            #expect(period.isPrivate)
+            period.name = "Personal cycle history"
+            period.repeatRule = RepeatRule(startDate: Dates.day(model.now.daysLater(1)), times: ["09:00"], count: 2)
+            let saved = try create(period, model)
+            let flow = TrackValue(fieldId: "flow", choices: ["medium"])
+            let note = TrackValue(fieldId: "note", value: "Confidential note")
+            try #require(model.send("logEntry", ["trackerId": saved.id, "values": [flow.payload, note.payload]]))
+            model.store.setUnlocked(unlocked: false)
+            model.reload()
+            #expect(model.state.tracking.item(saved.id)?.locked == true)
+            #expect(model.state.tracking.logs(saved.id).isEmpty)
+            #expect(!model.store.snapshot().contains(note.value))
+            let engine = AlertScheduler(store: model.store)
+            let report = try batch(engine)
+            let item = try #require(report.add.first)
+            let request = try item.request(timeSensitive: false)
+            #expect(request.content.title == "Daylight reminder")
+            #expect(request.content.categoryIdentifier == "dl.log")
+            let payload = try #require(request.content.userInfo["delivery"] as? String)
+            #expect(!payload.contains(period.name))
+            #expect(!payload.contains(note.value))
+            #expect(!model.send("logEntry", ["trackerId": saved.id, "occurrenceId": item.occurrenceId,
+                                             "alertId": item.alertId, "quick": true]))
+        }
+    }
+
+    @Test func taskAndTrackerDeliveriesShareOneRollingBudget() throws {
+        try withPlanner { model in
+            let start = Dates.day(model.now.daysLater(2))
+            let taskRule = RepeatRule(startDate: start, times: ["10:00"], count: 70)
+            try #require(model.send("createTask", ["title": "Daily walk", "repeatRule": taskRule.payload,
+                "alerts": [TaskReminder(anchor: "occurrence").payload]]))
+            let engine = AlertScheduler(store: model.store)
+            let initial = try batch(engine)
+            #expect(initial.add.count == 60)
+            var water = try starter("water", model)
+            water.repeatRule = RepeatRule(startDate: start, times: ["09:00"], count: 70)
+            let saved = try create(water, model)
+            let mixed = try batch(engine, pending: initial.add)
+            #expect(mixed.scheduled == 60)
+            #expect(mixed.coverage != nil)
+            #expect(Set(mixed.remove) == Set(initial.add.suffix(30).map(\.key)))
+            #expect(mixed.add.count == 30)
+            #expect(mixed.add.allSatisfy { $0.ownerId == saved.id && $0.category == "quickLog" })
+            let requests = Array(initial.add.prefix(30)) + mixed.add
+            #expect(Set(requests.map(\.key)).count == 60)
+            let stable = try batch(engine, pending: requests)
+            #expect(stable.add.isEmpty && stable.remove.isEmpty)
+            let first = try #require(mixed.add.first)
+            for _ in 0..<2 {
+                try #require(model.send("logEntry", ["trackerId": saved.id, "quick": true,
+                    "occurrenceId": first.occurrenceId, "alertId": first.alertId]))
+            }
+            #expect(model.state.tracking.logs(saved.id).count == 1)
+            #expect(model.state.tracking.logs(saved.id).first?.sourceId == first.occurrenceId + "/" + first.alertId)
+        }
+    }
+}

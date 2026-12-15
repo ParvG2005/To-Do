@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate or check the Phase 3 Kotlin command schema and held-out fixtures."""
+"""Generate or check the Phase 4 Kotlin command schema and held-out fixtures."""
 from argparse import ArgumentParser
 from collections import Counter
 from datetime import datetime
@@ -13,7 +13,7 @@ from jsonschema import Draft202012Validator, FormatChecker
 
 HERE = Path(__file__).resolve().parent
 COMMANDS = HERE.parent / "shared/core/src/commonMain/kotlin/daylight/core/Commands.kt"
-VERSION = 3
+VERSION = 4
 IRREVERSIBLE = {"deleteNow", "deleteAll", "forgetMemory", "forgetAll"}
 DESCRIPTIONS = {
     "createTask": "Create a task with optional steps. Omit the list for Inbox. Use a parent ID for a subtask.",
@@ -51,6 +51,14 @@ DESCRIPTIONS = {
     "deleteAlert": "Remove one identified alert and keep the task and its other alerts.",
     "setReady": "Enable or disable the alert when a blocked task is ready to start.",
     "alertDefaults": "Replace notification defaults for new items. Preserve unchanged preferences from context.",
+    "saveTracker": "Create a tracker or update one by ID. Keep existing field IDs when editing. System-managed history is omitted.",
+    "deleteTracker": "After confirmation, move one tracker with its entries to Recently Deleted.",
+    "logEntry": "Record tracker fields using an existing schema. Edit an entry by ID. Use quick only for eligible count or yes/no trackers.",
+    "deleteEntry": "After confirmation, move an individual tracker entry to Recently Deleted.",
+    "linkTracker": "Record the specified values when a task finishes. Omit trackerId to unlink it.",
+    "excuseDays": "Exclude a date interval from streak calculations for one tracker or all trackers.",
+    "removeExcuse": "Remove one excused date interval and recalculate affected streaks.",
+    "importHealth": "Import only exact samples already provided by an authorized device integration. Never fabricate health records.",
     "undo": "Undo the most recent reversible command.",
     "redo": "Reapply the most recently undone command.",
 }
@@ -110,6 +118,54 @@ ALERT = {
          "then": {"properties": {"daysBefore": {"const": 0}, "time": False}}},
     ],
 }
+def record(fields, required=()):
+    return {"type": "object", "additionalProperties": False, "properties": fields, "required": list(required)}
+
+
+def array(item, minimum=0):
+    return {"type": "array", "items": item, "minItems": minimum}
+
+
+BOOL = {"type": "boolean"}
+STR = {"type": "string"}
+MILLIS = {"type": "integer"}
+TRACK_VALUE = record({"fieldId": TEXT, "value": STR, "choices": array(TEXT)}, ["fieldId"])
+TRACK_VALUE["anyOf"] = [{"required": ["value"]}, {"required": ["choices"]}]
+TRACK_FIELD = record({
+    "id": TEXT, "name": TEXT,
+    "type": {"enum": ["number", "duration", "time", "yesNo", "count", "scale", "single", "multi", "text", "derived"]},
+    "required": BOOL, "unit": STR, "displayUnit": STR,
+    "options": array(record({"id": TEXT, "name": TEXT}, ["id", "name"])),
+    "hidden": BOOL, "role": {"enum": ["periodFlow", "medicationTaken", "scheduledTime"]},
+    "formula": {"enum": ["sum", "elapsed"]}, "inputs": {**array(TEXT, 2), "uniqueItems": True}, "defaultValue": STR,
+}, ["id", "name", "type"])
+TRACK_FIELD["if"] = {"properties": {"type": {"const": "derived"}}}
+TRACK_FIELD["then"] = {"required": ["formula", "inputs"]}
+TRACK_GOAL = record({
+    "period": {"enum": ["day", "week", "month", "custom"]}, "target": {"type": "number", "minimum": 0},
+    "fieldId": TEXT, "atMost": BOOL, "start": DAY, "end": DAY, "rangeId": TEXT,
+}, ["period", "target"])
+TRACK_GOAL["allOf"] = [
+    {"if": {"properties": {"period": {"const": "custom"}}},
+     "then": {"oneOf": [{"required": ["rangeId"]}, {"required": ["start", "end"]}]}},
+    {"if": {"properties": {"target": {"const": 0}}}, "then": {"required": ["atMost"], "properties": {"atMost": {"const": True}}}},
+]
+TRACKER = record({
+    "id": TEXT, "name": TEXT, "fields": array(TRACK_FIELD, 1),
+    "starterKind": {"enum": ["hobby", "fitness", "period", "food", "water", "sleep", "mood", "medication",
+                              "weight", "reading", "meditation", "spending"]},
+    "icon": TEXT, "color": {"enum": ["blue", "moss", "purple", "rose", "teal", "slate", "olive"]},
+    "isPrivate": BOOL, "checkIn": {"enum": ["auto", "pinned", "hidden"]},
+    "goal": TRACK_GOAL,
+    "repeatRule": {**REPEAT, "required": ["frequency", "startDate", "times"],
+                   "properties": {**REPEAT["properties"], "times": {**array(TIME, 1), "uniqueItems": True}}},
+    "alerts": array({**ALERT, "required": ["anchor"], "properties": {**ALERT["properties"], "anchor": {"const": "occurrence"}}}),
+    "healthRead": BOOL, "healthWrite": BOOL, "archived": BOOL, "order": {"type": "integer", "minimum": 0},
+}, ["name", "fields"])
+TRACKER["if"] = {"anyOf": [{"required": [k], "properties": {k: {"const": True}}} for k in ("healthRead", "healthWrite")]}
+TRACKER["then"] = {"required": ["starterKind"], "properties": {"starterKind": {"enum": ["fitness", "period", "water", "sleep"]}}}
+SAMPLE = record({"sampleId": TEXT, "start": MILLIS, "end": MILLIS, "value": TEXT, "own": BOOL},
+                ["sampleId", "start", "end", "value"])
 ENUMS = {
     "priority": ["none", "low", "medium", "high"],
     "timeFormat": ["system", "12", "24"],
@@ -120,6 +176,18 @@ ENUMS = {
 
 
 def prop(tool, key, kind):
+    if kind == "Tracker":
+        return TRACKER
+    if kind == "List<TrackValue>":
+        return array(TRACK_VALUE)
+    if kind == "List<HealthSample>":
+        return array(SAMPLE, 1)
+    if kind == "Long":
+        return MILLIS
+    if tool == "excuseDays" and key in {"start", "end"}:
+        return DAY
+    if tool == "excuseDays" and key == "note":
+        return STR
     if kind == "Alert":
         return ALERT
     if kind == "List<Alert>":
@@ -128,7 +196,7 @@ def prop(tool, key, kind):
             spec = {**spec, "required": ["anchor"], "properties": {**spec["properties"], "anchor": {"enum": ["block", "deadline", "occurrence"]}}}
         return {"type": "array", "items": spec, "uniqueItems": True}
     if tool == "alertDefaults":
-        if key in {"timedMin", "blockMin"}:
+        if key in {"timedMin", "blockMin", "recurringMin"}:
             return {"anyOf": [OFFSET, {"type": "null"}]}
         if key in {"dateTime", "allDayTime"}:
             return {"anyOf": [TIME, {"type": "null"}]}
@@ -224,6 +292,9 @@ def schema():
                 {"required": ["rollingDays"], "not": {"anyOf": [{"required": ["start"]}, {"required": ["end"]}]}},
                 {"required": ["start", "end"], "not": {"required": ["rollingDays"]}},
             ]
+        if name == "logEntry":
+            spec["dependentRequired"] = {"alertId": ["occurrenceId"], "occurrenceId": ["alertId"]}
+            spec["not"] = {"required": ["id", "occurrenceId"]}
         Draft202012Validator.check_schema(spec)
         tools.append({"name": name, "description": DESCRIPTIONS[name], "input_schema": spec})
     return {"version": VERSION, "tools": tools}
@@ -244,6 +315,11 @@ def validate_examples(path, validators, frozen, seen):
             context = row["context"]
             lists = {item["id"] for item in context["lists"]}
             tasks = {item["id"] for item in context["tasks"]}
+            trackers = {t["id"]: t for t in context.get("trackers", [])}
+            entries = {e["id"]: e["trackerId"] for e in context.get("entries", [])}
+            excuses = {e["id"] for e in context.get("excuses", [])}
+            if any(t.get("isPrivate") for t in trackers.values()):
+                raise ValueError("Private tracker in model context")
             alerts = {item["id"]: item["taskId"] for item in context.get("alerts", [])}
             memory = {item["id"] for item in context.get("memory", [])}
             ranges = {item["id"] for item in context.get("ranges", [])}
@@ -261,7 +337,10 @@ def validate_examples(path, validators, frozen, seen):
                            ranges if tool in {"saveRange", "deleteRange"} else
                            memory if tool in {"editMemory", "dismissSuggestion"} else
                            templates if tool in {"applyTemplate", "deleteTemplate", "renameTemplate"} else
-                           lists | tasks if tool == "restore" else tasks)
+                           set(trackers) if tool == "deleteTracker" else
+                           set(entries) if tool in {"logEntry", "deleteEntry"} else
+                           excuses if tool == "removeExcuse" else
+                           lists | tasks | set(trackers) | set(entries) if tool == "restore" else tasks)
                 for key, allowed in [("id", targets), ("parentId", tasks), ("listId", lists), ("from", tasks), ("to", tasks)]:
                     if key in args and args[key] not in allowed:
                         raise ValueError(f"{key} does not come from context")
@@ -271,6 +350,42 @@ def validate_examples(path, validators, frozen, seen):
                     raise ValueError("Unknown or repeated target in bulk operation")
                 if "from" in args and args["from"] == args["to"]:
                     raise ValueError("Self dependency")
+                if "taskId" in args and args["taskId"] not in tasks:
+                    raise ValueError("Unknown task link")
+                if "trackerId" in args and args["trackerId"] not in trackers:
+                    raise ValueError("Unknown tracker")
+                if tool == "logEntry" and "id" in args and entries.get(args["id"]) != args["trackerId"]:
+                    raise ValueError("Entry belongs to a different tracker")
+                if tool == "excuseDays" and args["end"] < args["start"]:
+                    raise ValueError("Invalid date interval")
+                if tool == "importHealth":
+                    available = context.get("authorizedSamples", [])
+                    if not trackers[args["trackerId"]].get("healthRead") or any(v not in available or v["start"] > v["end"] for v in args["samples"]):
+                        raise ValueError("Health samples must match authorized device input")
+                if tool in {"logEntry", "linkTracker"} and "trackerId" in args:
+                    tracker = trackers[args["trackerId"]]
+                    fields = {f["id"]: f for f in tracker.get("fields", [])}
+                    for value in args.get("values", []):
+                        field = fields[value["fieldId"]]
+                        options = {opt["id"] for opt in field.get("options", [])}
+                        if set(value.get("choices", [])) - options:
+                            raise ValueError("Unknown choice in tracker entry")
+                    if "occurrenceId" in args and not any(a["id"] == args["alertId"] for a in tracker.get("alerts", [])):
+                        raise ValueError("Unknown tracker alert")
+                if tool == "saveTracker":
+                    tracker = args["tracker"]
+                    if "id" in tracker and tracker["id"] not in trackers:
+                        raise ValueError("Unknown tracker ID")
+                    fields = {f["id"] for f in tracker["fields"]}
+                    if len(fields) != len(tracker["fields"]):
+                        raise ValueError("Repeated field ID")
+                    goal = tracker.get("goal", {})
+                    if "fieldId" in goal and goal["fieldId"] not in fields:
+                        raise ValueError("Unknown goal field")
+                    if "rangeId" in goal and goal["rangeId"] not in ranges:
+                        raise ValueError("Unknown custom range")
+                    if any(set(field.get("inputs", [])) - fields for field in tracker["fields"]):
+                        raise ValueError("Unknown derived target")
                 if tool == "deleteAlert" and alerts.get(args["alertId"]) != args["id"]:
                     raise ValueError("Unknown alert for this task")
                 if tool == "saveAlert":
@@ -286,7 +401,7 @@ def validate_examples(path, validators, frozen, seen):
                         ZoneInfo(alert["zone"])
                 if "suggestionId" in args and args["suggestionId"] not in memory:
                     raise ValueError("Unknown suggestion")
-                if "occurrenceId" in args and occurrences.get(args["occurrenceId"]) not in ([args["id"]] if "id" in args else args["ids"]):
+                if "occurrenceId" in args and tool != "logEntry" and occurrences.get(args["occurrenceId"]) not in ([args["id"]] if "id" in args else args["ids"]):
                     raise ValueError("Unknown occurrence for this task")
                 if tool in {"editBlock", "deleteBlock"}:
                     block = args["block"]["id"] if tool == "editBlock" else args["blockId"]

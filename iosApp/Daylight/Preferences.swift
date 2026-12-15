@@ -29,6 +29,9 @@ struct PreferencesScreen: View {
                     menu("Private lock delay", "lockDelay", options.lockDelay,
                          [(0, "Immediately"), (60, "1 minute"), (300, "5 minutes")])
                 }
+                group("Health") {
+                    Button { model.path.append(.healthAccess) } label: { row("Apple Health", "") }
+                }
                 group("Data") {
                     Button { model.path.append(.trash) } label: {
                         row("Recently Deleted", trashSummary)
@@ -57,8 +60,10 @@ struct PreferencesScreen: View {
     private var trashSummary: String {
         let count = model.state.lists.filter { $0.deletedAt != nil }.count +
             model.state.tasks.filter(\.trashRoot).count
-        return count == 1 ? String(localized: "1 item · kept 30 days") :
-            String(localized: "\(count) items · kept 30 days")
+        let countWithTrackers = count + model.state.tracking.trackers.filter { $0.deletedAt != nil }.count +
+            model.state.tracking.entries.filter { $0.deletedAt != nil && model.state.tracking.item($0.trackerId)?.deletedAt == nil }.count
+        return countWithTrackers == 1 ? String(localized: "1 item · kept 30 days") :
+            String(localized: "\(countWithTrackers) items · kept 30 days")
     }
 
     @ViewBuilder
@@ -111,6 +116,7 @@ private struct DeletedRecord: Identifiable {
     let locked: Bool
     let count: Int
     let deleted: Date
+    var trackerKind: String?
 
     func daysLeft(now: Date) -> Int {
         max(0, min(30, Int(ceil(30 - now.timeIntervalSince(deleted) / 86_400))))
@@ -118,6 +124,7 @@ private struct DeletedRecord: Identifiable {
 
     var subtitle: String {
         let date = deleted.formatted(.dateTime.day().month(.abbreviated))
+        if let trackerKind { return trackerKind + " · " + date }
         if isList {
             return count == 1 ? String(localized: "List · 1 task · deleted \(date)") :
                 String(localized: "List · \(count) tasks · deleted \(date)")
@@ -153,7 +160,15 @@ struct TrashScreen: View {
                                  locked: state.folder(task.listId)?.isPrivate == true && !state.unlocked,
                                  count: stepCounts[task.id] ?? 0, deleted: Date(timeIntervalSince1970: Double(at) / 1000))
         }
-        return (lists + items).sorted { $0.deleted > $1.deleted }
+        let trackers = state.tracking.trackers.compactMap { t -> DeletedRecord? in
+            guard let at = t.deletedAt else { return nil }
+            return DeletedRecord(id:t.id,name:t.name,isList:false,locked:t.locked,count:0,deleted:Date(timeIntervalSince1970:Double(at)/1000),trackerKind:"Tracker")
+        }
+        let logs = state.tracking.entries.compactMap { e -> DeletedRecord? in
+            guard let at = e.deletedAt, let t = state.tracking.item(e.trackerId),t.deletedAt == nil else { return nil }
+            return DeletedRecord(id:e.id,name:t.name + " · " + t.summary(e.values),isList:false,locked:t.locked,count:0,deleted:Date(timeIntervalSince1970:Double(at)/1000),trackerKind:"Entry")
+        }
+        return (lists + items + trackers + logs).sorted { $0.deleted > $1.deleted }
     }
 
     var body: some View {

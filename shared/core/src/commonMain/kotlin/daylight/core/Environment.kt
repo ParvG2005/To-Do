@@ -6,7 +6,8 @@ import kotlinx.datetime.*
 class Environment(
     val now: () -> Instant = { Clock.System.now() },
     val zone: () -> TimeZone = { TimeZone.currentSystemDefault() },
-    val dateAt: (Instant, TimeZone) -> LocalDate = { instant, zone -> instant.toLocalDateTime(zone).date }
+    val dateAt: (Instant, TimeZone) -> LocalDate = { instant, zone -> instant.toLocalDateTime(zone).date },
+    val systemFirstWeekday: () -> Int = { 2 }
 ) {
     fun today() = dateAt(now(), zone())
 }

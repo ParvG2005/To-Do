@@ -5,6 +5,22 @@ import daylight.db.DaylightDatabase
 import kotlin.test.*
 
 class MigrationTest {
+    @Test fun upgradeFromThreeKeepsAlertsAndSupportsHealthCursors() {
+        val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
+        try {
+            driver.execute(null, "CREATE TABLE entity (key TEXT NOT NULL PRIMARY KEY, payload TEXT NOT NULL)", 0)
+            DaylightDatabase.Schema.migrate(driver, 1, 3)
+            val db = DaylightDatabase(driver)
+            db.notificationsQueries.store("alerts", "existing")
+            db.recordsQueries.putRecord("task:one", "existing")
+            DaylightDatabase.Schema.migrate(driver, 3, 4)
+            assertEquals("existing", db.notificationsQueries.load("alerts").executeAsOne())
+            assertEquals("existing", db.recordsQueries.allRecords().executeAsOne().payload)
+            db.healthQueries.record("tracker", 123L)
+            assertEquals(123L, db.healthQueries.cursors().executeAsOne().throughMillis)
+        } finally { driver.close() }
+    }
+
     @Test fun originalDatabaseCanBeUpgraded() {
         val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
         try {

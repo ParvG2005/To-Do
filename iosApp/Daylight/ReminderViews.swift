@@ -108,16 +108,18 @@ struct NotificationSettings: View {
                 status
                 if let headline = service.report.coverageLabel {
                     CoverageCard(title: headline, message: service.report.beyond.isEmpty ? "Open Daylight regularly to refresh." :
-                        "\(service.report.beyond.count) tasks have alerts after this date. Open Daylight regularly to refresh.") {
+                        (service.report.beyond.count == 1 ? "One item has" : "\(service.report.beyond.count) items have") + " alerts after this date. Open Daylight regularly to refresh.") {
                         if !service.report.beyond.isEmpty {
-                            Button { showBeyond.toggle() } label: { Label("View tasks", systemImage: "chevron.right").font(.bodyText(14, bold: true)) }
+                            Button { showBeyond.toggle() } label: { Label("View items", systemImage: "chevron.right").font(.bodyText(14, bold: true)) }
                             if showBeyond {
                                 ForEach(service.report.beyond.keys.sorted(), id: \.self) { id in
                                     if let item = model.state.item(id) {
                                         Button(item.title) { model.path.append(.item(id)) }.frame(minHeight: 44)
+                                    } else if let tracker = model.state.tracking.item(id), !tracker.locked {
+                                        Button(tracker.name) { model.path.append(.tracker(id)) }.frame(minHeight:44)
                                     }
                                 }
-                                if !model.state.unlocked && service.report.beyond.keys.contains(where: { model.state.item($0) == nil }) {
+                                if !model.state.unlocked && service.report.beyond.keys.contains(where: { model.state.item($0) == nil && model.state.tracking.item($0)?.locked != false }) {
                                     Button("Unlock Private") { Task { await model.unlock() } }.frame(minHeight: 44)
                                 }
                             }
@@ -132,6 +134,8 @@ struct NotificationSettings: View {
                     offset("Work block", \.blockMin, "At start")
                     Divider()
                     day("All-day work block", \.allDayTime)
+                    Divider()
+                    offset("Recurring time of day", \.recurringMin, "At time")
                 }
                 group("Quiet hours", footer: "Deadline alerts still break through when Time Sensitive is allowed.") {
                     Toggle("Quiet hours", isOn: binding(\.quiet)).frame(minHeight: 48)

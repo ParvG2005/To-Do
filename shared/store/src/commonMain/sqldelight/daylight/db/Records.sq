@@ -27,7 +27,7 @@ SELECT * FROM entity ORDER BY rowid;
 
 -- Quick capture runs on each keystroke and must never load task notes or histories.
 presetInputs:
-SELECT * FROM entity WHERE key GLOB 'preset:*' OR key GLOB 'list:*' OR key GLOB 'memory:*' OR key GLOB 'forgotten:*';
+SELECT * FROM entity WHERE key GLOB 'preset:*' OR key GLOB 'list:*' OR key GLOB 'memory:*' OR key GLOB 'forgotten:*' OR key GLOB 'tracker:*';
 
 historyFlags:
 SELECT undone FROM operation WHERE created > ? ORDER BY seq DESC LIMIT 100;

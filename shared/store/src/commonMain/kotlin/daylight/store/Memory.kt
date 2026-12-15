@@ -10,6 +10,7 @@ internal fun State.setup(task: Task): Preset {
         tasks[link.from]?.takeIf { it.deletedAt == null && lists[it.listId]?.isPrivate != true }?.title
     }
     return Preset(
+        trackerLink = safeLink(trackLinks[task.id]),
         id = "pattern/" + keyFor(task.title), name = task.title, listId = task.listId,
         tags = task.tags, priority = task.priority, steps = steps, source = "pattern",
         durationMin = block?.durationMin, timeOfDay = block?.time ?: task.deadline?.time,
@@ -28,7 +29,7 @@ internal fun State.memoryItems(env: Environment): List<MemoryRecord> {
         if (v.id in forgotten) return@mapNotNull null
         if (v.listId?.let { lists[it]?.isPrivate } == true) return@mapNotNull null
         val fallback = if (validList(v.listId)) v.listId else record.samples.map { it.setup.listId }.filter(::validList).mode()
-        record.copy(value = v.copy(listId = fallback).prepared(env))
+        record.copy(value = v.copy(listId = fallback, trackerLink = safeLink(v.trackerLink)).prepared(env))
     }.sortedBy { it.value.name.lowercase() }
 }
 

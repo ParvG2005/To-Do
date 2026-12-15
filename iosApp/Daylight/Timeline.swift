@@ -20,6 +20,7 @@ struct DayContent: View {
                     .frame(maxWidth:.infinity,alignment:.leading).padding().surface()
             }.foregroundStyle(Color.muted)
         }
+        if today { TrackerCheckIns() }
         if !timed.isEmpty || !today {
             Timeline(day:day,events:timed)
         }

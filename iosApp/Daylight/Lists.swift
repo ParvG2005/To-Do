@@ -93,6 +93,7 @@ struct ArchiveScreen: View {
         ScrollView {
             VStack(alignment:.leading,spacing:20) {
                 PageHeader(back:"Lists",title:"Archived")
+                TrackerArchive()
                 if folders.isEmpty { Text("No archived lists.").foregroundStyle(Color.muted) }
                 VStack(spacing:0) {
                     ForEach(folders) { folder in FolderRow(folder:folder) }

@@ -36,6 +36,7 @@ struct RootScreen: View {
                 switch model.tab {
                 case .today: TodayScreen()
                 case .plan: PlanScreen()
+                case .track: TrackScreen()
                 case .inbox: InboxScreen()
                 case .lists: FoldersScreen()
                 }
@@ -48,10 +49,13 @@ struct RootScreen: View {
                     case .item(let id): DetailScreen(id:id)
                     case .settings: PreferencesScreen()
                     case .notifications: NotificationSettings()
+                    case .healthAccess: HealthAccessScreen()
                     case .memory: MemoryScreen()
                     case .capacity: CapacityScreen()
                     case .trash: TrashScreen()
                     case .archive: ArchiveScreen()
+                    case .tracker(let id): TrackDetail(id:id)
+                    case .trackExcuses(let id): TrackExcuses(id:id)
                     case .templates: TemplatesScreen()
                     case .search: SearchScreen()
                     }
@@ -75,6 +79,9 @@ struct RootScreen: View {
                 case let .links(id,prerequisites): LinkEditor(id:id,prerequisites:prerequisites)
                 case .postpone(let event): PostponeEditor(event:event)
                 case .memory(let setup): MemoryEditor(setup:setup)
+                case .trackStart: TrackStart()
+                case .trackEdit(let t): TrackEdit(original:t)
+                case .trackLog(let config): TrackLog(context:config)
                 default: ActionSheetContent(modal:modal)
                 }
             }.font(.bodyText()).foregroundStyle(Color.ink).tint(.blueInk)
@@ -103,6 +110,7 @@ struct RootScreen: View {
         .onReceive(NotificationCenter.default.publisher(for:UIApplication.significantTimeChangeNotification)) { _ in model.reload(); model.reminders.requestRefresh() }
         .onReceive(NotificationCenter.default.publisher(for:.NSSystemTimeZoneDidChange)) { _ in model.reminders.requestRefresh() }
         .task { await model.listen() }
+        .task(id:phase) { if phase == .active { await model.health.refresh(model) } }
         .task { while !Task.isCancelled {
             do { try await Task.sleep(for:.seconds(30)) } catch { break }
             if phase == .active { model.reload() }
@@ -153,7 +161,7 @@ struct BottomBar: View {
                             model.path = []; model.tab = tab; model.deselect()
                         } label: {
                             VStack(spacing:4) {
-                                Image(systemName:tab == .today ? "calendar" : tab == .inbox ? "tray" : tab == .plan ? "calendar.day.timeline.left" : "checklist").font(.system(size:18))
+                                Image(systemName:tab == .track ? "chart.line.uptrend.xyaxis" : tab == .today ? "calendar" : tab == .inbox ? "tray" : tab == .plan ? "calendar.day.timeline.left" : "checklist").font(.system(size:18))
                                 Text(tab.rawValue).font(.bodyText(11,bold:true))
                             }.frame(minWidth:56,minHeight:48).background(active ? Color.wash : Color.clear,in:RoundedRectangle(cornerRadius:12))
                                 .foregroundStyle(active ? Color.blueInk : Color.muted).frame(maxWidth:.infinity).contentShape(Rectangle())
@@ -170,7 +178,7 @@ struct BottomBar: View {
     }
     var showTabs: Bool {
         switch model.path.last {
-        case .notifications, .settings, .trash, .archive, .item, .capacity, .memory: false
+        case .notifications, .healthAccess, .settings, .trash, .archive, .item, .capacity, .memory: false
         default: true
         }
     }

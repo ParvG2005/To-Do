@@ -24,9 +24,9 @@ struct LoadChart: View {
                             GeometryReader { geo in
                                 let unit = geo.size.width / maximum
                                 ZStack(alignment:.leading) {
-                                    Capsule().fill(Color.tray)
-                                    Capsule().fill(over ? Color.signal : Color.action).frame(width:unit*CGFloat(day.minutes))
-                                    Capsule().fill(Color.action).frame(width:unit*CGFloat(min(day.capacity,day.minutes)))
+                                    Capsule().fill(Color.tray).frame(height:7)
+                                    Capsule().fill(over ? Color.signal : Color.action).frame(width:unit*CGFloat(day.minutes),height:7)
+                                    Capsule().fill(Color.action).frame(width:unit*CGFloat(min(day.capacity,day.minutes)),height:7)
                                     Rectangle().fill(Color.muted).frame(width:1,height:20).offset(x:unit*CGFloat(day.capacity))
                                 }.frame(height:9)
                             }.frame(height:10)
@@ -104,7 +104,7 @@ struct MonthGrid: View {
         }
         LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:0),count:7),spacing:0) {
             ForEach(0..<7,id:\.self) { n in
-                Text(cal.shortWeekdaySymbols[(cal.firstWeekday-1+n)%7]).font(.bodyText(12,bold:true)).frame(maxWidth:.infinity,minHeight:32).background(Color.tray)
+                Text(cal.shortWeekdaySymbols[(cal.firstWeekday-1+n)%7]).font(.bodyText(12,bold:true)).frame(maxWidth:.infinity,minHeight:32).background { Rectangle().fill(Color.tray) }
             }
             ForEach(7..<(7+offset),id:\.self) { _ in Color.clear.frame(height:65) }
             ForEach(report.days) { day in

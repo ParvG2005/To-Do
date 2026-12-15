@@ -1,0 +1,4 @@
+CREATE TABLE health_import (
+    trackerId TEXT NOT NULL PRIMARY KEY,
+    throughMillis INTEGER NOT NULL
+);

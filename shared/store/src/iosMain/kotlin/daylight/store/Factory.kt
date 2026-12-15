@@ -2,6 +2,8 @@ package daylight.store
 
 import app.cash.sqldelight.driver.native.NativeSqliteDriver
 import daylight.db.DaylightDatabase
+import daylight.core.Environment
+import platform.Foundation.NSCalendar
 
 /** The caller supplies the full database path in its App Group container. */
 fun openStore(path: String): DaylightStore {
@@ -15,5 +17,5 @@ fun openStore(path: String): DaylightStore {
             )
         }
     )
-    return DaylightStore(DaylightDatabase(driver))
+    return DaylightStore(DaylightDatabase(driver), Environment(systemFirstWeekday = { NSCalendar.currentCalendar.firstWeekday.toInt() }))
 }

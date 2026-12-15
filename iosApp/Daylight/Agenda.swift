@@ -29,7 +29,7 @@ struct TodayScreen: View {
                 }
                 if let day { DayContent(day:day,today:true) }
                 UnscheduledTray(ids:report.unscheduled)
-                if day?.events.isEmpty != false && late.isEmpty && (day?.privateCount ?? 0) == 0 && report.unscheduled.isEmpty {
+                if day?.events.isEmpty != false && late.isEmpty && (day?.privateCount ?? 0) == 0 && report.unscheduled.isEmpty && !model.state.tracking.progress.contains(where:{ $0.due }) {
                     VStack(spacing:16) {
                         Image(systemName:"sunrise").font(.system(size:32)).foregroundStyle(Color.blueInk).frame(width:64,height:64).background(Color.wash,in:Circle())
                         Text("A clear day").font(.head(24))

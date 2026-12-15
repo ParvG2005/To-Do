@@ -68,7 +68,7 @@ private fun State.taskDeliveries(env: Environment, ledger: AlertLedger): AlertWo
     val readyTasks = readyTasks(env)
     val deliveries = mutableListOf<Delivery>()
     val bySeries = mutableMapOf<String, MutableList<Task>>()
-    val trackers = trackerDeliveries(now, zone)
+    val trackers = trackerDeliveries(now, zone, env.systemFirstWeekday())
     var hasAlerts = trackers.isNotEmpty()
     fun emit(task: Task, alert: Alert, occurrence: Occurrence? = null) {
         val reference = when (alert.anchor) {
@@ -151,8 +151,6 @@ private fun State.taskDeliveries(env: Environment, ledger: AlertLedger): AlertWo
     return AlertWork(ledger.revision, deliveries, readyTasks.values.count { it.blockedBy.isNotEmpty() }, defaults.banner, hasAlerts)
 }
 
-// TRACKER_HOOK — tracker reminders enter this same queue.
-private fun State.trackerDeliveries(now: Instant, zone: TimeZone): List<Delivery> = emptyList()
 
 internal fun DaylightStore.currentWork(): AlertWork = db.transactionWithResult {
     State(readRows()).taskDeliveries(env, ledger())
@@ -193,7 +191,7 @@ internal fun DaylightStore.performAlertAction(request: Delivery, action: String,
         val task = state.tasks[request.ownerId]
         if (request.category == "task") {
             if (!state.canAct(request, env)) return@transactionWithResult false
-        } else if (state.trackerDeliveries(env.now(), env.zone()).none { it.key == request.key }) return@transactionWithResult false
+        } else if (state.trackerDeliveries(env.now(), env.zone(), env.systemFirstWeekday()).none { it.key == request.key }) return@transactionWithResult false
         when (action) {
             "complete" -> {
                 if (task == null || request.category != "task") return@transactionWithResult false

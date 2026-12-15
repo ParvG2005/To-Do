@@ -38,11 +38,12 @@ extension String {
     }
 }
 struct DefaultReminders: Codable {
+    var recurringMin: Int? = 0
     var timedMin: Int? = 0, dateTime: String? = "09:00", blockMin: Int? = 0, allDayTime: String? = "09:00"
     var urgent = true, quiet = false, quietFrom = "22:00", quietTo = "07:00", banner = true
     var command: [String: Any] {
         var result = payload
-        for key in ["timedMin", "dateTime", "blockMin", "allDayTime"] where result[key] == nil {
+        for key in ["recurringMin", "timedMin", "dateTime", "blockMin", "allDayTime"] where result[key] == nil {
             result[key] = NSNull()
         }
         return result
@@ -114,6 +115,7 @@ struct ReminderReport: Decodable {
             let completion = RefreshCompletion(task)
             let worker = _Concurrency.Task { @MainActor in
                 guard let self else { completion.finish(false); return }
+                if let planner = self.model { await planner.health.refresh(planner) }
                 await self.refresh()
                 completion.finish(!_Concurrency.Task.isCancelled && self.failed.isEmpty)
             }
@@ -254,9 +256,4 @@ private final class RefreshCompletion: @unchecked Sendable {
             task = nil
         }
     }
-}
-
-// TRACKER_HOOK — replaced by the tracker entry presenter when trackers ship.
-extension Planner {
-    func openReminderLog(ownerId: String, occurrenceId: String, alertId: String, quick: Bool) {}
 }

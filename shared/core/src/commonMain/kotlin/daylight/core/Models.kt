@@ -72,14 +72,16 @@ data class Deadline(
     val repeatRule: RepeatRule? = null, val prerequisites: List<String> = emptyList(),
     val seen: Int = 0, val accepted: Int = 0, val dismissed: Int = 0, val pinned: Boolean = false,
     val muted: Boolean = false, val lastUsedAt: Long? = null, val block: WorkBlock? = null, val deadline: Deadline? = null,
-    val alerts: List<Alert> = emptyList()
+    val alerts: List<Alert> = emptyList(),
+    val trackerLink: TrackLink? = null
 )
 
 @Serializable data class Snapshot(
     val lists: List<TaskList>, val tasks: List<Task>, val templates: List<TemplateSummary>,
     val presets: List<Preset>, val settings: Preferences, val canUndo: Boolean, val canRedo: Boolean,
     val privateCount: Int, val unlocked: Boolean, val dependencies: List<Dependency>,
-    val ranges: List<SavedRange> = emptyList(), val memory: List<Preset> = emptyList()
+    val ranges: List<SavedRange> = emptyList(), val memory: List<Preset> = emptyList(),
+    val tracking: TrackData? = null
 )
 
 val builtInPresets = listOf(
