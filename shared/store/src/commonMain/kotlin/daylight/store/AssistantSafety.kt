@@ -116,7 +116,7 @@ internal fun AssistantContext.excludedTaskIds(): Set<String> {
     val suffix = request.drop(clause.range.last + 1)
     // "Skip" and "leave out" can request an occurrence change. Only treat
     // them as exceptions when a separate action or bulk scope precedes them.
-    val marker = words(clause.value)
+    val marker = words(clause.value).replace(exceptionFiller, "")
     if (marker == "skip" || marker == "leave out") {
         val action = Regex("""\b(delete|remove|trash|clear|complete|check off|move|tag|schedule|pause|all|each|every|everything)\b""")
         if (!action.containsMatchIn(words(head))) return emptySet()

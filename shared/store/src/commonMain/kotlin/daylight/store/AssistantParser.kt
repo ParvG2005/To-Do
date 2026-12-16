@@ -24,7 +24,9 @@ private val targetExclusion = pattern("""\b(?:not|except(?: for)?|exept|exepct|e
 
 // Only interpret "skip" as an exception after an action. It may instead be the
 // main verb of an occurrence request, including "For every series, skip the next occurrence".
-private val exceptionClause = pattern("""[,.;]\s*(?:skip(?! the next occurrence)|leave|keep)\b""")
+// A correction can open with a filler word: "…and the gifts. Actually keep laundry".
+internal val exceptionFiller = Regex("""^(?:actually|wait|oh|no|sorry|hmm|scratch that|on second thought) """)
+private val exceptionClause = pattern("""[,.;!]\s*(?:(?:actually|wait|oh|no|sorry|hmm|scratch that|on second thought)[,!]?\s+)?(?:skip(?! the next occurrence)|leave|keep)\b""")
 internal fun taskException(text: String): MatchResult? =
     listOfNotNull(targetExclusion.find(text), exceptionClause.find(text)).minByOrNull { it.range.first }
 
