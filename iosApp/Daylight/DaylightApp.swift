@@ -42,6 +42,7 @@ struct RootScreen: View {
     @Environment(Planner.self) var model
     @Environment(\.scenePhase) var phase
     @State private var barHeight: CGFloat = 130
+    @State private var captureDock: CGRect?
     var body: some View {
         @Bindable var model = model
         NavigationStack(path:$model.path) {
@@ -81,9 +82,9 @@ struct RootScreen: View {
         }
         .statusBarBackdrop()
         .safeAreaInset(edge:.bottom, spacing:0) {
-            BottomBar().onGeometryChange(for: CGFloat.self) { $0.size.height } action: { barHeight = $0 }
+            BottomBar(dock: $captureDock).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { barHeight = $0 }
         }
-        .modifier(AssistantSurface(barHeight: barHeight))
+        .modifier(AssistantSurface(barHeight: barHeight, dock: captureDock))
         .frame(maxWidth:760).frame(maxWidth:.infinity)
         .background(Color.paper.ignoresSafeArea())
         .font(.bodyText()).foregroundStyle(Color.ink).tint(.blueInk)
@@ -158,12 +159,31 @@ struct HistoryButtons: View {
         Button { model.send("redo") } label: { Label("Redo",systemImage:"arrow.uturn.forward") }.disabled(!model.state.canRedo)
     }
 }
+/// Reports the capture control's frame in the bottom bar; nil once it leaves the bar.
+private struct Docking: ViewModifier {
+    static let space = "BottomBar"
+    @Binding var dock: CGRect?
+    func body(content: Content) -> some View {
+        content.onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)) } action: { dock = $0 }
+            .onDisappear { dock = nil }
+    }
+}
+
 struct BottomBar: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(Planner.self) var model
     /// The bar sits in the root's bottom safe-area inset, so the keyboard would lift it over the content
     /// (Search results). While Search's field has the keyboard up, the tabs step aside.
     @State private var keyboardUp = false
+    /// The capture control's frame in this bar, so the resting Assistant orb can dock beside it.
+    var dock: Binding<CGRect?> = .constant(nil)
+    @AppStorage("assistant.orb.hidden") private var orbHidden = false
+    @AppStorage("assistant.orb.x") private var orbX = 1.0
+    @AppStorage("assistant.orb.y") private var orbY = 1.0
+    /// Trailing room for a docked orb, so it never covers the pill, the mic or the rows above.
+    var trailing: CGFloat {
+        AssistantSurface.isDocked(x:orbX,y:orbY) && AssistantSurface.shows(model,hidden:orbHidden) ? AssistantSurface.dockInset : 20
+    }
     var body: some View {
         VStack(spacing:0) {
             if let toast = model.toast, model.state.canUndo {
@@ -182,8 +202,8 @@ struct BottomBar: View {
                     Button { model.capture() } label: {
                         Label("Capture",systemImage:"plus").font(.bodyText(16,bold:true)).foregroundStyle(.white)
                             .padding(.horizontal,24).frame(minHeight:50).background(Color.action,in:Capsule())
-                    }.accessibilityIdentifier("Capture")
-                }.padding(.horizontal,20).padding(.vertical,14)
+                    }.accessibilityIdentifier("Capture").modifier(Docking(dock:dock))
+                }.padding(.leading,20).padding(.trailing,trailing).padding(.vertical,14)
             }
             else if showCapture {
                 HStack {
@@ -194,7 +214,8 @@ struct BottomBar: View {
                         Button { model.capture(mic:true) } label: { Image(systemName:"mic").frame(width:44,height:48) }.foregroundStyle(Color.blueInk).accessibilityLabel("Dictate task")
                     }
                 }.padding(.leading,20).padding(.trailing,6).background(Color.sheet,in:Capsule())
-                    .overlay(Capsule().stroke(Color.line)).padding(.horizontal,20).padding(.vertical,10)
+                    .overlay(Capsule().stroke(Color.line)).modifier(Docking(dock:dock))
+                    .padding(.leading,20).padding(.trailing,trailing).padding(.vertical,10)
             }
             if showTabs && !hiddenForKeyboard {
                 HStack {
@@ -212,7 +233,7 @@ struct BottomBar: View {
                     }
                 }.frame(maxWidth:sizeClass == .regular ? 420 : .infinity).padding(.vertical,6).frame(maxWidth:.infinity).overlay(alignment:.top) { Divider() }
             }
-        }.background(Color.paper)
+        }.coordinateSpace(.named(Docking.space)).background(Color.paper)
         .onReceive(NotificationCenter.default.publisher(for:UIResponder.keyboardWillShowNotification)) { _ in keyboardUp = true }
         .onReceive(NotificationCenter.default.publisher(for:UIResponder.keyboardWillHideNotification)) { _ in keyboardUp = false }
     }

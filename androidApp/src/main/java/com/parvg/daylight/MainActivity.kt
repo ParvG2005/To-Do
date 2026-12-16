@@ -43,6 +43,7 @@ import kotlinx.coroutines.*
 import android.net.Uri
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.layout.onSizeChanged
 
 // A share target stays in the sending app's task and finishes when capture closes.
 class ShareActivity:MainActivity()
@@ -196,31 +197,42 @@ private val tabs=listOf("today","inbox","lists","plan","track")
     }
     Box(Modifier.fillMaxSize().background(colors.background).windowInsetsPadding(WindowInsets.safeDrawing).imePadding(),contentAlignment=Alignment.TopCenter){
         Column(Modifier.widthIn(max=600.dp).fillMaxSize()){
+            // Hidden on Private lists: the assistant never reads them, and the orb would only cover their rows.
+            val privateList = current.startsWith("list/") && model.folder(current.substringAfter('/'))?.isPrivate == true
+            val orb = (root || current.startsWith("list/") && !privateList) && model.modal == null && model.error == null &&
+                model.confirmation == null && model.selection.isEmpty() && model.pro.assistantEnabled && !model.pro.hideOrb
+            var pageHeight by remember { mutableIntStateOf(0) }
+            // The orb layer spans the page and the capture bar, so a docked orb can rest beside the bar.
             Box(Modifier.weight(1f)){
-                NavHost(nav,startDestination="today"){
-                    composable("today"){ Route(model,"today") }
-                    composable("page/{page}") { Route(model,it.arguments?.getString("page").orEmpty()) }
-                }
-                // Hidden on Private lists: the assistant never reads them, and the orb would only cover their rows.
-                val privateList = current.startsWith("list/") && model.folder(current.substringAfter('/'))?.isPrivate == true
-                if ((root || current.startsWith("list/") && !privateList) && model.modal == null && model.error == null &&
-                    model.confirmation == null && model.selection.isEmpty() && model.pro.assistantEnabled && !model.pro.hideOrb) {
-                    AssistantOrb(model)
-                }
-            }
-            model.notice?.let { message ->
-                Snackbar(Modifier.padding(horizontal=20.dp,vertical=4.dp),shape=RoundedCornerShape(24.dp),
-                    containerColor=if(colors.background==Color(0xff141518))colors.surfaceVariant else colors.onBackground,
-                    contentColor=Color.White,action={if(model.state.canUndo)TextButton({model.send(Undo)}){Text("Undo",color=Color(0xffaeb9ff))}}){ Text(message,maxLines=1,overflow=TextOverflow.Ellipsis) }
-            }
-            if(model.selection.isNotEmpty()) BulkBar(model)
-            else if(root || current.startsWith("list/") && model.folder(current.substringAfter('/'))?.let{!it.archived && (!it.isPrivate || model.state.unlocked)}==true) {
-                Panel(Modifier.padding(horizontal=20.dp,vertical=10.dp).clip(CircleShape).border(1.dp,colors.outlineVariant,CircleShape)) {
-                    Row(Modifier.fillMaxWidth().heightIn(min=54.dp).clickable { model.sheet("capture") }.padding(horizontal=18.dp),verticalAlignment=Alignment.CenterVertically) {
-                        Text("Capture…",Modifier.weight(1f),color=colors.secondary)
-                        if(model.listen!=null)Action(Icons.Rounded.Mic,"Dictate task"){model.sheet("dictate")}
+                Column(Modifier.fillMaxSize()){
+                    Box(Modifier.weight(1f).onSizeChanged{pageHeight=it.height}){
+                        NavHost(nav,startDestination="today"){
+                            composable("today"){ Route(model,"today") }
+                            composable("page/{page}") { Route(model,it.arguments?.getString("page").orEmpty()) }
+                        }
+                    }
+                    model.notice?.let { message ->
+                        Snackbar(Modifier.padding(horizontal=20.dp,vertical=4.dp),shape=RoundedCornerShape(24.dp),
+                            containerColor=if(colors.background==Color(0xff141518))colors.surfaceVariant else colors.onBackground,
+                            contentColor=Color.White,action={if(model.state.canUndo)TextButton({model.send(Undo)}){Text("Undo",color=Color(0xffaeb9ff))}}){ Text(message,maxLines=1,overflow=TextOverflow.Ellipsis) }
+                    }
+                    if(model.selection.isNotEmpty()) BulkBar(model)
+                    else if(root || current.startsWith("list/") && model.folder(current.substringAfter('/'))?.let{!it.archived && (!it.isPrivate || model.state.unlocked)}==true) {
+                        val slot=orbUsesSlot(model,orb)
+                        val left=slot && model.pro.orbPosition.x<.5f
+                        Row(Modifier.padding(horizontal=20.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically){
+                            if(left)OrbSlot(model,Modifier.padding(end=10.dp))
+                            Panel(Modifier.weight(1f).clip(CircleShape).border(1.dp,colors.outlineVariant,CircleShape)) {
+                                Row(Modifier.fillMaxWidth().heightIn(min=54.dp).clickable { model.sheet("capture") }.padding(horizontal=18.dp),verticalAlignment=Alignment.CenterVertically) {
+                                    Text("Capture…",Modifier.weight(1f),color=colors.secondary)
+                                    if(model.listen!=null)Action(Icons.Rounded.Mic,"Dictate task"){model.sheet("dictate")}
+                                }
+                            }
+                            if(slot && !left)OrbSlot(model,Modifier.padding(start=10.dp))
+                        }
                     }
                 }
+                if(orb) AssistantOrb(model,pageHeight)
             }
             if(root){
                 HorizontalDivider(color=colors.outlineVariant)

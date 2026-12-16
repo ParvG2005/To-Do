@@ -8,6 +8,9 @@ struct LoadChart: View {
     @State private var target:String?
     @State private var move:PlanEvent?
     @State private var destination = ""
+    /// Only the actual current date gets the row tint. It used to follow `selected`, which the week arrows
+    /// move by 7 days, so the same weekday looked like "today" in every other week.
+    static func isToday(_ day:String, now:Date) -> Bool { day == Dates.day(now) }
     var maximum: CGFloat { CGFloat(max(60,report.days.map { max($0.capacity,$0.minutes) }.max() ?? 60)) * 1.15 }
     var body: some View {
         VStack(spacing:0) {
@@ -33,7 +36,8 @@ struct LoadChart: View {
                             Text(day.minutes == 0 ? (day.isClosed ? "Closed" : "Free") : day.minutes.durationLabel).monospacedDigit().frame(width:74,alignment:.trailing)
                                 .foregroundStyle(over ? Color.signal : Color.ink)
                         }.frame(minHeight:44).contentShape(Rectangle())
-                    }.foregroundStyle(day.date == Dates.day(model.now) ? Color.blueInk : Color.ink)
+                    }.foregroundStyle(Self.isToday(day.date,now:model.now) ? Color.blueInk : Color.ink)
+                    .accessibilityValue(Self.isToday(day.date,now:model.now) ? "Today" : "")
                     if over { Label(day.load,systemImage:"exclamationmark.triangle").font(.bodyText(13,bold:true)).foregroundStyle(Color.signal).frame(maxWidth:.infinity,alignment:.trailing) }
                     else if day.isClosed && day.minutes > 0 { Label(day.load,systemImage:"moon.zzz").font(.bodyText(13,bold:true)).foregroundStyle(Color.muted).frame(maxWidth:.infinity,alignment:.trailing) }
                     let blocks = day.events.filter { $0.block != nil }
@@ -59,7 +63,7 @@ struct LoadChart: View {
                         }
                     }
                 }.padding(.horizontal,14).padding(.vertical,7)
-                .background(target == day.date || day.date == Dates.day(selected) ? Color.wash : Color.clear)
+                .background(target == day.date || Self.isToday(day.date,now:model.now) ? Color.wash : Color.clear)
                 .dropDestination(for:String.self) { values,_ in
                     guard let key = values.first else { return false }
                     if key.hasPrefix("unscheduled:") {
@@ -100,9 +104,18 @@ struct MonthGrid: View {
     @Binding var filter:String
     let selected:Date
     var choose:(Date)->Void
-    /// Commitments (as the shared plan counts them: work blocks, timed deadlines, occurrences) that don't repeat.
+    /// Commitments that don't repeat: work blocks and deadlines, timed or all-day (an all-day deadline is
+    /// still a one-off commitment that day; it used to be left out, so e.g. a day whose only item was an
+    /// all-day deadline looked empty).
     static func oneOffCommitments(_ day:PlanDay) -> Int {
-        day.events.filter { $0.occurrenceId == nil && ($0.kind != "deadline" || $0.start.time != nil) }.count
+        day.events.filter { $0.occurrenceId == nil }.count
+    }
+    /// "All" filter density: up to three filled dots for one-off commitments. A day holding only repeating
+    /// items gets one hollow ring instead, so routine-only days don't look empty, yet daily repeats can't
+    /// saturate every cell with three dots and hide the real load.
+    static func allDensity(_ day:PlanDay) -> (filled:Int, routineOnly:Bool) {
+        let oneOff = oneOffCommitments(day)
+        return (min(3,oneOff), oneOff == 0 && day.events.contains { $0.occurrenceId != nil })
     }
     /// Overdue deadlines due on this day (locked Private ones included, untitled).
     func overdue(_ day:PlanDay) -> Int {
@@ -134,9 +147,10 @@ struct MonthGrid: View {
                 let oneOff = Self.oneOffCommitments(day)
                 let late = overdue(day)
                 // DESIGN Month density cell: up to three ink density dots for the filter's measure.
-                // "All" counts one-off commitments only: daily repeating items would otherwise fill every
-                // cell with three dots and hide the real load. They have their own "Recurring" filter.
-                let units = filter == "Deadlines" ? day.deadlines : filter == "Done" ? day.completed : filter == "Recurring" ? recurring : oneOff
+                // "All" counts one-off commitments (see allDensity): daily repeating items would otherwise fill
+                // every cell with three dots and hide the real load. They have their own "Recurring" filter.
+                let all = Self.allDensity(day)
+                let units = filter == "Deadlines" ? day.deadlines : filter == "Done" ? day.completed : filter == "Recurring" ? recurring : all.filled
                 Button { choose(date) } label: {
                     VStack(spacing:4) {
                         Text(date.label("d")).font(.bodyText(14,bold:true)).monospacedDigit().frame(width:30,height:30)
@@ -144,6 +158,7 @@ struct MonthGrid: View {
                             .overlay { if today { Circle().stroke(Color.blueInk,lineWidth:1.5) } }
                         HStack(spacing:3) {
                             ForEach(0..<min(3,units),id:\.self) { _ in Circle().fill(Color.ink).frame(width:5,height:5) }
+                            if filter == "All" && all.routineOnly { Circle().stroke(Color.muted,lineWidth:1).frame(width:5,height:5) }
                         }.frame(height:6)
                         HStack(spacing:2) {
                             if late > 0 {

@@ -93,7 +93,7 @@ struct EventRow: View {
             HStack(spacing:0) {
                 Button { model.toggle([task.id],complete:!event.done,occurrence:event.occurrenceId) } label: {
                     Image(systemName:event.done ? "checkmark.circle.fill" : "circle").font(.system(size:20,weight:.light))
-                        .foregroundStyle(event.done ? Color.moss : Color.muted).frame(width:40,height:44)
+                        .foregroundStyle(event.done ? Color.moss : Color.muted).frame(width:narrow ? 30 : 40,height:44)
                 }.accessibilityLabel((event.done ? "Reopen " : "Complete ") + task.title)
                 Button { model.path.append(.item(task.id)) } label: {
                     if wide {
@@ -111,6 +111,17 @@ struct EventRow: View {
                                 Text(folder.name).chip()
                             } else { Text("All day").font(.bodyText(14)).foregroundStyle(Color.muted) }
                         }.padding(.trailing,8).frame(maxWidth:.infinity,minHeight:44,alignment:.leading).contentShape(Rectangle())
+                    } else if narrow {
+                        // Side-by-side column: the title gets two lines and the time shortens to its start
+                        // (the card's position already shows the range), then drops if the card is too short.
+                        // VoiceOver still hears the whole title, range and overlap.
+                        ViewThatFits(in:.vertical) {
+                            VStack(alignment:.leading,spacing:2) { narrowTitle(task); narrowMeta }
+                            narrowTitle(task)
+                        }
+                        .frame(maxWidth:.infinity,minHeight:44,alignment:.leading).contentShape(Rectangle())
+                        .accessibilityElement(children:.ignore)
+                        .accessibilityLabel(task.title + ", " + timeRange + (event.overlap ? ", overlaps another item" : ""))
                     } else {
                         VStack(alignment:.leading,spacing:2) {
                             Text(task.title).font(.bodyText(compact ? 14 : 16,bold:compact)).foregroundStyle(Color.ink).strikethrough(event.done).lineLimit(compact ? 1 : 3)
@@ -156,6 +167,26 @@ struct EventRow: View {
                 Button("All",role:.destructive) { model.send("deleteTasks",["ids":[task.id]],toast:"Task deleted") }
             }
         }
+    }
+    func narrowTitle(_ task:Item) -> some View {
+        // A long single word ("Computing") shrinks a little before it truncates.
+        Text(task.title).font(.bodyText(13,bold:true)).foregroundStyle(Color.ink).strikethrough(event.done)
+            .lineLimit(2).minimumScaleFactor(0.92).multilineTextAlignment(.leading).fixedSize(horizontal:false,vertical:true)
+    }
+    /// Kind icons, then the range, else the start time; the overlap icon goes first when room runs out.
+    var narrowMeta: some View {
+        let format = model.state.settings.timeFormat
+        let icons = HStack(spacing:4) {
+            if event.kind == "deadline" { Image(systemName:"flag") }
+            if event.occurrenceId != nil { Image(systemName:"repeat").foregroundStyle(Color.plum) }
+        }
+        let overlap = Image(systemName:"square.on.square")
+        return ViewThatFits(in:.horizontal) {
+            HStack(spacing:4) { icons; Text(timeRange).monospacedDigit(); if event.overlap { overlap } }
+            HStack(spacing:4) { icons; Text(event.startTime(format)).monospacedDigit(); if event.overlap { overlap } }
+            HStack(spacing:4) { icons; Text(event.startTime(format)).monospacedDigit() }
+            Text(event.startTime(format)).monospacedDigit()
+        }.frame(maxWidth:.infinity,alignment:.leading).font(.bodyText(12)).lineLimit(1).foregroundStyle(Color.muted)
     }
     func skip() { offset = 0; model.changeOccurrence(event,status:"skipped") }
     /// "10 AM–11 AM" for blocks (the whole block, also on the day it continues into); the due time for
@@ -246,7 +277,7 @@ struct Timeline: View {
             // Block card: ultramarine left edge, hairline border, no shadow (only floating sheets get one).
             VStack(alignment:.leading,spacing:0) {
                 EventRow(event:item.event,compact:true,narrow:narrow)
-                if item.event.overlap {
+                if item.event.overlap && !narrow {
                     Label("Overlap",systemImage:"square.on.square").font(.type(.labelSm)).foregroundStyle(Color.muted)
                         .padding(.leading,40).padding(.bottom,4)
                 }
@@ -291,6 +322,15 @@ struct Timeline: View {
     func hourLabel(_ hour:Int) -> String {
         if model.state.settings.timeFormat == "24" { return String(format:"%02d:00",hour%24) }
         return "\(hour%12 == 0 ? 12 : hour%12) \(hour%24 < 12 ? "AM":"PM")"
+    }
+}
+
+extension PlanEvent {
+    /// Start time only, for narrow side-by-side timeline cards ("11 AM", or "↳ 10:30 PM" for a block
+    /// continuing from the day before).
+    func startTime(_ format:String, calendar:Calendar = .current) -> String {
+        let clock = Dates.clock(start.localDate,format)
+        return kind != "deadline" && blockEnd != nil && continues(calendar:calendar) ? "↳ " + clock : clock
     }
 }
 

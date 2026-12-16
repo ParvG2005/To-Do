@@ -52,7 +52,8 @@ internal fun loadLabel(minutes: Int, closed: Boolean): String = when {
 
 /**
  * Month cell density. "All" counts one-off work only, so a daily repeating task does not fill
- * every cell; repeating work is still shown by the Recurring filter.
+ * every cell; repeating work is still shown by the Recurring filter. One-off includes every
+ * deadline of a non-repeating task, all-day (untimed) ones too, as on iOS.
  */
 internal fun monthDots(day: DayPlan, filter: Int): Int = when (filter) {
     1 -> day.deadlines
@@ -60,6 +61,10 @@ internal fun monthDots(day: DayPlan, filter: Int): Int = when (filter) {
     3 -> day.completed
     else -> day.events.filter { it.occurrenceId == null }.distinctBy { if (it.locked) it else it.taskId }.size
 }
+
+/** Under "All", a day with only recurring items shows one hollow dot instead of looking empty. */
+internal fun monthRecurringOnly(day: DayPlan, filter: Int): Boolean =
+    filter == 0 && monthDots(day, 0) == 0 && day.events.any { it.occurrenceId != null }
 
 internal fun duration(minutes: Int): String = when {
     minutes < 60 -> "${minutes}m"
@@ -443,6 +448,8 @@ private fun MonthCell(model: Planner, day: DayPlan, selected: LocalDate, filter:
             repeat(dots.coerceAtMost(3)) {
                 Spacer(Modifier.size(4.dp).background(if (filter == 2) plum else colors.onSurface, CircleShape))
             }
+            if (monthRecurringOnly(day, filter))
+                Spacer(Modifier.size(5.dp).border(1.dp, colors.secondary, CircleShape))
         }
         if (overdue > 0 && filter <= 1) Text("• $overdue", style = type.labelSmall, color = colors.error)
         else if (day.completed > 0 && (filter == 0 || filter == 3)) Text("✓ ${day.completed}", style = type.labelSmall, color = colors.tertiary)

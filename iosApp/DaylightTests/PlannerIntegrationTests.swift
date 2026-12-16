@@ -193,4 +193,62 @@ struct PlannerIntegrationTests {
         #expect(wednesday.timeRange("24") == "↳ Tue 22:30–01:30")
         #expect(wednesday.timeRange("12") == "↳ Tue 10:30 PM–1:30 AM")
     }
+
+    private func planEvent(_ kind: String, date: String, time: String? = nil, occurrence: String? = nil,
+                           task: String = "t") -> PlanEvent {
+        PlanEvent(taskId: task, kind: kind, occurrenceId: occurrence,
+                  block: kind == "block" ? WorkBlock(id: task, date: date, time: time, durationMin: 60) : nil,
+                  start: Due(date: date, time: time), minutes: kind == "block" ? 60 : 0,
+                  missed: 0, overlap: false, done: false, blockedBy: [], status: "open")
+    }
+    private func planDay(_ date: String, _ events: [PlanEvent]) -> PlanDay {
+        PlanDay(date: date, minutes: 0, capacity: 240, recurringMinutes: 0, commitments: 0, deadlines: 0,
+                completed: 0, privateCount: 0, events: events)
+    }
+
+    @Test func monthAllFilterCountsAllDayDeadlinesAndMarksRoutineOnlyDays() {
+        // Mon 21 Dec: only an all-day deadline. It is a one-off commitment, so the cell is not empty.
+        let monday = planDay("2026-12-21", [planEvent("deadline", date: "2026-12-21")])
+        #expect(MonthGrid.oneOffCommitments(monday) == 1)
+        #expect(MonthGrid.allDensity(monday) == (1, false))
+        // Sat 26 Dec: an all-day deadline plus 3h15m of repeating work.
+        let saturday = planDay("2026-12-26", [
+            planEvent("deadline", date: "2026-12-26", task: "dp"),
+            planEvent("block", date: "2026-12-26", time: "11:00", occurrence: "o1", task: "clean"),
+            planEvent("block", date: "2026-12-26", time: "18:00", occurrence: "o2", task: "notes"),
+            planEvent("block", date: "2026-12-26", time: "21:00", occurrence: "o3", task: "dsa")])
+        #expect(MonthGrid.allDensity(saturday) == (1, false))
+        // Repeating items alone: one hollow ring, never three filled dots.
+        let routine = planDay("2026-12-27", (1...5).map {
+            planEvent("block", date: "2026-12-27", time: "0\($0):00", occurrence: "r\($0)", task: "r\($0)") })
+        #expect(MonthGrid.oneOffCommitments(routine) == 0)
+        #expect(MonthGrid.allDensity(routine) == (0, true))
+        // One-off load still caps at three dots; timed deadlines and blocks count as before.
+        let busy = planDay("2026-12-22", [
+            planEvent("deadline", date: "2026-12-22", time: "17:00", task: "a"),
+            planEvent("block", date: "2026-12-22", time: "09:00", task: "b"),
+            planEvent("block", date: "2026-12-22", time: "13:00", task: "c"),
+            planEvent("deadline", date: "2026-12-22", task: "d"),
+            planEvent("block", date: "2026-12-22", time: "20:00", occurrence: "o", task: "e")])
+        #expect(MonthGrid.oneOffCommitments(busy) == 4)
+        #expect(MonthGrid.allDensity(busy) == (3, false))
+        #expect(MonthGrid.allDensity(planDay("2026-12-29", [])) == (0, false))
+    }
+
+    @Test func weekRowTintMarksOnlyTheActualCurrentDate() throws {
+        let now = try #require(Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 17, hour: 12)))
+        #expect(LoadChart.isToday("2026-12-17", now: now))
+        // Paging to the next week moves the selected date to Thu 24; it must not look like today.
+        #expect(!LoadChart.isToday("2026-12-24", now: now))
+        #expect(!LoadChart.isToday("2026-12-10", now: now))
+        let week52 = (21...27).map { "2026-12-\($0)" }
+        #expect(week52.filter { LoadChart.isToday($0, now: now) }.isEmpty)
+    }
+
+    @Test func narrowTimelineCardsShowTheStartTime() {
+        let block = planEvent("block", date: "2026-12-17", time: "11:00")
+        #expect(block.startTime("12") == "11 AM")
+        #expect(block.timeRange("12") == "11 AM–12 PM")
+        #expect(planEvent("deadline", date: "2026-12-17", time: "11:00").startTime("24") == "11:00")
+    }
 }

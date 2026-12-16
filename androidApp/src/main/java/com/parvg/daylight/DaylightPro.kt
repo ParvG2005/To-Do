@@ -41,6 +41,12 @@ internal fun dragOrb(position: Offset, delta: Offset, width: Float, height: Floa
 /** After a drag the orb settles on the nearer side edge, so it never parks over the middle of a row. */
 internal fun snapOrb(position: Offset) = position.copy(x = if (position.x < .5f) 0f else 1f)
 
+/** Released at (or very near) the bottom, the orb docks beside the capture bar instead of resting over list rows. */
+internal fun orbDocked(position: Offset) = position.y >= .95f
+
+/** Where a released orb rests: on the nearer side edge, and pulled fully into the dock when close to the bottom. */
+internal fun settleOrb(position: Offset) = snapOrb(position).let { if (orbDocked(it)) it.copy(y = 1f) else it }
+
 /** Extra room at the end of a scrolling page so its last rows can scroll clear of the orb. */
 internal fun orbClearance(model: Planner) = if (model.pro.assistantEnabled && !model.pro.hideOrb) 72.dp else 0.dp
 
@@ -67,43 +73,67 @@ internal fun freeOrbPosition(preferred: Offset, width: Float, height: Float, dia
         .filter(::available).minByOrNull { (it - preferred).getDistanceSquared() } ?: preferred
 }
 
-@Composable internal fun AssistantOrb(model: Planner) {
-    val prefs = remember(model) { model.app.getSharedPreferences("assistant", 0) }
-    var position by remember {
-        mutableStateOf(snapOrb(Offset(prefs.getFloat("x", 1f), prefs.getFloat("y", 1f))))
-    }
+/** The space at one end of the capture bar where a docked orb rests, so it covers neither rows nor the bar. */
+@Composable internal fun OrbSlot(model: Planner, modifier: Modifier = Modifier) {
+    DisposableEffect(model) { onDispose { model.pro.dock = null } }
+    Spacer(modifier.size(56.dp).onGloballyPositioned { model.pro.dock = it.boundsInWindow() })
+}
+
+/** The capture bar leaves room for the orb while it is docked at the bottom. */
+internal fun orbUsesSlot(model: Planner, shown: Boolean) = shown && orbDocked(model.pro.orbPosition)
+
+/**
+ * Covers the page and the capture bar below it. A floating orb stays within the page ([pageHeight], in px);
+ * a docked one sits in the [OrbSlot] beside the capture bar when that bar is on screen.
+ */
+@Composable internal fun AssistantOrb(model: Planner, pageHeight: Int) {
+    val pro = model.pro
     var origin by remember { mutableStateOf(Offset.Zero) }
-    var dragging by remember { mutableStateOf(false) }
-    // This box occupies just the page above the capture pill, snackbar and navigation bar.
+    // While a finger moves the orb it follows in pixels, down to the dock if there is one; null at rest.
+    var drag by remember { mutableStateOf<Offset?>(null) }
     BoxWithConstraints(Modifier.fillMaxSize().padding(16.dp).onGloballyPositioned { origin = it.positionInWindow() }) {
         val diameter = with(LocalDensity.current) { 56.dp.toPx() }
+        val inset = with(LocalDensity.current) { 16.dp.toPx() }
+        val area = if (pageHeight > 0) (pageHeight - 2 * inset).coerceAtMost(constraints.maxHeight.toFloat()) else constraints.maxHeight.toFloat()
         val width = (constraints.maxWidth - diameter).coerceAtLeast(0f)
-        val height = (constraints.maxHeight - diameter).coerceAtLeast(0f)
+        val height = (area - diameter).coerceAtLeast(0f)
         val margin = with(LocalDensity.current) { 5.dp.toPx() }
+        fun docked(): Offset? = pro.dock?.let { Offset(it.center.x - origin.x - diameter / 2, it.center.y - origin.y - diameter / 2) }
+        fun rest(): Offset {
+            val position = pro.orbPosition
+            val preferred = Offset(width * position.x, height * position.y)
+            val dock = docked()
+            return if (dock != null && orbDocked(position)) dock
+            else freeOrbPosition(preferred, width, height, diameter,
+                pro.reserved.values.filterNot { it.isEmpty }.map { it.translate(-origin).inflate(margin) })
+        }
+        fun place(position: Offset) {
+            drag = null
+            pro.placeOrb(settleOrb(position))
+        }
         fun save() {
-            dragging = false
-            position = snapOrb(position)
-            prefs.edit().putFloat("x", position.x).putFloat("y", position.y).apply()
+            val point = drag ?: return
+            place(Offset(if (width > 0) point.x / width else 1f, if (height > 0) (point.y / height).coerceAtMost(1f) else 1f))
         }
         OrbMark(modifier = Modifier.offset {
-            val preferred = Offset(width * position.x, height * position.y)
-            val point = if (dragging) preferred else freeOrbPosition(preferred, width, height, diameter,
-                model.pro.reserved.values.filterNot { it.isEmpty }.map { it.translate(-origin).inflate(margin) })
+            val point = drag ?: rest()
             IntOffset(point.x.roundToInt(), point.y.roundToInt())
         }, hit = Modifier.testTag("assistant-orb").semantics {
                 contentDescription = "Daylight Assistant"
                 customActions = listOf(
                     CustomAccessibilityAction("Move to other side") {
-                        position = position.copy(x = if (position.x < .5f) 1f else 0f)
-                        save()
+                        val position = pro.orbPosition
+                        place(position.copy(x = if (position.x < .5f) 1f else 0f))
                         true
                     }
                 )
             }
             .pointerInput(width, height) {
-                detectDragGestures(onDragStart = { dragging = true }, onDragEnd = ::save, onDragCancel = ::save) { change, amount ->
+                detectDragGestures(onDragStart = { drag = rest() }, onDragEnd = ::save, onDragCancel = ::save) { change, amount ->
                     change.consume()
-                    position = dragOrb(position, amount, width, height)
+                    val point = drag ?: rest()
+                    val floor = maxOf(height, docked()?.y ?: height)
+                    drag = Offset((point.x + amount.x).coerceIn(0f, width), (point.y + amount.y).coerceIn(0f, floor))
                 }
             }
             .clickable(role = Role.Button) { model.sheet("assistant") })

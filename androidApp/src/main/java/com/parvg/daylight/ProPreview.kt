@@ -21,6 +21,16 @@ internal class ProPreview(app: Context) {
         private set
     var message by mutableStateOf<String?>(null)
         private set
+    /** Where the orb rests, as fractions of the free page area. At the bottom it docks beside the capture bar. */
+    var orbPosition by mutableStateOf(snapOrb(androidx.compose.ui.geometry.Offset(prefs.getFloat("x", 1f), prefs.getFloat("y", 1f))))
+        private set
+    /** Window bounds of the space the capture bar leaves for a docked orb, while that bar is on screen. */
+    var dock by mutableStateOf<androidx.compose.ui.geometry.Rect?>(null)
+
+    fun placeOrb(position: androidx.compose.ui.geometry.Offset) {
+        orbPosition = position
+        prefs.edit().putFloat("x", position.x).putFloat("y", position.y).apply()
+    }
 
     fun setHidden(value: Boolean) {
         hideOrb = value

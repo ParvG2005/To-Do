@@ -46,6 +46,26 @@ class WalkthroughFixesTest {
         assertEquals(1, monthDots(day, 1))
         assertEquals(3, monthDots(day, 2))
         assertEquals(1, monthDots(day, 3))
+        assertFalse(monthRecurringOnly(day, 0))
+    }
+
+    @Test fun allDayDeadlinesCountAndRecurringOnlyDaysShowAHollowDot() {
+        fun event(task: String, occurrence: String? = null, kind: String = "block", date: String = "2026-12-21") =
+            PlanEvent(task, occurrence, kind, null, Deadline(date), 60, false, false, emptyList(), 0, "open")
+        // Mon 21 Dec: an untimed deadline is a one-off commitment.
+        val deadline = DayPlan("2026-12-21", 0, 210, 0, 1, 1, 0, 0, listOf(event("hr", kind = "deadline")))
+        assertEquals(1, monthDots(deadline, 0))
+        assertFalse(monthRecurringOnly(deadline, 0))
+        // Tue 29 Dec: three hours of repeating lectures and nothing else gets one hollow dot, never a filled one.
+        val recurring = DayPlan("2026-12-29", 180, 210, 180, 3, 0, 0, 0,
+            listOf(event("yoga", "yoga@29"), event("nlp", "nlp@29"), event("dsa", "dsa@29")))
+        assertEquals(0, monthDots(recurring, 0))
+        assertTrue(monthRecurringOnly(recurring, 0))
+        // Only "All" uses the hollow dot; the Recurring filter already counts them.
+        assertFalse(monthRecurringOnly(recurring, 2))
+        assertEquals(3, monthDots(recurring, 2))
+        // An empty day stays empty.
+        assertFalse(monthRecurringOnly(DayPlan("2026-12-30", 0, 210, 0, 0, 0, 0, 0, emptyList()), 0))
     }
 
     @Test fun completedTasksFollowOpenOnesInManualOrder() {
@@ -88,5 +108,16 @@ class WalkthroughFixesTest {
         assertEquals(Offset(0f, .3f), snapOrb(Offset(.2f, .3f)))
         assertEquals(Offset(1f, .9f), snapOrb(Offset(.5f, .9f)))
         assertEquals(Offset(1f, 0f), snapOrb(Offset(1f, 0f)))
+    }
+
+    @Test fun orbReleasedNearTheBottomDocksBesideTheCaptureBar() {
+        // The default resting point (bottom right) is the dock, so the orb never rests over a row's trailing edge.
+        assertTrue(orbDocked(Offset(1f, 1f)))
+        assertEquals(Offset(1f, 1f), settleOrb(Offset(.8f, .97f)))
+        assertEquals(Offset(0f, 1f), settleOrb(Offset(.1f, .95f)))
+        // Higher up it floats where it was dropped, on the nearer side.
+        assertFalse(orbDocked(Offset(1f, .9f)))
+        assertEquals(Offset(1f, .9f), settleOrb(Offset(.6f, .9f)))
+        assertEquals(Offset(0f, .2f), settleOrb(Offset(.3f, .2f)))
     }
 }

@@ -17,6 +17,24 @@ import DaylightShared
                 == CGPoint(x: 40, y: 40))
     }
 
+    @Test func restingOrbDocksBesideTheCapturePillNotOverTheRows() {
+        #expect(AssistantSurface.isDocked(x: 1, y: 1))
+        #expect(!AssistantSurface.isDocked(x: 1, y: 0.5))
+        #expect(!AssistantSurface.isDocked(x: 0, y: 1))
+        // 440 pt wide screen, 956 pt tall root, 160 pt bar whose pill sits 10...60 pt from the bar's top.
+        let size = CGSize(width: 440, height: 956), bar: CGFloat = 160
+        let pill = CGRect(x: 20, y: 10, width: 440 - 20 - AssistantSurface.dockInset, height: 50)
+        let center = AssistantSurface.dockedCenter(in: size, barHeight: bar, pill: pill)
+        let orb = CGRect(x: center.x - 28, y: center.y - 28, width: 56, height: 56)
+        // In the pill's lane: below every row of the scroll area (which ends at the bar's top)...
+        #expect(orb.minY >= size.height - bar)
+        #expect(center.y == size.height - bar + pill.midY)
+        // ...clear of the pill (and its mic), and inside the rows' 20 pt trailing margin.
+        let pillOnScreen = pill.offsetBy(dx: 0, dy: size.height - bar)
+        #expect(!orb.intersects(pillOnScreen))
+        #expect(orb.maxX == size.width - 20)
+    }
+
     @Test func localPreviewRestoresAndLapsesWithoutChangingLibrary() throws {
         let suite = "DaylightTests.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))

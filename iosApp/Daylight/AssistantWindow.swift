@@ -111,11 +111,15 @@ struct AssistantAvoidance: PreferenceKey {
 
 /// Room at the end of a scrolling page: the capture pill is not part of the scroll inset,
 /// so the last rows (and "Add task") need this much space to scroll clear of it and of the orb.
+/// A docked orb sits beside the pill, outside the rows, so it needs no extra room.
 struct OrbClearance: View {
     @Environment(Planner.self) private var model
     @AppStorage("assistant.orb.hidden") private var hidden = false
+    @AppStorage("assistant.orb.x") private var x = 1.0
+    @AppStorage("assistant.orb.y") private var y = 1.0
     var body: some View {
-        Color.clear.frame(height: model.pro.available && !hidden ? 136 : 72).accessibilityHidden(true)
+        let floating = model.pro.available && !hidden && !AssistantSurface.isDocked(x: x, y: y)
+        Color.clear.frame(height: floating ? 136 : 72).accessibilityHidden(true)
     }
 }
 
@@ -130,8 +134,11 @@ struct AssistantSurface: ViewModifier {
     @GestureState private var delta = CGSize.zero
     @State private var open = false
     var barHeight: CGFloat
+    /// The capture pill's frame in the bottom bar (nil while the bar shows no pill).
+    var dock: CGRect? = nil
 
-    private var visible: Bool {
+    private var visible: Bool { Self.shows(model, hidden: hidden) }
+    static func shows(_ model: Planner, hidden: Bool) -> Bool {
         guard model.pro.available, !hidden, !model.selecting, model.modal == nil,
               model.toConfirm.isEmpty, model.blockedAction == nil, !model.reminders.explain else { return false }
         // Hidden on Private screens: the assistant never reads them, so it would only cover content.
@@ -142,6 +149,15 @@ struct AssistantSurface: ViewModifier {
         case .tracker(let id): return model.state.tracking.item(id)?.isPrivate != true
         default: return false
         }
+    }
+    /// The resting (default / "Reset position") spot: bottom-right. While the bar shows the capture pill,
+    /// the orb docks in the pill's lane instead of floating over the right edge of the rows.
+    static func isDocked(x: Double, y: Double) -> Bool { x >= 0.999 && y >= 0.999 }
+    /// Room the capture pill leaves on its trailing side for the docked orb: 20 pt margin, the orb, a 12 pt gap.
+    static let dockInset: CGFloat = 20 + 56 + 12
+    /// Docked orb center: in line with the pill and the rows' 20 pt trailing margin.
+    static func dockedCenter(in size: CGSize, barHeight: CGFloat, pill: CGRect) -> CGPoint {
+        CGPoint(x: size.width - 20 - 28, y: size.height - barHeight + pill.midY)
     }
     /// Drag end: keep the vertical position but snap to the nearer side edge, then re-apply the
     /// bounds and avoidance rules. Returns the stored (x, y) fractions.
@@ -177,7 +193,9 @@ struct AssistantSurface: ViewModifier {
                     GeometryReader { geometry in
                         let area = CGSize(width: geometry.size.width, height: max(0, geometry.size.height - barHeight))
                         let actions = anchor.map { geometry[$0] }
-                        let position = Self.center(x: x, y: y, in: area, delta: delta, avoiding: actions)
+                        let docked = dock.flatMap { Self.isDocked(x: x, y: y) ? Self.dockedCenter(in: geometry.size, barHeight: barHeight, pill: $0) : nil }
+                        let position = docked.map { CGPoint(x: $0.x + delta.width, y: $0.y + delta.height) }
+                            ?? Self.center(x: x, y: y, in: area, delta: delta, avoiding: actions)
                         let height = geometry.size.height
                         if open {
                             Color.paper.opacity(0.77).ignoresSafeArea()
@@ -186,7 +204,7 @@ struct AssistantSurface: ViewModifier {
                                 .frame(maxHeight: min(height, max(360, height * (typeSize.isAccessibilitySize ? 0.88 : 0.66))), alignment: .bottom)
                                 .frame(maxHeight: .infinity, alignment: .bottom)
                                 .transition(reduceMotion ? .opacity : .move(edge: .bottom))
-                        } else if area.height >= 80, actions?.insetBy(dx: -28, dy: -28).contains(position) != true {
+                        } else if area.height >= 80, docked != nil || actions?.insetBy(dx: -28, dy: -28).contains(position) != true {
                             AssistantOrb()
                                 // The hit area covers the whole orb plus its shadow, so edge taps never reach rows underneath.
                                 .padding(8).contentShape(Circle())
@@ -195,9 +213,12 @@ struct AssistantSurface: ViewModifier {
                                     .onEnded { value in
                                         let offset = value.translation
                                         if hypot(offset.width, offset.height) < 6 { open = true; return }
-                                        let point = Self.center(x: x, y: y, in: area, delta: offset, avoiding: actions)
+                                        // Dropped low on the right (including back in the pill's lane), it docks again.
+                                        let point = docked.map { CGPoint(x: $0.x + offset.width, y: $0.y + offset.height) }
+                                            ?? Self.center(x: x, y: y, in: area, delta: offset, avoiding: actions)
                                         let snap = Self.snapped(point, in: area, avoiding: actions)
-                                        withAnimation(reduceMotion ? nil : .spring(duration: 0.3)) { x = snap.x; y = snap.y }
+                                        let dockable = dock != nil && snap.x == 1 && snap.y > 0.9
+                                        withAnimation(reduceMotion ? nil : .spring(duration: 0.3)) { x = snap.x; y = dockable ? 1 : snap.y }
                                     })
                                 .accessibilityElement(children: .ignore)
                                 .accessibilityLabel("Ask Daylight")
