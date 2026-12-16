@@ -201,6 +201,10 @@ private val tabs=listOf("today","inbox","lists","plan","track")
                     composable("today"){ Route(model,"today") }
                     composable("page/{page}") { Route(model,it.arguments?.getString("page").orEmpty()) }
                 }
+                if ((root || current.startsWith("list/")) && model.modal == null && model.error == null &&
+                    model.confirmation == null && model.selection.isEmpty() && model.pro.assistantEnabled && !model.pro.hideOrb) {
+                    AssistantOrb(model)
+                }
             }
             model.notice?.let { message ->
                 Snackbar(Modifier.padding(horizontal=20.dp,vertical=4.dp),shape=RoundedCornerShape(24.dp),
@@ -237,7 +241,12 @@ private val tabs=listOf("today","inbox","lists","plan","track")
 }
 
 @Composable private fun Dialogs(model:Planner) {
-    model.modal?.let{ route->key(route){SheetContent(model,route)} }
+    model.modal?.let { route -> key(route) {
+        if (route == "assistant") {
+            if (model.pro.assistantEnabled) AssistantWindow(model)
+            else LaunchedEffect(Unit) { model.dismiss() }
+        } else SheetContent(model, route)
+    } }
     model.confirmation?.let { request->Ask(request.title,request.message,request.positive,close={model.confirmation=null},action=request.action) }
     model.error?.let { text->AlertDialog(onDismissRequest={model.error=null},title={Text("Daylight")},text={Text(text)},confirmButton={TextButton({model.error=null}){Text("OK")}}) }
 }
@@ -250,6 +259,7 @@ private val tabs=listOf("today","inbox","lists","plan","track")
         "tracker" -> TrackerDetail(model,id)
         "health" -> HealthAccessScreen(model::back)
         "notifications" -> NotificationSettingsScreen(model::back)
+        "pro" -> ProScreen(model)
         "plan" -> PlanScreen(model)
         "task" -> DetailScreen(model,id)
         "list" -> LibraryScreen(model,id)

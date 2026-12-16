@@ -95,6 +95,16 @@ private fun Planner.version():String {
 @Composable private fun PreferencesHome(model:Planner) {
     val prefs=model.state.settings
     val alerts by DaylightAlerts.state.collectAsState()
+    TrackSection("Assistant")
+    TrackBox {
+        SettingsLink(model, "pro", "Daylight Pro", if (model.pro.active) "Subscribed" else "Plan by asking")
+        if (model.pro.assistantEnabled) {
+            HorizontalDivider(color = colors.outlineVariant)
+            TrackLine("Show Assistant orb") {
+                Switch(!model.pro.hideOrb, { model.pro.setHidden(!it) }, Modifier.semantics { contentDescription = "Show Assistant orb" })
+            }
+        }
+    }
     TrackSection("Notifications")
     TrackBox {
         SettingsLink(model,"notifications","Notifications",when {

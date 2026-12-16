@@ -1,0 +1,266 @@
+package daylight.store
+
+import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
+import daylight.core.*
+import daylight.db.DaylightDatabase
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.*
+import kotlin.test.*
+import kotlin.time.Duration.Companion.minutes
+
+class AssistantStoreTest {
+    private fun scenario(test: Rig.() -> Unit) {
+        val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
+        try {
+            DaylightDatabase.Schema.create(driver)
+            Rig(DaylightDatabase(driver)).test()
+        } finally { driver.close() }
+    }
+
+    private fun String.preview() = codec.decodeFromString<AssistantPreview>(this)
+    private fun Rig.apply(raw: String) = codec.parseToJsonElement(store.assistantApply(raw)).jsonObject.getValue("ok").jsonPrimitive.boolean
+    private fun propose(vararg commands: Command, confirm: Boolean = false) =
+        codec.encodeToString(AssistantAnswer("propose", commands.map { it.assistantCall() }, confirm, ""))
+
+    @Test fun namedOccurrencesOutsideTheCurrentWeekCanBePreviewed() = scenario {
+        val id = run(CreateTask("Inspect instruments", repeatRule = RepeatRule("weekly", "2026-12-01", times = listOf("10:00"))))
+        val request = "Skip Inspect instruments on 1 December 2026 and January 12, 2027."
+        val first = "$id@2026-12-01T10:00"
+        val second = "$id@2027-01-12T10:00"
+        val context = store.assistantContext(request)
+        assertTrue(context.contains(first) && context.contains(second), context)
+        val raw = store.assistantModelPreview(request, propose(
+            EditOccurrence(id, first, "skipped"), EditOccurrence(id, second, "skipped")), 5)
+        assertEquals(2, raw.preview().cards.size, raw)
+        assertTrue(apply(raw))
+        run(Undo)
+        assertEquals(context, store.assistantContext(request))
+    }
+
+    @Test fun cancellingAReminderIsNeverPermissionToTrashTheTask() = scenario {
+        val id = run(CreateTask("Check meter", deadline = Deadline("2026-12-18", "15:00")))
+        val alert = task(id).alerts.single().id
+        val request = "Cancel the reminder for Check meter."
+        val trash = propose(DeleteTasks(listOf(id)), confirm = true)
+        assertFalse(store.assistantModelPreview(request, trash, 5).preview().cards.isNotEmpty())
+        assertTrue(store.assistantModelPreview("Don't delete Check meter.", trash, 5).preview().cards.isEmpty())
+        val raw = store.assistantModelPreview(request, propose(DeleteAlert(id, alert), confirm = true), 5)
+        assertTrue(raw.preview().requiresConfirmation, raw)
+        assertTrue(apply(raw))
+        assertTrue(task(id).alerts.isEmpty())
+        assertNull(task(id).deletedAt)
+    }
+
+    @Test fun previewThreeChangesAndUndoTheWholeBatch() = scenario {
+        val errands = run(CreateList("Errands"))
+        val landlord = run(CreateTask("Call landlord", deadline = Deadline("2026-12-16", "18:00")))
+        val before = store.readRows()
+        val request = "Move the landlord call to Thursday 5pm, add 'Buy printer ink' to Errands and remind me Friday morning."
+        val raw = store.assistantPreview(request)
+        val p = raw.preview()
+        assertEquals(listOf("Move · Call landlord", "New task · Buy printer ink", "Reminder · Buy printer ink"),
+            p.cards.map { it.title }, raw)
+        assertEquals(before, store.readRows())
+        assertFalse(apply(raw + " "))
+        assertTrue(apply(raw))
+        assertFalse(apply(raw))
+        assertEquals("17:00", task(landlord).deadline?.time)
+        val ink = snapshot().tasks.single { it.title == "Buy printer ink" }
+        assertEquals(errands, ink.listId)
+        assertEquals("none", ink.alerts.single().anchor)
+        val after = store.readRows()
+        run(Undo)
+        assertEquals(before, store.readRows())
+        run(Redo)
+        assertEquals(after, store.readRows())
+    }
+
+    @Test fun removeOneChangeAndDropDependentCards() = scenario {
+        val id = run(CreateTask("Call landlord"))
+        run(CreateList("Errands"))
+        val request = "Move Call landlord to Thursday 5pm, add 'Buy printer ink' to Errands and remind me Friday morning."
+        val raw = store.assistantPreview(request)
+        val next = store.assistantDrop(raw, 1)
+        assertEquals(1, next.preview().cards.size, next)
+        assertFalse(apply(raw))
+        assertTrue(apply(next))
+        assertEquals("2026-12-17", task(id).deadline?.date)
+        assertEquals(1, snapshot().tasks.size)
+        run(Undo)
+        val other = store.assistantPreview(request)
+        val removeFirst = store.assistantDrop(other, 0)
+        assertTrue(apply(removeFirst), removeFirst)
+        assertEquals(2, snapshot().tasks.size)
+    }
+
+    @Test fun confirmationIsExplicitAndOnlyPublicCompletedTasksAreSelected() = scenario {
+        val errands = run(CreateList("Errands"))
+        val open = run(CreateTask("Mail parcel", listId = errands))
+        val done = run(CreateTask("Collect keys", listId = errands))
+        val elsewhere = run(CreateTask("Other"))
+        run(CompleteTasks(listOf(done, elsewhere), true))
+        val before = store.readRows()
+        val request = "Clear out everything I’ve already finished in Errands."
+        val raw = store.assistantPreview(request)
+        assertTrue(raw.preview().requiresConfirmation, raw)
+        assertEquals(listOf("Collect keys"), raw.preview().cards.single().items)
+        assertEquals(before, store.readRows())
+        assertTrue(apply(raw))
+        assertNull(task(open).deletedAt)
+        assertNotNull(task(done).deletedAt)
+        assertNull(task(elsewhere).deletedAt)
+        run(Undo)
+        assertEquals(before, store.readRows())
+        assertTrue(store.assistantModelPreview("Delete Collect keys", propose(DeleteTasks(listOf(done))), 5).preview().cards.isEmpty())
+        assertTrue(store.assistantModelPreview("Complete Collect keys", propose(DeleteTasks(listOf(done)), confirm = true), 5).preview().cards.isEmpty())
+    }
+
+    @Test fun refuseOrClarifyWithoutMutationAndNeverUsePrivateContext() = scenario {
+        run(CreateTask("Water plants"))
+        run(CreateTask("Water plants"))
+        unlock(true)
+        val privateList = run(CreateList("My vault", isPrivate = true))
+        val secret = run(CreateTask("Hidden journal", privateList, tags = listOf("book")))
+        val before = store.readRows()
+        val ctx = store.assistantContext("Complete Water plants")
+        for (token in listOf("privateCount", "My vault", privateList, "Hidden journal", secret)) assertFalse(ctx.contains(token))
+        assertEquals("{}", store.assistantContext("Complete Hidden journal"))
+        val unsafe = listOf(
+            propose(DeleteNow(secret, confirmed = true), confirm = true),
+            propose(DeleteTasks(listOf(secret)), confirm = true),
+            propose(RenameTag("book", "books")),
+            propose(Undo), propose(ForgetAll(confirmed = true), confirm = true)
+        )
+        for (body in unsafe) {
+            val response = store.assistantModelPreview("Delete Water plants and rename book, undo", body, 5)
+            assertTrue(response.preview().cards.isEmpty(), response)
+            assertFalse(apply(response))
+        }
+        assertEquals("refuse", store.assistantPreview("What should I take for this headache?").preview().outcome)
+        assertEquals("clarify", store.assistantPreview("Complete Water plants").preview().outcome)
+        assertEquals("clarify", store.assistantPreview("Remind me 2 days before the boiler service at 10").preview().outcome)
+        assertEquals("clarify", store.assistantPreview("Add Rent this evening").preview().outcome)
+        assertEquals(before, store.readRows())
+    }
+
+    @Test fun staleCancelledAndInvalidProposalsDoNotExecute() = scenario {
+        val p = store.assistantPreview("Add Buy printer ink")
+        assertEquals(1, p.preview().cards.size)
+        store.assistantCancel()
+        assertFalse(apply(p))
+        val old = store.assistantPreview("Add Buy printer ink")
+        now += 6.minutes
+        assertFalse(apply(old))
+        val stale = store.assistantPreview("Add Buy printer ink")
+        run(CreateTask("Other"))
+        assertFalse(apply(stale))
+        val incompatible = store.assistantModelPreview("Add Ink", propose(CreateTask("Ink")), 6)
+        assertTrue(incompatible.preview().cards.isEmpty())
+        val invalid = store.assistantModelPreview("Create a list, then add Ink", propose(CreateList("Supplies"), CreateTask("Ink", listId = "$2")), 5)
+        assertTrue(invalid.preview().cards.isEmpty())
+        assertTrue(snapshot().lists.isEmpty())
+        assertEquals(1, snapshot().tasks.size)
+    }
+
+    @Test fun resultReferencesAreOneBasedAndBoundToTheirType() = scenario {
+        val request = "Create a list called Supplies and add Ink to Supplies"
+        val raw = store.assistantModelPreview(request, propose(CreateList("Supplies"), CreateTask("Ink", listId = "$1")), 5)
+        assertEquals(2, raw.preview().cards.size, raw)
+        assertTrue(apply(raw))
+        assertEquals(snapshot().lists.single().id, snapshot().tasks.single().listId)
+        run(Undo)
+        assertTrue(snapshot().tasks.isEmpty())
+        assertTrue(snapshot().lists.isEmpty())
+    }
+
+    @Test fun injectObservableCompletionAndFailClosedOnUnknownIds() = scenario {
+        val id = run(CreateTask("Book train", deadline = Deadline("2026-12-17")))
+        run(CompleteTasks(listOf(id), true))
+        val row = codec.parseToJsonElement(store.assistantContext("Reopen Book train"))
+            .jsonObject.getValue("context").jsonObject.getValue("tasks").jsonArray.single().jsonObject
+        assertTrue(row.getValue("done").jsonPrimitive.boolean)
+        assertEquals("2026-12-17", row.getValue("deadline").jsonObject.getValue("date").jsonPrimitive.content)
+        assertEquals("unchanged", store.assistantPreview("Complete Book train").preview().outcome)
+        val response = store.assistantModelPreview("Reopen Book train", propose(CompleteTasks(listOf("invented"), false)), 5)
+        assertTrue(response.preview().cards.isEmpty())
+        assertTrue(apply(store.assistantPreview("Reopen Book train")))
+        assertFalse(task(id).done)
+    }
+
+    @Test fun versionedReferencesResolveIdsAndRejectTitlesAndCoercion() = scenario {
+        val id = run(CreateTask("Measure"))
+        val request = "Add Cut after Measure"
+        val body = """{"outcome":"propose","commands":[{"tool":"createTask","arguments":{"title":"Cut","prerequisites":["$id"]}}],"requiresConfirmation":false,"message":""}"""
+        val preview = store.assistantModelPreview(request, body, 4)
+        assertTrue(apply(preview), preview)
+        assertEquals(id, snapshot().dependencies.single().from)
+        run(Undo)
+        val v5 = body.replace("prerequisites", "prerequisiteIds")
+        assertTrue(apply(store.assistantModelPreview(request, v5, 5)))
+        run(Undo)
+        for (invalid in listOf(body, v5.replace(id, "Measure"), v5.replace("false", "\"false\""),
+            v5.replace("\"title\":", "\"title\":\"Other\",\"title\":"))) {
+            assertTrue(store.assistantModelPreview(request, invalid, 5).preview().cards.isEmpty())
+        }
+        assertEquals(1, snapshot().tasks.size)
+    }
+
+    @Test fun historyUsesThePublicHeadAndKeepsExplicitOrder() = scenario {
+        val id = run(CreateTask("Pack suitcase"))
+        run(EditTask(id, priority = "high"))
+        val before = store.readRows()
+        val proposal = store.assistantPreview("Undo, then delete Pack suitcase")
+        assertEquals(listOf("undo", "trash"), proposal.preview().cards.map { it.glyph }, proposal)
+        assertTrue(apply(proposal))
+        assertNotNull(task(id).deletedAt)
+        assertEquals("none", task(id).priority)
+        run(Undo)
+        assertEquals(before, store.readRows())
+        assertTrue(apply(store.assistantPreview("Undo")))
+        assertEquals("none", task(id).priority)
+        assertTrue(apply(store.assistantPreview("Redo")))
+        assertEquals("high", task(id).priority)
+        unlock(true)
+        run(CreateList("Confidential", isPrivate = true))
+        assertTrue(store.assistantPreview("Undo").preview().cards.isEmpty())
+        assertFalse(codec.parseToJsonElement(store.assistantContext("Undo")).jsonObject
+            .getValue("context").jsonObject.getValue("history").jsonObject.getValue("canUndo").jsonPrimitive.boolean)
+    }
+
+    @Test fun defaultsOrderingAndRecurringStatusAreVisibleWithoutLeakingHiddenSiblings() = scenario {
+        run(CreateList("First"))
+        unlock(true)
+        run(CreateList("Confidential", isPrivate = true))
+        val list = run(CreateList("Errands"))
+        val t = run(CreateTask("Yoga", listId = list, repeatRule = RepeatRule("daily", "2026-12-15", times = listOf("10:00"))))
+        run(SetAlertDefaults(dateTime = "08:45"))
+        fun context(text: String) = codec.parseToJsonElement(store.assistantContext(text)).jsonObject.getValue("context").jsonObject
+        val row = context("Move Errands to the front").getValue("lists").jsonArray.first().jsonObject
+        assertEquals(list, row.getValue("id").jsonPrimitive.content)
+        assertEquals(1, row.getValue("rank").jsonPrimitive.int)
+        assertEquals(2, row.getValue("siblingCount").jsonPrimitive.int)
+        val skip = context("Skip the next Yoga occurrence")
+        assertEquals("open", skip.getValue("occurrences").jsonArray.first().jsonObject.getValue("status").jsonPrimitive.content)
+        assertNull(context("Pause Yoga")["occurrences"])
+        run(PauseSeries(t, true))
+        val resume = context("Resume Yoga")
+        assertNull(resume["occurrences"])
+        assertTrue(resume.getValue("tasks").jsonArray.single().jsonObject.getValue("paused").jsonPrimitive.boolean)
+        assertTrue(store.assistantContext("Remind me about Yoga").contains("08:45"))
+    }
+
+    @Test fun mixedBulkOmitsDoneTargetsAndTrackerQuantityStaysOneEntry() = scenario {
+        val a = run(CreateTask("Collect keys"))
+        val b = run(CreateTask("Collect bag"))
+        run(CompleteTasks(listOf(a), true))
+        val mixed = store.assistantPreview("Complete Collect keys and Collect bag")
+        assertEquals("Complete · Collect bag", mixed.preview().cards.single().title)
+        assertTrue(apply(mixed))
+        assertTrue(task(b).done)
+        assertTrue(store.assistantPreview("Complete Collect bag").preview().cards.isEmpty())
+        run(SaveTracker(Tracker(name = "Water", fields = listOf(TrackField("amount", "Amount", "count", unit = "glasses")))))
+        val two = store.assistantPreview("Log 2 glasses of water")
+        assertTrue(apply(two), two)
+        assertEquals("2", snapshot().tracking!!.entries.single().value("amount"))
+    }
+}

@@ -1,0 +1,207 @@
+package daylight.store
+
+import daylight.core.*
+import kotlinx.datetime.*
+import kotlinx.serialization.json.*
+
+private const val MAX_MATCHES = 12
+private val word = Regex("[\\p{L}\\p{N}]+")
+internal fun words(text: String) = word.findAll(text.lowercase()).map { it.value }.joinToString(" ")
+internal fun named(request: String, name: String): Boolean {
+    val key = words(name)
+    return key.isNotBlank() && " ${words(request)} ".contains(" $key ")
+}
+
+internal fun Deadline.publicDate() = buildJsonObject {
+    put("date", date)
+    time?.let { put("time", it) }
+    zone?.let { put("zone", it) }
+}
+
+/** A bounded retrieval projection. It never uses the UI's unlock status or a redacted snapshot. */
+internal class AssistantContext(val state: State, val env: Environment, val request: String) {
+    private val query = words(request)
+    private val queryWords = normalizedWords(request).toSet()
+    private val restoring = Regex("\\b(restore|recover|undelete|bring .{1,100} back)\\b").containsMatchIn(query)
+    private val ordering = Regex("\\b(first|last|front|back|end|start|top|bottom|reorder|position|rank|ahead|above|below|before|after|earlier|later|second|third|fourth|fifth|move up|move down)\\b").containsMatchIn(query)
+    private val occurrenceRequested =
+        !Regex("\\b(pause|resume|unpause|suspend)\\b").containsMatchIn(query) &&
+        Regex("\\b(skip|postpone|occurrences?|instance|next|cancel|this time|reopen|complete|done|check off|tick off|missed|reschedule|mark)\\b")
+            .containsMatchIn(query)
+    private val alertDefaultsRelevant =
+        Regex("\\b(due|deadline|remind|alert|alerts|reminder|reminders|notification|notifications|notify|repeat|every|block|schedule|reschedule)\\b")
+            .containsMatchIn(query)
+    private fun score(name: String): Int {
+        val key = words(name)
+        if (key.isNotEmpty() && " $query ".contains(" $key ")) return 1000 + key.length
+        return normalizedWords(name).count { it in queryWords }
+    }
+    private fun <T> ranked(source: Collection<T>, name: (T) -> String): List<T> =
+        source.map { it to score(name(it)) }.filter { it.second > 0 }
+            .sortedByDescending { it.second }.take(MAX_MATCHES).map { it.first }
+
+    private fun visible(id: String?) = id == null || state.lists[id]?.isPrivate == false
+    private val publicLists = state.lists.values.filterNot { it.isPrivate }.sortedBy { it.order }
+    private val listOrder = publicLists.filter { !it.archived && it.deletedAt == null }
+    private val namedLists = publicLists.filter { named(request, it.name) && (it.deletedAt == null || restoring) }
+    private val pool = state.tasks.values.filter { t ->
+        visible(t.listId) && (t.deletedAt == null && state.lists[t.listId]?.archived != true || restoring && t.trashRoot)
+    }
+    private val groups = pool.filter { it.deletedAt == null }.groupBy { it.listId to it.parentId }
+    private val direct = ranked(pool) { it.title }
+    private val selected = (direct + pool.filter { t ->
+        namedLists.any { it.id == t.listId } || t.parentId != null && direct.any { it.id == t.parentId } ||
+            direct.any { it.parentId == t.id }
+    }).distinctBy { it.id }.take(MAX_MATCHES)
+    val tasks = selected.associateBy { it.id }
+    val lists = (namedLists + publicLists.filter { l -> selected.any { it.listId == l.id } } + listOrder)
+        .distinctBy { it.id }.take(MAX_MATCHES * 2).associateBy { it.id }
+    private val privacy = AssistantPrivacy(state)
+    val trackers = ranked(state.trackers.values.filter {
+        !it.isPrivate && (it.deletedAt == null || restoring)
+    }) { it.name }.associateBy { it.id }
+    val templates = ranked(state.templates.values.filter {
+        it.privateListId == null && it.tasks.all { t -> visible(t.listId) } && privacy.permits(listOf("template:${it.id}"))
+    }) { it.name }.associateBy { it.id }
+    val ranges = ranked(state.ranges.values.filter { visible(it.listId) }) { it.name }.associateBy { it.id }
+    val suggestions = ranked(state.memoryItems(env).map { it.value }.filter {
+        visible(it.listId) && privacy.permits(listOf("memory:${it.id}", "preset:${it.id}")) &&
+            it.trackerLink?.let { link -> state.trackers[link.trackerId]?.isPrivate != false } != true
+    }) { it.name }.associateBy { it.id }
+    val entries = state.trackEntries.values.filter { it.trackerId in trackers && it.source != "health" &&
+        (it.deletedAt == null || restoring) }.sortedByDescending { it.at }.take(MAX_MATCHES).associateBy { it.id }
+    val excuses = state.excuses.values.filter { it.trackerId in trackers }.take(MAX_MATCHES).associateBy { it.id }
+    private val planner by lazy { state.planner(env) }
+    private val recurring by lazy { SeriesEngine(env, state.exceptions) }
+    // Include explicitly named dates before nearby occurrences. A past check-in
+    // and a future exception can refer to the same recurring task.
+    private fun requestedDates(today: LocalDate): Set<LocalDate> {
+        val dates = mutableSetOf<LocalDate>()
+        Regex("""\b\d{4}-\d\d-\d\d\b""").findAll(request).take(8).forEach {
+            runCatching { LocalDate.parse(it.value) }.getOrNull()?.let(dates::add)
+        }
+        for (month in Month.entries) {
+            val name = month.name.lowercase()
+            if (!query.contains(name.take(3))) continue
+            val label = "(?:$name|" + name.take(3) + ")"
+            val pattern = Regex("""\b(?:([0-3]?\d) $label|$label ([0-3]?\d))(?: (\d{4}))?\b""")
+            for (match in pattern.findAll(query).take(8)) {
+                val day = (match.groups[1] ?: match.groups[2]!!).value.toInt()
+                val year = match.groups[3]?.value?.toInt() ?: today.year
+                runCatching { LocalDate(year, month, day) }.getOrNull()?.let(dates::add)
+            }
+        }
+        return dates.take(8).toSet()
+    }
+    val occurrences by lazy {
+        if (!occurrenceRequested) return@lazy emptyMap<String, Occurrence>()
+        val day = env.today()
+        val requested = requestedDates(day)
+        selected.filter { it.repeatRule != null }.flatMap { task ->
+            val (due, _) = recurring.due(task)
+            val named = requested.flatMap { date -> recurring.between(task, date, date) }
+            (named + listOfNotNull(due) + recurring.between(task, day.shift(-1), day.shift(7)))
+                .distinctBy { it.id }.take(4)
+        }.take(MAX_MATCHES).associateBy { it.id }
+    }
+
+    private fun taskMetadata(t: Task): JsonObject = buildJsonObject {
+        val task = planner.project(t)
+        put("id", t.id); put("title", t.title); put("listId", t.listId)
+        if (t.parentId in tasks) put("parentId", t.parentId)
+        put("done", task.done); put("deadline", task.deadline?.publicDate() ?: JsonNull)
+        if (t.trashRoot) put("deleted", true)
+        if (t.priority != "none") put("priority", t.priority)
+        if (t.tags.isNotEmpty()) put("tags", codec.encodeToJsonElement(t.tags))
+        if (ordering && t.deletedAt == null) {
+            val siblings = groups.getValue(t.listId to t.parentId).sortedBy { it.order }
+            put("rank", siblings.indexOf(t)); put("siblingCount", siblings.size)
+        }
+        if (t.readyToStart) put("readyToStart", true)
+        t.repeatRule?.let { rule ->
+            put("paused", rule.pauses.any { it.start <= env.today().toString() && (it.end ?: "9999-12-31") >= env.today().toString() })
+            put("frequency", rule.frequency)
+        }
+    }
+
+    fun json(canUndo: Boolean, canRedo: Boolean): String {
+        val zone = env.zone()
+        return buildJsonObject {
+            put("request", request)
+            val now = env.now().toLocalDateTime(zone)
+            put("clock", "${now.date}T${now.time.toString().take(5)}:${now.second.toString().padStart(2, '0')}")
+            put("timeZone", zone.id)
+            putJsonObject("context") {
+                putJsonArray("lists") {
+                    for (list in lists.values) addJsonObject {
+                        put("id", list.id); put("name", list.name)
+                        if (list.archived) put("archived", true)
+                        if (list.deletedAt != null) put("deleted", true)
+                        if (ordering && list in listOrder) {
+                            put("rank", listOrder.indexOf(list)); put("siblingCount", listOrder.size)
+                        }
+                    }
+                }
+                put("tasks", JsonArray(selected.map(::taskMetadata)))
+                putJsonArray("trackers") {
+                    for (t in trackers.values) addJsonObject {
+                        put("id", t.id); put("name", t.name)
+                        putJsonArray("fields") {
+                            for (f in t.fields.filterNot { it.hidden }) addJsonObject {
+                                put("id", f.id); put("name", f.name); put("type", f.type)
+                                put("required", f.required)
+                                if (f.unit.isNotEmpty()) put("unit", f.unit)
+                                if (f.options.isNotEmpty()) put("options", codec.encodeToJsonElement(f.options))
+                            }
+                        }
+                    }
+                }
+                fun names(key: String, pairs: Map<String, String>) {
+                    if (pairs.isNotEmpty()) putJsonArray(key) {
+                        for ((id, name) in pairs) addJsonObject { put("id", id); put("name", name) }
+                    }
+                }
+                names("templates", templates.mapValues { it.value.name })
+                names("ranges", ranges.mapValues { it.value.name })
+                names("memory", suggestions.mapValues { it.value.name })
+                if (entries.isNotEmpty()) putJsonArray("entries") {
+                    for (e in entries.values) addJsonObject {
+                        put("id", e.id); put("trackerId", e.trackerId); put("day", e.day)
+                    }
+                }
+                if (excuses.isNotEmpty()) putJsonArray("excuses") {
+                    for (e in excuses.values) addJsonObject {
+                        put("id", e.id); put("trackerId", e.trackerId); put("start", e.start); put("end", e.end)
+                    }
+                }
+                if (occurrences.isNotEmpty()) putJsonArray("occurrences") {
+                    for (o in occurrences.values) addJsonObject {
+                        put("id", o.id); put("taskId", o.taskId); put("status", o.status)
+                        put("start", o.start.publicDate())
+                    }
+                }
+                if (selected.any { it.blocks.isNotEmpty() }) putJsonArray("blocks") {
+                    for (t in selected) for (b in t.blocks.take(4)) addJsonObject {
+                        put("id", b.id); put("taskId", t.id); put("date", b.date)
+                        put("time", b.time); put("durationMin", b.durationMin)
+                    }
+                }
+                if (selected.any { it.alerts.isNotEmpty() }) putJsonArray("alerts") {
+                    for (t in selected) for (a in t.alerts.take(4)) addJsonObject {
+                        put("id", a.id); put("taskId", t.id); put("anchor", a.anchor); put("offsetMin", a.offsetMin)
+                    }
+                }
+                val links = state.edges.values.filter { it.from in tasks && it.to in tasks }
+                if (links.isNotEmpty()) putJsonArray("dependencies") {
+                    for (link in links) addJsonObject { put("from", link.from); put("to", link.to) }
+                }
+                if (Regex("\\b(undo|redo|revert)\\b").containsMatchIn(query)) putJsonObject("history") {
+                    put("canUndo", canUndo); put("canRedo", canRedo)
+                }
+            }
+            if (alertDefaultsRelevant) putJsonObject("observations") {
+                put("alertDefaults", codec.encodeToJsonElement(state.preferences.alertDefaults))
+            }
+        }.toString()
+    }
+}

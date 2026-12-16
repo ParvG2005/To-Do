@@ -1,0 +1,214 @@
+package daylight.store
+
+import daylight.core.*
+import daylight.db.Operation
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.*
+import kotlin.uuid.ExperimentalUuidApi
+import kotlin.uuid.Uuid
+
+@Serializable internal data class AssistantPreview(
+    val request: String, val outcome: String, val message: String = "",
+    val requiresConfirmation: Boolean = false, val cards: List<AssistantCard> = emptyList(), val token: String = ""
+)
+
+private data class PendingAssistant(
+    val request: String, val calls: Map<Int, AssistantCall>, val version: Int, val confirmation: Boolean,
+    val encoded: String, val revision: List<Pair<Long, Long>>, val expires: Long, val zone: String
+)
+
+private data class StagedAssistant(
+    val after: Map<String, String>, val cards: Map<Int, AssistantCard>, val historyOnly: Command?
+)
+
+private fun List<Operation>.nextOperation(redo: Boolean) =
+    if (redo) lastOrNull { it.undone == 1L } else firstOrNull { it.undone == 0L }
+
+private fun Operation.journal() = codec.decodeFromString<Journal>(changes)
+private fun List<Operation>.revision() = map { it.seq to it.undone }
+
+/** No command or proposal is accepted from the confirm button. It only redeems a one-use
+ * preview produced by this store. Changes are revalidated in a single write transaction. */
+internal class AssistantSession(private val store: DaylightStore) {
+    private val pending = MutableStateFlow<PendingAssistant?>(null)
+    private val env get() = store.env
+    private fun now() = env.now().toEpochMilliseconds()
+    private fun operations() = store.db.recordsQueries.history(now() - 30 * DAY).executeAsList()
+    private fun context(request: String, rows: Map<String, String>): AssistantContext {
+        require(request.isNotBlank() && request.length <= 2000)
+        val state = State(rows)
+        require(!AssistantPrivacy(state).mentions(request))
+        return AssistantContext(state, env, request)
+    }
+
+    fun context(request: String): String = try {
+        store.db.transactionWithResult {
+            require(prohibitedRequest(request) == null)
+            val context = context(request, store.readRows())
+            val policy = AssistantPrivacy(context.state)
+            val history = operations()
+            fun available(redo: Boolean) = history.nextOperation(redo)?.journal()?.let(policy::permits) == true
+            context.json(available(false), available(true))
+        }
+    } catch (_: Exception) { "{}" }
+
+    private fun simulate(
+        scope: AssistantContext, before: Map<String, String>, calls: Map<Int, AssistantCall>,
+        history: List<Operation>, version: Int, confirmation: Boolean, dropping: Boolean
+    ): StagedAssistant {
+        val results = mutableMapOf<Int, String>()
+        val cards = linkedMapOf<Int, AssistantCard>()
+        var rows = before
+        var bodyStarted = false
+        var historyOnly: Command? = null
+        val remaining = history.toMutableList()
+        for ((index, call) in calls) {
+            val command = try { call.bind(results, version) } catch (e: NoSuchElementException) {
+                if (dropping) continue else throw e // A card that depended on a removed result must go too.
+            }
+            val working = State(rows)
+            scope.checkTarget(command, results.values, working)
+            if (command is CompleteTasks || command is ScheduleTasks) {
+                val redundant = when (command) {
+                    is CompleteTasks -> command.ids.map { id ->
+                        val item = working.tasks.getValue(id)
+                        val series = working.seriesFor(item)
+                        if (series == null) {
+                            val tree = Tree(working.tasks)
+                            tree.branch(id).all { it.done == command.done }
+                        } else {
+                            val occurrence = SeriesEngine(env, working.exceptions)
+                                .find(series, requireNotNull(command.occurrenceId))
+                            require(occurrence.status in setOf("open", "postponed", "done"))
+                            val done = if (id == series.id) occurrence.status == "done" else id in occurrence.completedSteps
+                            done == command.done
+                        }
+                    }
+                    is ScheduleTasks -> command.ids.map { id ->
+                        working.tasks.getValue(id).deadline == command.deadline?.resolved(env.zone())
+                    }
+                    else -> emptyList()
+                }
+                if (redundant.all { it }) continue
+                require(redundant.none { it })
+            }
+            val card = working.assistantCard(command, env)
+            require(!card.destructive || confirmation)
+            val after = if (command == Undo || command == Redo) {
+                require(!bodyStarted)
+                val redo = command == Redo
+                val op = requireNotNull(remaining.nextOperation(redo))
+                val journal = op.journal()
+                require(AssistantPrivacy(working).permits(journal))
+                remaining[remaining.indexOf(op)] = op.copy(undone = if (redo) 0L else 1L)
+                historyOnly = command
+                rows.toMutableMap().apply {
+                    for (change in journal.changes) {
+                        val value = if (redo) change.after else change.before
+                        if (value == null) remove(change.key) else put(change.key, value)
+                    }
+                }
+            } else {
+                bodyStarted = true
+                val editor = Editor(working, env, false)
+                editor.applyCommand(command)?.let { results[index] = it }
+                require(!editor.privateAccess && editor.purged.isEmpty())
+                working.records()
+            }
+            val changed = (rows.keys + after.keys).filter { rows[it] != after[it] }
+            if (changed.isEmpty()) continue
+            require(AssistantPrivacy(State(rows)).permits(changed) && AssistantPrivacy(State(after)).permits(changed))
+            cards[index] = card
+            rows = after
+        }
+        return StagedAssistant(rows, cards, historyOnly.takeIf { cards.size == 1 && !bodyStarted })
+    }
+
+    @OptIn(ExperimentalUuidApi::class)
+    private fun stage(
+        scope: AssistantContext, before: Map<String, String>, calls: Map<Int, AssistantCall>,
+        version: Int, confirmation: Boolean, dropping: Boolean = false
+    ): String {
+        val history = operations()
+        val staged = simulate(scope, before, calls, history, version, confirmation, dropping)
+        val cards = staged.cards.values.toList()
+        if (cards.isEmpty() || staged.after == before) return codec.encodeToString(
+            AssistantPreview(scope.request, "unchanged", if (dropping) "No changes selected." else "There’s nothing to change."))
+        val preview = AssistantPreview(scope.request, "propose", requiresConfirmation = cards.any { it.destructive },
+            cards = cards, token = Uuid.random().toString())
+        val encoded = codec.encodeToString(preview)
+        pending.value = PendingAssistant(scope.request, calls.filterKeys { it in staged.cards }, version, confirmation,
+            encoded, history.revision(), now() + 5 * 60_000L, env.zone().id)
+        return encoded
+    }
+
+    fun preview(request: String, response: String? = null, version: Int = 5): String {
+        pending.value = null
+        return try {
+            require(version == 4 || version == 5)
+            store.db.transactionWithResult {
+                val rows = store.readRows()
+                prohibitedRequest(request)?.let {
+                    val quote = request.takeIf { text -> text.length <= 2000 &&
+                        !AssistantPrivacy(State(rows)).mentions(text) && it.message.startsWith("I can't give medical advice") }
+                    return@transactionWithResult codec.encodeToString(AssistantPreview(quote.orEmpty(), it.outcome, it.message))
+                }
+                val scope = context(request, rows)
+                val answer = if (response == null) AssistantParser(scope).answer() else {
+                    require(response.length <= 32_768)
+                    require(!AssistantPrivacy(scope.state).mentions(response))
+                    modelAnswer(response)
+                }
+                if (answer.outcome == "propose") {
+                    require(answer.message.isEmpty() && answer.commands.size in 1..16)
+                    stage(scope, rows, answer.commands.withIndex().associate { it.index + 1 to it.value }, version,
+                        answer.requiresConfirmation)
+                } else {
+                    require(answer.outcome in listOf("refuse", "clarify", "unchanged"))
+                    require(answer.commands.isEmpty() && !answer.requiresConfirmation && answer.message.isNotBlank())
+                    codec.encodeToString(AssistantPreview(request, answer.outcome, answer.message.take(300)))
+                }
+            }
+        } catch (_: Exception) {
+            codec.encodeToString(AssistantPreview("", "clarify", "Which public item and change did you mean?"))
+        }
+    }
+
+    private fun redeem(proposal: String): PendingAssistant {
+        val prior = requireNotNull(pending.value)
+        require(prior.encoded == proposal && pending.compareAndSet(prior, null))
+        require(now() <= prior.expires && prior.zone == env.zone().id && prior.revision == operations().revision())
+        return prior
+    }
+
+    fun drop(proposal: String, index: Int): String = try {
+        store.db.transactionWithResult {
+            val prior = redeem(proposal)
+            val key = prior.calls.keys.elementAt(index)
+            val rows = store.readRows()
+            stage(context(prior.request, rows), rows, prior.calls - key, prior.version, prior.confirmation, dropping = true)
+        }
+    } catch (_: Exception) {
+        codec.encodeToString(AssistantPreview("", "clarify", "Please review the request again. Nothing changed."))
+    }
+
+    fun apply(proposal: String): String = try {
+        store.db.transaction {
+            val prior = redeem(proposal)
+            val before = store.readRows()
+            val scope = context(prior.request, before)
+            val result = simulate(scope, before, prior.calls, operations(), prior.version, prior.confirmation, false)
+            require(result.cards.values.toList() == codec.decodeFromString<AssistantPreview>(prior.encoded).cards)
+            require(before != result.after)
+            if (result.historyOnly != null) store.rewind(result.historyOnly == Redo)
+            else store.commit(before, result.after, Editor(State(before), env, false), "assistant")
+        }
+        """{"ok":true}"""
+    } catch (_: Exception) {
+        """{"ok":false,"error":"Please review the request again. Nothing changed."}"""
+    }
+
+    fun cancel() { pending.value = null }
+}

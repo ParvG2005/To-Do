@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate or check the Phase 4 Kotlin command schema and held-out fixtures."""
+"""Generate or check the Kotlin assistant command schema and held-out fixtures."""
 from argparse import ArgumentParser
 from collections import Counter
 from datetime import datetime
@@ -13,10 +13,10 @@ from jsonschema import Draft202012Validator, FormatChecker
 
 HERE = Path(__file__).resolve().parent
 COMMANDS = HERE.parent / "shared/core/src/commonMain/kotlin/daylight/core/Commands.kt"
-VERSION = 4
+VERSION = 5
 IRREVERSIBLE = {"deleteNow", "deleteAll", "forgetMemory", "forgetAll"}
 DESCRIPTIONS = {
-    "createTask": "Create a task with optional steps. Omit the list for Inbox. Use a parent ID for a subtask.",
+    "createTask": "Create a task with optional steps. Omit the list for Inbox. Use a parent ID for a subtask. Use prerequisiteIds for exact task IDs, never titles.",
     "editTask": "Change only the supplied task fields. Use clearDeadline to remove the deadline.",
     "moveTasks": "Move ordered branches together. The position is zero-based. Omit both destination IDs for Inbox.",
     "completeTasks": "Complete or reopen tasks. Confirm before completing unfinished branches.",
@@ -24,7 +24,7 @@ DESCRIPTIONS = {
     "deleteTasks": "After confirmation, move selected tasks and their descendants to Recently Deleted.",
     "tagTasks": "Add tags to selected tasks without removing other tags.",
     "createList": "Create a list. A private list needs device authentication.",
-    "editList": "Edit the list, change its position or set its archive status.",
+    "editList": "Edit the list, change its position or set its archive status. Position is zero-based within active lists of the same privacy.",
     "deleteList": "After confirmation, move a list and its contents to Recently Deleted.",
     "restore": "Restore a deleted task branch or deleted list.",
     "saveTemplate": "Save the task and nested steps as a reusable template.",
@@ -232,7 +232,7 @@ def prop(tool, key, kind):
         return {"const": False}
     if kind == "List<String>":
         spec = {"type": "array", "items": TEXT}
-        if key == "moreIds":
+        if key in {"moreIds", "prerequisiteIds"}:
             spec.update(uniqueItems=True)
         elif key == "ids" or tool == "tagTasks":
             spec.update(minItems=1, uniqueItems=True)
@@ -272,6 +272,9 @@ def schema():
             if not match:
                 raise ValueError(f"Unsupported {name} property: {declaration}")
             key, kind, default = match.groups()
+            if name == "createTask" and key == "prerequisites":
+                # Legacy UI and preset titles are never valid assistant references.
+                continue
             fields[key] = prop(name, key, kind)
             if default is None:
                 required.append(key)
@@ -346,6 +349,8 @@ def validate_examples(path, validators, frozen, seen):
                         raise ValueError(f"{key} does not come from context")
                 if set(args.get("ids", [])) - tasks:
                     raise ValueError("Unknown task")
+                if set(args.get("prerequisiteIds", [])) - tasks:
+                    raise ValueError("Unknown prerequisite ID")
                 if set(args.get("moreIds", [])) - targets or args.get("id") in args.get("moreIds", []):
                     raise ValueError("Unknown or repeated target in bulk operation")
                 if "from" in args and args["from"] == args["to"]:

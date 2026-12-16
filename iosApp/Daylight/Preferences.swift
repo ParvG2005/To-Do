@@ -8,6 +8,11 @@ struct PreferencesScreen: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 PageHeader(back: "Today", title: "Settings")
+                group("Assistant") {
+                    Button { model.path.append(.pro) } label: {
+                        row("Daylight Pro", model.pro.available ? "Preview active" : "")
+                    }
+                }
                 group("Notifications") { NotificationSummary() }
                 group("Appearance") {
                     menu("Appearance", "appearance", options.appearance,

@@ -45,10 +45,12 @@ struct TodayScreen: View {
                         Text("A clear day").font(.head(24))
                         Text(sizeClass == .regular ? "Capture anything. It stays on this device — no account, no sign-up." : "Capture anything. It stays on this iPhone — no account, no sign-up.")
                             .multilineTextAlignment(.center).foregroundStyle(Color.muted).lineSpacing(3)
-                        Button { model.capture() } label: {
-                            Label(model.state.tasks.isEmpty ? "Capture your first task" : "Capture a task",systemImage:"plus").fullButton()
-                        }.accessibilityIdentifier("FirstCapture")
-                        Button("Start from a template") { model.path.append(.templates) }.foregroundStyle(Color.blueInk).font(.bodyText(16,bold:true)).frame(minHeight:44)
+                        VStack(spacing: 16) {
+                            Button { model.capture() } label: {
+                                Label(model.state.tasks.isEmpty ? "Capture your first task" : "Capture a task",systemImage:"plus").fullButton()
+                            }.accessibilityIdentifier("FirstCapture")
+                            Button("Start from a template") { model.path.append(.templates) }.foregroundStyle(Color.blueInk).font(.bodyText(16,bold:true)).frame(minHeight:44)
+                        }.anchorPreference(key: AssistantAvoidance.self, value: .bounds) { $0 }
                     }.padding(24).surface().frame(maxWidth:400).frame(maxWidth:.infinity).padding(.top,48)
                 }
             }.padding(20)

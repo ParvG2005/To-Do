@@ -21,6 +21,59 @@ final class DaylightUITests: XCTestCase {
     }
 
     @MainActor
+    func testAssistantPreview() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing", "-daylight-assistant-preview", "-AppleLanguages", "(en)",
+                               "-AppleLocale", "en_US", "-AppleInterfaceStyle", "Light"]
+        app.launch()
+        func screen(_ name: String) {
+            let image = XCTAttachment(screenshot: app.screenshot())
+            image.name = name
+            image.lifetime = .keepAlways
+            add(image)
+        }
+        let orb = app.descendants(matching: .any)["AssistantOrb"].firstMatch
+        let confirm = app.buttons["ConfirmAssistant"]
+        func ask(_ request: String) {
+            tap(orb)
+            let input = app.descendants(matching: .any)["AssistantInput"].firstMatch
+            tap(input)
+            input.typeText(request)
+            tap(app.buttons["Send request"])
+        }
+        XCTAssertTrue(orb.waitForExistence(timeout: 15))
+        XCTAssertFalse(orb.frame.intersects(app.buttons["FirstCapture"].frame))
+        XCTAssertFalse(orb.frame.intersects(app.buttons["Start from a template"].frame))
+        XCTAssertFalse(orb.frame.intersects(app.buttons["Capture"].frame))
+        screen("Assistant orb")
+        ask("Add Buy printer ink, add Return library books and add Pick up dry cleaning")
+        XCTAssertTrue(confirm.waitForExistence(timeout: 6))
+        screen("Review changes")
+        tap(confirm)
+        ask("Delete Buy printer ink")
+        XCTAssertTrue(confirm.waitForExistence(timeout: 6))
+        XCTAssertEqual(confirm.label, "Delete 1 task")
+        screen("Delete confirmation")
+        tap(app.buttons["Cancel"])
+        ask("What should I take for this headache?")
+        XCTAssertTrue(app.buttons["Log 2 glasses of water"].waitForExistence(timeout: 6))
+        XCTAssertFalse(confirm.exists)
+        screen("Refusal")
+        tap(app.buttons["Close Assistant"])
+        app.terminate()
+        app.launchArguments[1] = "-daylight-paywall-preview"
+        app.launch()
+        tap(app.buttons["Settings"])
+        tap(app.buttons["Daylight Pro"])
+        let monthly = app.buttons["Pro.monthly"]
+        XCTAssertTrue(monthly.waitForExistence(timeout: 6))
+        screen("Daylight Pro")
+        tap(monthly)
+        XCTAssertTrue(app.buttons["StartPro"].label.contains("$1.99"))
+    }
+
+    @MainActor
     func testCaptureDeadlineCompleteAndUndoAcrossTabs() {
         let app = start()
         tap(app.buttons["FirstCapture"])

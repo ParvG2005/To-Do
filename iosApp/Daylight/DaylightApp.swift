@@ -41,6 +41,7 @@ extension Notification.Name {
 struct RootScreen: View {
     @Environment(Planner.self) var model
     @Environment(\.scenePhase) var phase
+    @State private var barHeight: CGFloat = 130
     var body: some View {
         @Bindable var model = model
         NavigationStack(path:$model.path) {
@@ -60,6 +61,7 @@ struct RootScreen: View {
                     case .folder(let id): FolderScreen(id:id)
                     case .item(let id): DetailScreen(id:id)
                     case .settings: PreferencesScreen()
+                    case .pro: ProScreen()
                     case .backup: BackupScreen()
                     case .notifications: NotificationSettings()
                     case .healthAccess: HealthAccessScreen()
@@ -77,7 +79,10 @@ struct RootScreen: View {
             }
             .background(Color.paper.ignoresSafeArea())
         }
-        .safeAreaInset(edge:.bottom, spacing:0) { BottomBar() }
+        .safeAreaInset(edge:.bottom, spacing:0) {
+            BottomBar().onGeometryChange(for: CGFloat.self) { $0.size.height } action: { barHeight = $0 }
+        }
+        .modifier(AssistantSurface(barHeight: barHeight))
         .frame(maxWidth:760).frame(maxWidth:.infinity)
         .background(Color.paper.ignoresSafeArea())
         .font(.bodyText()).foregroundStyle(Color.ink).tint(.blueInk)
@@ -128,7 +133,7 @@ struct RootScreen: View {
         .task(id:phase) { if phase == .active { await model.health.refresh(model) } }
         .task { while !Task.isCancelled {
             do { try await Task.sleep(for:.seconds(30)) } catch { break }
-            if phase == .active { model.reload() }
+            if phase == .active { model.reload(); model.pro.refresh() }
         }}
     }
 }
@@ -205,7 +210,7 @@ struct BottomBar: View {
     }
     var showTabs: Bool {
         switch model.path.last {
-        case .notifications, .healthAccess, .backup, .settings, .trash, .archive, .item, .capacity, .memory: false
+        case .notifications, .healthAccess, .backup, .settings, .pro, .trash, .archive, .item, .capacity, .memory: false
         default: true
         }
     }

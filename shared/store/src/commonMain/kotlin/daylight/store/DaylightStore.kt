@@ -25,6 +25,15 @@ class DaylightStore internal constructor(
     private val queries = db.recordsQueries
     private val unlocked = MutableStateFlow(false)
     private val parser = DateParser(env)
+    private val assistant = AssistantSession(this)
+
+    fun assistantContext(request: String): String = assistant.context(request)
+    fun assistantPreview(request: String): String = assistant.preview(request)
+    fun assistantModelPreview(request: String, response: String, schemaVersion: Int): String =
+        assistant.preview(request, response, schemaVersion)
+    fun assistantDrop(proposal: String, index: Int): String = assistant.drop(proposal, index)
+    fun assistantApply(proposal: String): String = assistant.apply(proposal)
+    fun assistantCancel() = assistant.cancel()
 
     init {
         db.transaction {
@@ -164,7 +173,7 @@ class DaylightStore internal constructor(
     internal fun readRows() = queries.allRecords().executeAsList().associate { it.key to it.payload }
     private fun operations() = queries.history(env.now().toEpochMilliseconds() - 30 * DAY).executeAsList()
 
-    private fun rewind(redo: Boolean) {
+    internal fun rewind(redo: Boolean) {
         val history = operations()
         val op: Operation = requireNotNull(if (redo) history.lastOrNull { it.undone == 1L }
             else history.firstOrNull { it.undone == 0L }) { "No history available" }

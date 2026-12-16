@@ -121,7 +121,7 @@ struct LibraryState: Decodable {
 }
 enum Page: Hashable {
     case tracker(String), trackExcuses(String)
-    case notifications, healthAccess, backup
+    case notifications, healthAccess, backup, pro
     case folder(String), item(String), settings, trash, search, templates, archive, memory, capacity, tags
 }
 enum Modal: Identifiable {
@@ -139,6 +139,7 @@ enum SectionTab: String, CaseIterable { case today = "Today", inbox = "Inbox", l
     let searchPublisher = SearchPublisher()
     var publishesSystemData = false
     let reminders = ReminderService()
+    let pro: DaylightPro
     private let clock: () -> Date
     var now: Date
     var state = LibraryState()
@@ -160,7 +161,8 @@ enum SectionTab: String, CaseIterable { case today = "Today", inbox = "Inbox", l
     let health = TrackHealth()
     private var toastTask: _Concurrency.Task<Void, Never>?
     struct Result: Decodable { let ok: Bool; let error, id: String? }
-    init(path: String, clock: @escaping () -> Date = { .now }) {
+    init(path: String, pro: DaylightPro = DaylightPro(), clock: @escaping () -> Date = { .now }) {
+        self.pro = pro
         self.clock = clock
         now = clock()
         store = FactoryKt.openStore(path: path)
@@ -225,17 +227,27 @@ enum SectionTab: String, CaseIterable { case today = "Today", inbox = "Inbox", l
                 _Concurrency.Task { await health.writeLatest(tracker,model:self,id:id) }
             }
             reminders.requestRefresh()
-            self.toast = toast
-            toastTask?.cancel()
-            if toast != nil {
-                toastTask = _Concurrency.Task { [weak self] in
-                    try? await _Concurrency.Task.sleep(for: .seconds(5))
-                    if !_Concurrency.Task.isCancelled { self?.toast = nil }
-                }
-            }
+            showToast(toast)
             if ["moveTasks","deleteTasks","completeTasks","scheduleTasks","scheduleBlocks","tagTasks"].contains(op) { deselect() }
             return true
         } catch { self.error = error.localizedDescription; return false }
+    }
+    private func showToast(_ toast: String?) {
+        self.toast = toast
+        toastTask?.cancel()
+        if toast != nil {
+            toastTask = _Concurrency.Task { [weak self] in
+                try? await _Concurrency.Task.sleep(for: .seconds(5))
+                if !_Concurrency.Task.isCancelled { self?.toast = nil }
+            }
+        }
+    }
+    func didApplyAssistantChanges() {
+        reload()
+        deselect()
+        reminders.requestRefresh()
+        updateSurfaces()
+        showToast("Changes applied")
     }
     func deselect() { selecting = false; selected = [] }
     func toggle(_ ids: [String], complete: Bool, confirmed: Bool = false, occurrence:String? = nil, overrideBlocked:Bool = false) {

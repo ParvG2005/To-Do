@@ -80,12 +80,25 @@ internal class Editor(private val state: State, private val env: Environment, pr
 
     private fun create(c: CreateTask): String {
         val owner = destination(c.parentId, c.listId)
+        // Saved presets and the original capture form use titles. Assistant v5
+        // sends IDs, which must resolve exactly or the entire capture fails.
+        require(c.prerequisites.isEmpty() || c.prerequisiteIds.isEmpty()) { "Choose one prerequisite format" }
+        require(c.prerequisiteIds.distinct().size == c.prerequisiteIds.size) { "Duplicate prerequisite" }
         val id = freshId()
         val root = Task(id, c.title.trim(), c.notes, c.links.clean(), c.tags.clean(),
             c.priority, owner, c.parentId, deadline = c.deadline?.resolved(env.zone()))
         c.repeatRule?.validate()
         val block = c.block?.copy(id = freshId())?.resolved(env.zone())
         insert(listOf(root.copy(blocks = listOfNotNull(block), repeatRule = c.repeatRule, createdAt = now)), c.parentId, owner, null)
+        if (c.prerequisiteIds.isNotEmpty()) {
+            val tree = Tree(tasks)
+            for (source in c.prerequisiteIds) {
+                val prerequisite = task(source)
+                require(lists[prerequisite.listId]?.isPrivate != true) { "Unavailable prerequisite" }
+                tree.checkDependency(source, id, edges.values)
+                edges["$source/$id"] = Dependency(source, id, now)
+            }
+        }
         c.prerequisites.forEach { name ->
             val previous = tasks.values.filter { it.title.equals(name, true) && it.id != id && !it.done &&
                 it.deletedAt == null && lists[it.listId]?.let { l -> l.archived || l.isPrivate } != true }.maxByOrNull { it.createdAt }

@@ -32,6 +32,7 @@
 		138D15FC0D3FEC04444AB7B0 /* Design.swift in Sources */ = {isa = PBXBuildFile; fileRef = F96D2C859E994DDECFCAB86D /* Design.swift */; };
 		1BBA7325181B0ECC8E2D8FF6 /* HealthAccessScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 09B67F3A2D3C0A021CE4E519 /* HealthAccessScreen.swift */; };
 		1C8FAAE371950386FD7CE6BD /* SharePayload.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1706E63D34F1851484F74F5E /* SharePayload.swift */; };
+		1F4BB571A60E4DD76756AB2C /* DaylightPro.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17F3684577F39369F1D689B0 /* DaylightPro.swift */; };
 		2000E764FB22B6849903274D /* Track.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB4A5ACAA0729689F64EA233 /* Track.swift */; };
 		270DDA110A5D6F63829E10E4 /* Editors.swift in Sources */ = {isa = PBXBuildFile; fileRef = 306421EB529196A3592076D0 /* Editors.swift */; };
 		28A2A53844269C78FA041125 /* atkinsonhyperlegiblenext-OFL.txt in Resources */ = {isa = PBXBuildFile; fileRef = BA62B0D263A35753811ACB2C /* atkinsonhyperlegiblenext-OFL.txt */; };
@@ -71,7 +72,9 @@
 		9EC98DC3FA1573C79C860EB0 /* SystemActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0582773EABA0D50F7A7761A /* SystemActions.swift */; };
 		A20FD924C26329A259FD1EDB /* BricolageGrotesque.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 1D68BE63045240B2B6430585 /* BricolageGrotesque.ttf */; };
 		A42F178ED84E448C33B4351F /* DaylightWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 86AC75003159F5F30AD00C0D /* DaylightWidgets.swift */; };
+		A5887A04E20BA5C9917D0C3D /* ProScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = B945119A6ECC63E4A84F8694 /* ProScreen.swift */; };
 		AB431FA5AB491FF350F07597 /* DaylightSnapshots.swift in Sources */ = {isa = PBXBuildFile; fileRef = 58037AF564B804AB823FAFD0 /* DaylightSnapshots.swift */; };
+		ACCF03249DB2393D6D7EB57B /* AssistantTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 87DE38649B7CF2F57D5AB3CD /* AssistantTests.swift */; };
 		B3042DFBE588658F497D4875 /* PlanningModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = C153D7BD3BE096C9E2B93B8D /* PlanningModels.swift */; };
 		B3F263103940D79A5DE30A0D /* ReminderService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B62FEAF46B65E71603C3A5E /* ReminderService.swift */; };
 		B43F2968A22CFFDA5847424D /* BackupScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 393D933148375CAE03C5D95D /* BackupScreen.swift */; };
@@ -88,6 +91,7 @@
 		DC6A65A583E7F0710997FE4B /* SharePayload.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1706E63D34F1851484F74F5E /* SharePayload.swift */; };
 		EA7D7F21D24D63AD8378A9D0 /* Agenda.swift in Sources */ = {isa = PBXBuildFile; fileRef = F610E65930150072EA901678 /* Agenda.swift */; };
 		EB7CEA649D40746A50A1B91E /* SharePayload.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1706E63D34F1851484F74F5E /* SharePayload.swift */; };
+		EE09C973FFF91E58A9618293 /* AssistantWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC2B934101B8372E6B8CF0D8 /* AssistantWindow.swift */; };
 		F9F80C0A7CB794C2E7279FF2 /* PlanScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = B955354DB4A9745FEED0A20E /* PlanScreen.swift */; };
 		FD0BC2CE21FF729012878D2F /* Lists.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82A382627C1D9159D88C4FFE /* Lists.swift */; };
 /* End PBXBuildFile section */
@@ -163,6 +167,7 @@
 		09B67F3A2D3C0A021CE4E519 /* HealthAccessScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HealthAccessScreen.swift; sourceTree = "<group>"; };
 		10779DCEF21CF32F7EC93208 /* PrivateLock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrivateLock.swift; sourceTree = "<group>"; };
 		1706E63D34F1851484F74F5E /* SharePayload.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharePayload.swift; sourceTree = "<group>"; };
+		17F3684577F39369F1D689B0 /* DaylightPro.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DaylightPro.swift; sourceTree = "<group>"; };
 		1997492A3C52CC9ED8391CF0 /* TrackModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrackModels.swift; sourceTree = "<group>"; };
 		1B5AA55A7817C2636CA9E072 /* ReminderViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReminderViews.swift; sourceTree = "<group>"; };
 		1D68BE63045240B2B6430585 /* BricolageGrotesque.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = BricolageGrotesque.ttf; sourceTree = "<group>"; };
@@ -189,6 +194,7 @@
 		7C6CAD97E10B3704AA519FF4 /* MemoryScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryScreen.swift; sourceTree = "<group>"; };
 		82A382627C1D9159D88C4FFE /* Lists.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Lists.swift; sourceTree = "<group>"; };
 		86AC75003159F5F30AD00C0D /* DaylightWidgets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DaylightWidgets.swift; sourceTree = "<group>"; };
+		87DE38649B7CF2F57D5AB3CD /* AssistantTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssistantTests.swift; sourceTree = "<group>"; };
 		89D8D04E1B522613C9F18F7D /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
 		8C8BFEA0B3418861FFBC86ED /* Daylight.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Daylight.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		8E4FD1C7E172BAE47EC4B7F2 /* TrackerIntegrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrackerIntegrationTests.swift; sourceTree = "<group>"; };
@@ -197,6 +203,7 @@
 		A855BCB6F2B90260593D299F /* WidgetViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetViews.swift; sourceTree = "<group>"; };
 		A9B78A10458D8CED5A8B62D3 /* PrivateLockTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrivateLockTests.swift; sourceTree = "<group>"; };
 		B0582773EABA0D50F7A7761A /* SystemActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemActions.swift; sourceTree = "<group>"; };
+		B945119A6ECC63E4A84F8694 /* ProScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProScreen.swift; sourceTree = "<group>"; };
 		B955354DB4A9745FEED0A20E /* PlanScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanScreen.swift; sourceTree = "<group>"; };
 		BA3D9977A12A1F243BD10E9D /* TaskPlanning.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskPlanning.swift; sourceTree = "<group>"; };
 		BA62B0D263A35753811ACB2C /* atkinsonhyperlegiblenext-OFL.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "atkinsonhyperlegiblenext-OFL.txt"; sourceTree = "<group>"; };
@@ -212,6 +219,7 @@
 		7A6E5D4C3B2A19080F1E2D3C /* TagsScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TagsScreen.swift; sourceTree = "<group>"; };
 		D7DC5181B18265874A63315F /* TrackerBridgeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrackerBridgeTests.swift; sourceTree = "<group>"; };
 		DB4A5ACAA0729689F64EA233 /* Track.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Track.swift; sourceTree = "<group>"; };
+		DC2B934101B8372E6B8CF0D8 /* AssistantWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssistantWindow.swift; sourceTree = "<group>"; };
 		E38D828FE4D1F56919064A3E /* Timeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Timeline.swift; sourceTree = "<group>"; };
 		E81878BD38358ABA7E8E62E0 /* DaylightWidgets.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = DaylightWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		F610E65930150072EA901678 /* Agenda.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Agenda.swift; sourceTree = "<group>"; };
@@ -239,8 +247,10 @@
 				C51D3A5C1F901C30AB805D09 /* Fonts */,
 				8F5BC3E17CE49300E33FEDE5 /* Services */,
 				F610E65930150072EA901678 /* Agenda.swift */,
+				DC2B934101B8372E6B8CF0D8 /* AssistantWindow.swift */,
 				393D933148375CAE03C5D95D /* BackupScreen.swift */,
 				C1DCDE6FC1381B288D4C7894 /* DaylightApp.swift */,
+				17F3684577F39369F1D689B0 /* DaylightPro.swift */,
 				F96D2C859E994DDECFCAB86D /* Design.swift */,
 				6160CDC47CBB51561B73BC93 /* Detail.swift */,
 				306421EB529196A3592076D0 /* Editors.swift */,
@@ -253,6 +263,7 @@
 				C153D7BD3BE096C9E2B93B8D /* PlanningModels.swift */,
 				B955354DB4A9745FEED0A20E /* PlanScreen.swift */,
 				5856733DB649691AAF545F5D /* Preferences.swift */,
+				B945119A6ECC63E4A84F8694 /* ProScreen.swift */,
 				1B5AA55A7817C2636CA9E072 /* ReminderViews.swift */,
 				734284D87CB3BA4E4581538F /* RepeatEditor.swift */,
 				C365E4475513ADCFA39AE5A1 /* SearchScreen.swift */,
@@ -275,6 +286,7 @@
 		36ADC51ADA423508AF347E1B /* DaylightTests */ = {
 			isa = PBXGroup;
 			children = (
+				87DE38649B7CF2F57D5AB3CD /* AssistantTests.swift */,
 				58037AF564B804AB823FAFD0 /* DaylightSnapshots.swift */,
 				93B582E132EF9049C4718541 /* PlannerIntegrationTests.swift */,
 				A9B78A10458D8CED5A8B62D3 /* PrivateLockTests.swift */,
@@ -596,10 +608,12 @@
 			buildActionMask = 2147483647;
 			files = (
 				EA7D7F21D24D63AD8378A9D0 /* Agenda.swift in Sources */,
+				EE09C973FFF91E58A9618293 /* AssistantWindow.swift in Sources */,
 				B43F2968A22CFFDA5847424D /* BackupScreen.swift in Sources */,
 				773AB34D9FB39F8ACBE8B9B4 /* CaptureSpeech.swift in Sources */,
 				4F8A3B6B3881CEF959B45BE4 /* DaylightApp.swift in Sources */,
 				47B0623BAED3B434848D5F31 /* DaylightIntents.swift in Sources */,
+				1F4BB571A60E4DD76756AB2C /* DaylightPro.swift in Sources */,
 				58CAFBC3B5ECBC8F9F476219 /* Design.swift in Sources */,
 				613CA5442A13BA8B71526E41 /* Detail.swift in Sources */,
 				270DDA110A5D6F63829E10E4 /* Editors.swift in Sources */,
@@ -612,6 +626,7 @@
 				B3042DFBE588658F497D4875 /* PlanningModels.swift in Sources */,
 				56A00A655D8442E83C38C76D /* Preferences.swift in Sources */,
 				C24B18990806B71C4240461F /* PrivateLock.swift in Sources */,
+				A5887A04E20BA5C9917D0C3D /* ProScreen.swift in Sources */,
 				B3F263103940D79A5DE30A0D /* ReminderService.swift in Sources */,
 				6B59C8770C54FDD894818ADA /* ReminderViews.swift in Sources */,
 				2A998FAED88D31A2D79976EB /* RepeatEditor.swift in Sources */,
@@ -649,6 +664,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				ACCF03249DB2393D6D7EB57B /* AssistantTests.swift in Sources */,
 				AB431FA5AB491FF350F07597 /* DaylightSnapshots.swift in Sources */,
 				7C3F13E59CE74D06057E6416 /* PlannerIntegrationTests.swift in Sources */,
 				6504001C0103FAE555C573AD /* PrivateLockTests.swift in Sources */,

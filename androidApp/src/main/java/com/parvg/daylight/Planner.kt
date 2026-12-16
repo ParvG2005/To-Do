@@ -30,6 +30,8 @@ class DaylightApp:Application() {
 }
 
 class Planner @JvmOverloads constructor(val app:Application, val store:daylight.store.DaylightStore=openStore(app)):AndroidViewModel(app) {
+    internal val pro = ProPreview(app)
+    internal val assistant = AssistantSession(this)
     var state by mutableStateOf(store.androidSnapshot())
         private set
     var now by mutableStateOf(ZonedDateTime.now())
@@ -91,7 +93,10 @@ class Planner @JvmOverloads constructor(val app:Application, val store:daylight.
     fun open(route:String){ selection=emptySet(); destinations.trySend(route) }
     fun back(){ if(modal!=null)dismiss() else open("back") }
     fun sheet(route:String){modal=route}
-    fun dismiss(){modal=null;sharedTitle="";sharedLink="";dictated=null;selectedTime=null}
+    fun dismiss(){
+        if (modal == "assistant") assistant.clear()
+        modal=null;sharedTitle="";sharedLink="";dictated=null;selectedTime=null
+    }
     fun toast(message:String) {
         noticeJob?.cancel()
         notice=message

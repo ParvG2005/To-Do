@@ -43,9 +43,11 @@ import kotlinx.coroutines.withContext
     // Same summary as iOS and the Plan › Day header: "3h 40m planned · 2 due".
     val summary=plan?.let{" · ${duration(it.minutes)} planned · ${it.deadlines} due"}.orEmpty()
     Column {
-        Header("Today",subtitle=date.format(DateTimeFormatter.ofPattern("EEE d MMM"))+summary) {
-            Action(Icons.Rounded.Settings,"Settings"){model.open("settings")}
-            Menu(options=listOf<Pair<String,()->Unit>>("Search" to {model.open("search")},"Start from template" to {model.open("templates")})+model.history())
+        Box(Modifier.keepClearOfOrb(model)) {
+            Header("Today",subtitle=date.format(DateTimeFormatter.ofPattern("EEE d MMM"))+summary) {
+                Action(Icons.Rounded.Settings,"Settings"){model.open("settings")}
+                Menu(options=listOf<Pair<String,()->Unit>>("Search" to {model.open("search")},"Start from template" to {model.open("templates")})+model.history())
+            }
         }
         plan?.let { DayAgenda(model,date,it,true) }
     }
@@ -97,7 +99,9 @@ import kotlinx.coroutines.withContext
             items(unscheduled,key={it.id}) { task->
                 Row(Modifier.fillMaxWidth().background(colors.surfaceVariant),verticalAlignment=Alignment.CenterVertically){
                     Box(Modifier.weight(1f)){TaskRow(model,task,includeChildren=false)}
-                    Action(Icons.Rounded.MoreTime,"Schedule "+task.title){model.selectedDate=date;model.sheet("schedule/"+task.id)}
+                    Box(Modifier.keepClearOfOrb(model)) {
+                        Action(Icons.Rounded.MoreTime,"Schedule "+task.title){model.selectedDate=date;model.sheet("schedule/"+task.id)}
+                    }
                 }
             }
         }
@@ -122,7 +126,7 @@ import kotlinx.coroutines.withContext
             Text(model.time(model.now.toLocalTime().toString()),Modifier.background(fillBlue,CircleShape).padding(horizontal=6.dp,vertical=2.dp),style=type.labelSmall,color=Color.White)
             HorizontalDivider(color=colors.primary)
         }
-        Panel(Modifier.padding(start=65.dp,top=32.dp)){
+        Panel(Modifier.padding(start=65.dp,top=32.dp).keepClearOfOrb(model)){
             Column(Modifier.fillMaxWidth().padding(horizontal=18.dp,vertical=24.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(12.dp)){
                 Icon(Icons.Rounded.WbTwilight,null,Modifier.background(colors.primaryContainer,CircleShape).padding(15.dp).size(32.dp),tint=colors.primary)
                 Text("A clear day",style=type.headlineMedium,textAlign=TextAlign.Center)

@@ -14,9 +14,9 @@ data class CreateTask(
     val notes: String = "", val links: List<String> = emptyList(), val tags: List<String> = emptyList(),
     val priority: String = "none", val deadline: Deadline? = null, val steps: List<String> = emptyList(),
     val block: WorkBlock? = null, val repeatRule: RepeatRule? = null, val suggestionId: String? = null,
-    val prerequisites: List<String> = emptyList()
-,
-    val alerts: List<Alert>? = null) : Command
+    val prerequisites: List<String> = emptyList(),
+    val alerts: List<Alert>? = null,
+    val prerequisiteIds: List<String> = emptyList()) : Command
 
 @Serializable @SerialName("editTask")
 data class EditTask(
