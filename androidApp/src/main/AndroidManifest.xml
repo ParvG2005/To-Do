@@ -44,6 +44,13 @@
                 <category android:name="android.intent.category.DEFAULT"/>
                 <data android:scheme="content" android:mimeType="application/vnd.parvg.daylight"/>
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:scheme="content"/>
+                <data android:mimeType="application/zip"/>
+                <data android:mimeType="application/octet-stream"/>
+            </intent-filter>
         </activity>
         <activity android:name=".ShareActivity" android:exported="true" android:theme="@style/ShareTheme"
             android:excludeFromRecents="true" android:taskAffinity="" android:windowSoftInputMode="adjustResize">
@@ -94,7 +101,6 @@
             <intent-filter>
                 <action android:name="android.intent.action.TIME_SET"/>
                 <action android:name="android.intent.action.TIMEZONE_CHANGED"/>
-                <action android:name="android.intent.action.DATE_CHANGED"/>
             </intent-filter>
         </receiver>
         <receiver android:name=".surfaces.TodayReceiver" android:label="@string/surface_today" android:exported="false">

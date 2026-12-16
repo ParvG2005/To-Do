@@ -170,8 +170,10 @@ internal suspend fun HealthGateway.importRecords(
     if (!access.canRead(link.type, background)) return false
     val earliest = now.minus(if (HISTORY in access.granted) 90L else 30L, DAYS)
     // Re-read the boundary to merge sleep spans and daily flow, including late records.
+    // The 30/90-day window only bounds the first import. Later runs resume from the last import point,
+    // however long the app was away, because Health Connect keeps serving data after the first grant.
     val cursor = link.through?.let { Instant.ofEpochMilli(it).minus(2, DAYS) }
-    val start = cursor?.takeIf { it < now }?.coerceAtLeast(earliest) ?: earliest
+    val start = cursor?.takeIf { it < now } ?: earliest
     val records = samples(link.type, start, now).filterNot { it.own }.distinctBy { it.sampleId }
     return records.isEmpty() || save(ImportHealth(link.id, records))
 }

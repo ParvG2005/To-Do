@@ -39,10 +39,10 @@ import kotlinx.coroutines.withContext
         if(provided!=null){value=provided;return@produceState}
         value=withContext(Dispatchers.Default){model.schedule(date)}
     }
-    val minutes=plan?.minutes?:0
-    val duration=listOfNotNull((minutes/60).takeIf{it>0}?.let{"$it h"},(minutes%60).takeIf{it>0}?.let{"$it min"}).joinToString(" ")
+    // Same summary as iOS and the Plan › Day header: "3h 40m planned · 2 due".
+    val summary=plan?.let{" · ${duration(it.minutes)} planned · ${it.deadlines} due"}.orEmpty()
     Column {
-        Header("Today",subtitle=date.format(DateTimeFormatter.ofPattern("EEE d MMM"))+if(duration.isBlank())"" else " · $duration planned") {
+        Header("Today",subtitle=date.format(DateTimeFormatter.ofPattern("EEE d MMM"))+summary) {
             Action(Icons.Rounded.Settings,"Settings"){model.open("settings")}
             Menu(options=listOf<Pair<String,()->Unit>>("Search" to {model.open("search")},"Start from template" to {model.open("templates")})+model.history())
         }

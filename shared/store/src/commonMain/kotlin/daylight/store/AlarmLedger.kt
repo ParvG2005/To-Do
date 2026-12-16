@@ -13,6 +13,8 @@ interface AlarmLedger {
     fun remove(row: AlarmRow)
     fun clear()
     fun deliveries(rows: List<AlarmRow>): List<Delivery>
+    /** Called right after a request with no alarm row (Ready to start) has been posted. */
+    fun posted(delivery: Delivery) {}
 }
 
 /** This table follows the physical alarms, independently of edits to the user's library. */
@@ -29,6 +31,7 @@ class SqlAlarmLedger(private val store: DaylightStore) : AlarmLedger {
 
     override fun remove(row: AlarmRow) { queries.removeAlarm(row.key, row.fireAt) }
     override fun clear() { queries.clearAlarms() }
+    override fun posted(delivery: Delivery) = store.consumeReady(delivery)
 
     override fun deliveries(rows: List<AlarmRow>): List<Delivery> {
         if (rows.isEmpty()) return emptyList()

@@ -83,6 +83,10 @@ private val hashTag=Regex("""(?<!\S)#([\p{L}\p{N}_-]+)""")
     var choice by rememberSaveable{mutableStateOf<String?>(null)}
     val preset=choice?.let{codec.decodeFromString<Preset>(it)}
     var ignore by rememberSaveable{mutableStateOf(false)}
+    // Per-part removal of parsed chips, as on iOS: each chip drops only its own part.
+    var dropDue by rememberSaveable{mutableStateOf(false)}
+    var dropBlock by rememberSaveable{mutableStateOf(false)}
+    var droppedAlerts by rememberSaveable{mutableStateOf(listOf<Int>())}
     var useDate by rememberSaveable{mutableStateOf(kind=="captureDate")}
     var date by rememberSaveable{mutableStateOf((if(useDate)model.selectedDate else model.today).toString())}
     var timed by rememberSaveable{mutableStateOf(model.selectedTime!=null)}
@@ -106,7 +110,9 @@ private val hashTag=Regex("""(?<!\S)#([\p{L}\p{N}_-]+)""")
     LaunchedEffect(Unit){focus.requestFocus();if(kind=="dictate")model.listen?.invoke()}
     LaunchedEffect(model.dictated){model.dictated?.let{change(it);model.dictated=null}}
     fun add(){
-        val p=if(ignore)ParsedCapture(input) else codec.decodeFromString<ParsedCapture>(store.parseInList(input,list))
+        val raw=if(ignore)ParsedCapture(input) else codec.decodeFromString<ParsedCapture>(store.parseInList(input,list))
+        val p=raw.copy(deadline=raw.deadline.takeUnless{dropDue},block=raw.block.takeUnless{dropBlock},
+            alerts=raw.alerts.filterIndexed{i,_->i !in droppedAlerts})
         val at=if(useDate)Deadline(date,time.takeIf{timed}) else p.deadline?:preset?.deadline
         val work=when {
             useDate && block->WorkBlock(date=date,time=time.takeIf{timed},durationMin=minutes.toIntOrNull()?:0)
@@ -135,15 +141,24 @@ private val hashTag=Regex("""(?<!\S)#([\p{L}\p{N}_-]+)""")
         Text(if(parent==null)"New task" else "Add step",style=type.titleLarge)
         Button(onClick=::add,enabled=input.isNotBlank(),colors=ButtonDefaults.buttonColors(containerColor=fillBlue,contentColor=Color.White)){Text("Add")}
     }
-    androidx.compose.foundation.text.BasicTextField(title,{change(it);ignore=false;removeRule=false},Modifier.fillMaxWidth().testTag("capture-title").focusRequester(focus).padding(vertical=8.dp),
+    androidx.compose.foundation.text.BasicTextField(title,{change(it);ignore=false;removeRule=false;dropDue=false;dropBlock=false;droppedAlerts=emptyList()},Modifier.fillMaxWidth().testTag("capture-title").focusRequester(focus).padding(vertical=8.dp),
         textStyle=type.titleLarge.copy(color=colors.onSurface),maxLines=4,
         keyboardOptions=KeyboardOptions(imeAction=ImeAction.Done),keyboardActions=KeyboardActions(onDone={if(input.isNotBlank())add()}),
         cursorBrush=androidx.compose.ui.graphics.SolidColor(colors.primary),decorationBox={inner->
             if(title.isEmpty())Text(if(model.talking)"Listening…" else "What do you need to do?",color=colors.secondary,style=type.titleLarge)
             inner()
         })
-    if(!ignore && parsed.phrase!=null || useDate || hashtags.isNotEmpty() || preset!=null || manualRule!=null)Strip {
-        if(!ignore)parsed.phrase?.let{Chip("$it  ×",true){ignore=true}}
+    if(!ignore && (parsed.deadline!=null || parsed.block!=null || parsed.repeatRule!=null || parsed.alerts.isNotEmpty()) || useDate || hashtags.isNotEmpty() || preset!=null || manualRule!=null)Strip {
+        if(!ignore) {
+            parsed.deadline?.takeUnless{dropDue}?.let{Chip(model.due(it)+"  ×",true){dropDue=true}}
+            parsed.block?.takeUnless{dropBlock}?.let{b->
+                Chip(model.due(b.start())+" · "+duration(b.durationMin)+"  ×",true){dropBlock=true}
+            }
+            if(manualRule==null)parsed.repeatRule?.takeUnless{removeRule}?.let{Chip(captureRule(it)+"  ×",true){removeRule=true}}
+            parsed.alerts.forEachIndexed{i,a->
+                if(i !in droppedAlerts)Chip(model.captureAlert(a)+"  ×",true){droppedAlerts=droppedAlerts+i}
+            }
+        }
         if(useDate)Chip(model.due(Deadline(date,time.takeIf{timed}))+"  ×",true){useDate=false}
         if(manualRule!=null)Chip(manualRule.frequency+"  ×",true){ruleText=null}
         hashtags.forEach { tag->Chip("#$tag  ×"){change(title.replace("#$tag","").trim())} }
@@ -211,4 +226,24 @@ private val hashTag=Regex("""(?<!\S)#([\p{L}\p{N}_-]+)""")
         OutlinedTextField(notes,{notes=it},Modifier.fillMaxWidth(),label={Text("Notes")})
     }
     if(menu.isEmpty()) Text("Try “every Tue 7:30am” or “tomorrow 1pm for 20 min”",style=type.bodySmall,color=colors.secondary)
+}
+
+// Chip labels match iOS (PlanningModels.swift RepeatRule.description, ReminderService.swift Alert.label).
+private fun captureRule(rule:RepeatRule):String {
+    val unit=when(rule.frequency){"weekly"->"week";"monthly"->"month";"yearly"->"year";else->"day"}
+    var text=if(rule.interval==1)"Every $unit" else "Every ${rule.interval} ${unit}s"
+    val days=rule.weekdays.filter{it in 1..7}.map{DayOfWeek.of(if(it==1)7 else it-1).getDisplayName(java.time.format.TextStyle.SHORT,Locale.getDefault())}
+    if(days.isNotEmpty())text+=" · "+days.joinToString(", ")
+    rule.monthDay?.let{text+=" · $it"}
+    return text
+}
+private fun interval(min:Int)=if(min%60==0)(if(min==60)"1 hour" else "${min/60} hours") else "$min min"
+private fun Planner.captureAlert(alert:Alert):String {
+    if(alert.kind=="ready-to-start")return "Ready to start"
+    alert.epochMillis?.let{val at=Instant.ofEpochMilli(it).atZone(now.zone);return at.format(DateTimeFormatter.ofPattern("d MMM"))+" "+time(at.toLocalTime().toString())}
+    if(alert.daysBefore!=0)return (if(alert.daysBefore==1)"1 day before" else "${alert.daysBefore} days before")+(alert.time?.let{" · "+time(it)}?:"")
+    alert.time?.let{return "On the day · "+time(it)}
+    val target=when(alert.anchor){"deadline"->"deadline";"block"->"block start";else->"occurrence start"}
+    if(alert.offsetMin==0)return "At $target"
+    return "${interval(kotlin.math.abs(alert.offsetMin))} ${if(alert.offsetMin<0)"before" else "after"} $target"
 }

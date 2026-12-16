@@ -31,6 +31,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import com.parvg.daylight.DaylightTheme
 import com.parvg.daylight.R
 import daylight.core.Tracker
+import daylight.store.openLockedStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -73,24 +74,23 @@ fun HealthAccessScreen(onBack: () -> Unit) {
                     Text(stringResource(R.string.surface_health_body), color = colors.onSurfaceVariant, style = type.bodyLarge)
                     Text(stringResource(R.string.surface_types), Modifier.padding(top = 12.dp),
                         color = colors.onSurfaceVariant, style = type.labelMedium)
+                    val rows = rememberHealthRows()
                     Surface(
                         color = colors.surface, shape = RoundedCornerShape(12.dp),
                         border = BorderStroke(1.dp, colors.outlineVariant)
                     ) {
                         Column {
-                            val rows = listOf(
-                                R.drawable.surface_sleep to R.string.surface_sleep,
-                                R.drawable.surface_fitness to R.string.surface_fitness,
-                                R.drawable.surface_water to R.string.surface_water,
-                                R.drawable.surface_period to R.string.surface_period
-                            )
-                            rows.forEachIndexed { index, (icon, label) ->
+                            rows.forEachIndexed { index, (type, direction) ->
                                 if (index != 0) HorizontalDivider(color = colors.outlineVariant)
                                 Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).padding(14.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                                    Icon(painterResource(icon), null, tint = colors.onSurfaceVariant)
-                                    Text(stringResource(label), style = type.bodyMedium)
+                                    Icon(painterResource(type.icon), null, tint = colors.onSurfaceVariant)
+                                    Column {
+                                        Text(stringResource(type.label), style = MaterialTheme.typography.bodyMedium)
+                                        direction?.let { Text(stringResource(it), color = colors.onSurfaceVariant,
+                                            style = MaterialTheme.typography.bodySmall) }
+                                    }
                                 }
                             }
                         }
@@ -111,6 +111,49 @@ fun HealthAccessScreen(onBack: () -> Unit) {
                 }
             }
         }
+    }
+}
+
+private val HealthType.icon get() = when (this) {
+    HealthType.Sleep -> R.drawable.surface_sleep
+    HealthType.Fitness -> R.drawable.surface_fitness
+    HealthType.Water -> R.drawable.surface_water
+    HealthType.Period -> R.drawable.surface_period
+}
+
+private val HealthType.label get() = when (this) {
+    HealthType.Sleep -> R.string.surface_sleep
+    HealthType.Fitness -> R.string.surface_fitness
+    HealthType.Water -> R.string.surface_water
+    HealthType.Period -> R.string.surface_period
+}
+
+/**
+ * What each tracker with health sync actually uses (type and direction). Private trackers are left out
+ * because this screen opens without the Private lock. With no linked tracker, or no readable library,
+ * the four supported types are listed with no direction.
+ */
+// Display order of the rationale (matches the original design list).
+private val rationaleOrder = listOf(HealthType.Sleep, HealthType.Fitness, HealthType.Water, HealthType.Period)
+
+@Composable
+private fun rememberHealthRows(): List<Pair<HealthType, Int?>> {
+    val context = LocalContext.current
+    val linked by produceState<List<Tracker>?>(null) {
+        value = withContext(Dispatchers.IO) {
+            safely { openLockedStore(context).readSnapshot().tracking?.trackers.orEmpty() }
+        }?.filter { (it.healthRead || it.healthWrite) && !it.archived && it.deletedAt == null && !it.isPrivate }.orEmpty()
+    }
+    // Show the general list until trackers load, so the heading never sits over an empty card.
+    val trackers = linked ?: return rationaleOrder.map { it to null }
+    val used = trackers.mapNotNull { t -> HealthType.forKind(t.starterKind)?.let { it to t } }
+        .groupBy({ it.first }, { it.second })
+    if (used.isEmpty()) return rationaleOrder.map { it to null }
+    return rationaleOrder.mapNotNull { type ->
+        val list = used[type] ?: return@mapNotNull null
+        val read = list.any { it.healthRead }
+        val write = list.any { it.healthWrite }
+        type to if (read && write) R.string.surface_dir_both else if (read) R.string.surface_dir_read else R.string.surface_dir_write
     }
 }
 

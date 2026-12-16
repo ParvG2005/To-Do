@@ -13,6 +13,7 @@ import com.parvg.daylight.surfaces.SurfaceServices
 import daylight.core.*
 import daylight.scheduler.AlarmEvent
 import daylight.scheduler.AlarmReconciler
+import daylight.store.AlarmRow
 import daylight.store.SqlAlarmLedger
 import daylight.store.openLockedStore
 import daylight.store.reconciliationWork
@@ -44,10 +45,16 @@ object DaylightAlerts {
     private val lock = Mutex()
     private val mutableState = MutableStateFlow(AlertStatus())
     val state: StateFlow<AlertStatus> = mutableState.asStateFlow()
+    /** In-app overlay only. Every alert is posted to the shade first; see [AlarmAdapter.post]. */
     internal val banners = MutableSharedFlow<Delivery>(extraBufferCapacity = 8)
 
     internal fun showBanner(item: Delivery): Boolean =
         banners.subscriptionCount.value > 0 && banners.tryEmit(item)
+
+    /** Same "EEE d MMM" label as Settings; falls back to the raw ISO date. */
+    internal fun coverageLabel(date: String): String = runCatching {
+        java.time.LocalDate.parse(date).format(java.time.format.DateTimeFormatter.ofPattern("EEE d MMM"))
+    }.getOrDefault(date)
 
     fun route(intent: Intent?): Delivery? = intent?.takeIf { it.action == OPEN }?.delivery()
 
@@ -72,7 +79,7 @@ object DaylightAlerts {
             !manager.areNotificationsEnabled() -> "Notifications are off"
             manager.getNotificationChannel(channel)?.importance == NotificationManager.IMPORTANCE_NONE ->
                 "Turned off in Android settings"
-            alertId in current.beyond[ownerId].orEmpty() -> current.coverage?.let { "Alerts scheduled through $it" }
+            alertId in current.beyond[ownerId].orEmpty() -> current.coverage?.let { "Alerts scheduled through ${coverageLabel(it)}" }
                 ?: "Outside the current alert queue"
             else -> current.failures.entries.firstOrNull { it.key.endsWith("/$alertId") }?.value
         }
@@ -141,25 +148,44 @@ object DaylightAlerts {
 
     private fun processAction(app: Context, intent: Intent) {
         val delivery = intent.delivery() ?: return
-        val store = openLockedStore(app)
         val action = intent.action ?: return
-        val ok = if (action == "quickLog") {
-            if (delivery.isPrivate || delivery.category != "quickLog") return
-            val command = LogEntry(delivery.ownerId, occurrenceId = delivery.occurrenceId,
-                alertId = delivery.alertId, quick = true)
-            codec.parseToJsonElement(store.execute(codec.encodeToString<Command>(command)))
-                .jsonObject["ok"]?.jsonPrimitive?.booleanOrNull == true
-        } else {
-            // Android authenticates this specific PendingIntent. A newly-private task with an
-            // old public action must fail the shared store's own privacy check.
-            val authenticated = delivery.isPrivate && action == "complete" &&
-                !app.service<KeyguardManager>().isDeviceLocked
-            store.respondToAlert(delivery, action, authenticated)
+        val manager = app.service<NotificationManager>()
+        val store = openLockedStore(app)
+        val ok = when {
+            action == "quickLog" -> {
+                if (delivery.isPrivate || delivery.category != "quickLog") false
+                else {
+                    val command = LogEntry(delivery.ownerId, occurrenceId = delivery.occurrenceId,
+                        alertId = delivery.alertId, quick = true)
+                    codec.parseToJsonElement(store.execute(codec.encodeToString<Command>(command)))
+                        .jsonObject["ok"]?.jsonPrimitive?.booleanOrNull == true
+                }
+            }
+            else -> {
+                // Android authenticates this specific PendingIntent. A newly-private task with an
+                // old public action must fail the shared store's own privacy check.
+                val authenticated = delivery.isPrivate && action == "complete" &&
+                    !app.service<KeyguardManager>().isDeviceLocked
+                store.respondToAlert(delivery, action, authenticated)
+            }
         }
-        if (ok) {
-            app.service<NotificationManager>().cancel(delivery.key, REMINDER_ID)
-            SurfaceServices.afterCommit(app)
-        }
+        if (ok) SurfaceServices.afterCommit(app)
+        // A rejected Complete on a task that is still actionable but now Private (its list became
+        // Private after posting, or the device stayed locked) is replaced in place by the Private
+        // version: redacted title, Complete behind device authentication, and a tap that opens the
+        // app at the lock. Android 12+ blocks activity starts from a notification-action receiver
+        // (trampoline), so the notification itself is the way into the app.
+        val locked = if (ok || action != "complete") null else
+            SqlAlarmLedger(store).deliveries(listOf(AlarmRow(delivery.key, delivery.fireAt, false, 0)))
+                .firstOrNull { it.isPrivate }
+        if (locked != null) postNow(app, manager, locked.redacted())
+        else manager.cancel(delivery.key, REMINDER_ID) // iOS dismisses after every action, even a rejected one.
+    }
+
+    @android.annotation.SuppressLint("MissingPermission")
+    private fun postNow(app: Context, manager: NotificationManager, item: Delivery) {
+        if (manager.areNotificationsEnabled()) manager.notify(item.key, REMINDER_ID, notification(app, item))
+        else manager.cancel(item.key, REMINDER_ID)
     }
 }
 

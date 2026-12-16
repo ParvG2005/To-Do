@@ -18,6 +18,10 @@ class AlarmReconcilerTest {
     private val posted = mutableListOf<Delivery>()
     private var cancelled = 0
     private var broken = false
+    /** Simulates the process dying right after a ledger delete has committed. */
+    private var dieAfterDelete = false
+    private class Death : Error()
+    private val consumed = mutableListOf<Delivery>()
     private val device = object : AlarmDevice {
         override fun exists(row: AlarmRow) = actual[row.requestCode] != null
         override fun cancel(row: AlarmRow) { actual.remove(row.requestCode); cancelled++ }
@@ -33,19 +37,32 @@ class AlarmReconcilerTest {
     private val book = object : AlarmLedger {
         override fun pending() = rows.values.toList()
         override fun record(row: AlarmRow) { check(rows.put(row.key, row) == null) }
-        override fun remove(row: AlarmRow) { rows.remove(row.key) }
-        override fun clear() = rows.clear()
+        override fun remove(row: AlarmRow) {
+            rows.remove(row.key)
+            if (dieAfterDelete) throw Death()
+        }
+        override fun clear() {
+            rows.clear()
+            if (dieAfterDelete) throw Death()
+        }
+        override fun posted(delivery: Delivery) {
+            check(delivery.key in posted.map { it.key })
+            consumed += delivery
+            work = work.filterNot { it.key == delivery.key }
+        }
         override fun deliveries(rows: List<AlarmRow>) = rows.mapNotNull { row ->
             work.find { it.key == row.key && it.fireAt == row.fireAt }
         }
     }
+    private var ready = emptyList<Delivery>()
     private fun sync(event: AlarmEvent = AlarmEvent.UPDATE, exact: Boolean = true, marker: Boolean = true,
                      allowed: Boolean = true): AlarmResult {
-        val future = work.filter { it.fireAt > now }
-        val result = AlarmReconciler(book, device).apply(AlertWork(candidates = future), TimeZone.UTC,
+        val future = work.filter { it.fireAt > now && !it.ready }
+        ready = work.filter { it.ready }
+        val result = AlarmReconciler(book, device).apply(AlertWork(candidates = future + ready), TimeZone.UTC,
             now, allowed, exact, marker, event)
         if (!broken) {
-            val expected = if (allowed) future.sortedBy { it.fireAt }.take(60) else emptyList()
+            val expected = if (allowed) future.sortedBy { it.fireAt }.take(60 - ready.size) else emptyList()
             assertEquals(expected.map { it.key }.toSet(), rows.keys)
             assertEquals(rows.values.toSet(), actual.values.toSet())
             assertTrue(rows.values.all { it.exact == exact })
@@ -142,5 +159,45 @@ class AlarmReconcilerTest {
         broken = false
         assertEquals(1, sync().posted)
         assertEquals(0, sync().posted)
+    }
+
+    @Test fun processDeathBetweenLedgerDeleteAndPostCannotLoseTheAlert() {
+        sync()
+        now += hour
+        dieAfterDelete = true
+        assertFailsWith<Death> { sync() }
+        // The row is gone, so the notification must already be in the shade.
+        assertEquals(listOf(work.first().key), posted.map { it.key })
+        dieAfterDelete = false
+        sync()
+        // Same on the rebuild path, which clears the whole ledger.
+        actual.clear()
+        now += hour
+        dieAfterDelete = true
+        assertFailsWith<Death> { sync() }
+        assertEquals(work.take(2).map { it.key }, posted.map { it.key })
+        dieAfterDelete = false
+        sync()
+        assertEquals(2, posted.size)
+    }
+
+    @Test fun readyToStartIsConsumedWhenPostedNotOnAcknowledgement() {
+        sync()
+        val alert = Delivery("blocked", "blocked", "r", now, "Ready to start: Submit", ready = true)
+        work = work + alert
+        val first = sync()
+        assertEquals(1, first.posted)
+        assertEquals(listOf(alert), consumed)
+        // The acknowledgement lost a race with an edit; the refresh must not post it again.
+        assertEquals(0, sync().posted)
+        assertEquals(listOf(alert.key), posted.map { it.key })
+        // A failed post is not consumed, so it is retried.
+        work = work + alert.copy(ownerId = "other", occurrenceId = "other")
+        broken = true
+        assertTrue(sync().failures.isNotEmpty())
+        broken = false
+        assertEquals(1, consumed.size)
+        assertEquals(1, sync().posted)
+        assertEquals(2, consumed.size)
     }
 }

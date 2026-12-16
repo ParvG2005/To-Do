@@ -263,3 +263,56 @@ class ReconciliationWindowTest {
         }
     }
 }
+
+/** 04 catch-up: a fired snooze survives later edits for 24 h, so a late alarm can still replay it,
+ * without hiding a newly scheduled request for the same alert. */
+internal fun Rig.checkSnoozeCatchUp() {
+    val ledger = SqlAlarmLedger(store)
+    val id = run(CreateTask("Call the bank", deadline = Deadline("2026-12-15", "10:30")))
+    val request = store.alertWork().candidates.single()
+    now = Instant.fromEpochMilliseconds(request.fireAt)
+    assertTrue(store.respondToAlert(request, "snooze10", false))
+    val snooze = store.alertWork().candidates.single()
+    assertTrue(snooze.snoozed)
+    val row = AlarmRow(snooze.key, snooze.fireAt, false, 7)
+    // The inexact alarm is deferred past its time and an unrelated commit lands first.
+    now += 25.minutes
+    run(CreateTask("Unrelated edit"))
+    restart()
+    assertEquals(listOf(snooze.key), SqlAlarmLedger(store).deliveries(listOf(row)).map { it.key })
+    assertEquals(snooze.fireAt, ledger.deliveries(listOf(row)).single().fireAt)
+    // A fired snooze no longer replaces a new request for the same alert.
+    run(EditTask(id, deadline = Deadline("2026-12-16", "10:30")))
+    assertEquals(request.fireAt + DAY, store.alertWork().candidates.single { it.key == request.key }.fireAt)
+    assertFalse(store.alertWork().candidates.single { it.key == request.key }.snoozed)
+    assertEquals(listOf(snooze.key), ledger.deliveries(listOf(row)).map { it.key })
+    // Pruned once catch-up (24 h) can no longer post it.
+    now = Instant.fromEpochMilliseconds(snooze.fireAt + DAY + 1)
+    run(CreateTask("Another edit"))
+    assertTrue(store.ledger().snoozes.isEmpty())
+}
+
+/** A posted Ready-to-start alert is consumed even when its acknowledgement loses a race with an edit. */
+internal fun Rig.checkReadyPostedOnce() {
+    val a = run(CreateTask("Draft"))
+    val c = run(CreateTask("Send"))
+    run(AddDependency(a, c)); run(SetReady(c, true))
+    run(CompleteTasks(listOf(a), true))
+    val batch = store.reconciliationWork()
+    val ready = batch.candidates.single { it.ready }
+    store.prepareChanges(AlertChanges(batch.revision, emptyList(), batch.candidates, 1, 0, null, emptyMap(), true, true))
+    SqlAlarmLedger(store).posted(ready)
+    run(CreateTask("Edit racing the acknowledgement"))
+    assertFalse(store.acknowledgeChanges(batch.revision, emptyMap()))
+    assertTrue(store.reconciliationWork().candidates.none { it.ready }, "refresh must not post it again")
+    // A new unblock records a new instant and fires again; a stale post cannot consume it.
+    run(CompleteTasks(listOf(a), false))
+    now += 1.minutes
+    run(CompleteTasks(listOf(a), true))
+    val again = store.reconciliationWork().candidates.single { it.ready }
+    assertEquals(now.toEpochMilliseconds(), again.fireAt)
+    SqlAlarmLedger(store).posted(ready)
+    assertEquals(again, store.reconciliationWork().candidates.single { it.ready })
+    SqlAlarmLedger(store).posted(again)
+    assertTrue(store.reconciliationWork().candidates.none { it.ready })
+}

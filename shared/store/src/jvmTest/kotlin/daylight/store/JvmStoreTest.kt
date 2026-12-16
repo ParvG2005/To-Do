@@ -29,6 +29,8 @@ class JvmStoreTest {
     @Test fun captureBlockJson() = scenario { checkCaptureBlockJson() }
     @Test fun notificationActions() = scenario { checkAlertActions() }
     @Test fun readyAlerts() = scenario { checkReadyAlerts() }
+    @Test fun readyPostedOnce() = scenario { checkReadyPostedOnce() }
+    @Test fun snoozeCatchUp() = scenario { checkSnoozeCatchUp() }
     @Test fun occurrenceAlerts() = scenario { checkOccurrenceAlerts() }
     @Test fun templates() = scenario { checkTemplatesAndDependencies() }
     @Test fun bulkRecovery() = scenario { checkBulkRecovery() }

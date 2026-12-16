@@ -57,3 +57,19 @@ To repeat, use a dedicated primary AVD and run `./gradlew :androidBenchmark:conn
 ## Reproduction
 
 Run the build commands in the [project README](../../README.md). For the store and migration suite, select the API 34 AVD with `ANDROID_SERIAL` and run `./gradlew :shared:store:connectedAndroidDeviceTest`. The opt-in Health Connect test documents the additional fixture arguments in `HealthProviderIntegrationTest.kt`. Use emulator-only synthetic data. Never run fixture setup against an existing personal library.
+
+## Follow-up end-to-end pass (16 December 2026)
+
+A second pass on the API 37 Pixel 10 Pro XL and the API 34 Pixel 8 found and fixed these issues:
+
+- An alert that fired while Daylight was open showed only a five-second in-app strip, with no sound and nothing in the shade. Foreground alerts now always post the system notification, quietly when in-app banners are off. Verified live: a 05:30 deadline alert arrived 43 ms late with Complete and both Snooze actions, and Snooze 10 min cleared it and queued the snooze.
+- The ledger row was deleted before the notification was posted, so a process death in between could lose an alert. Posting now happens first. Expired snoozes stay for 24 hours so catch-up can replay them, and a Ready to start alert can no longer post twice when acknowledgement fails.
+- Rejected notification actions now always clear the notification. Private notifications show “Daylight reminder” on the lock screen.
+- Quick capture showed the raw matched phrase as one chip. It now shows separate date, work block, repeat and alert chips, as on iOS, and each removes only its own part.
+- The Today header now reads “3h 40m planned · 1 due”, matching iOS and Plan › Day.
+- Health Connect imports apply the 30- or 90-day window only on the first import, and the rationale lists the types used by linked trackers. BiometricPrompt survives rotation and folding. FLAG_SECURE applies only while Private content can be visible. `.daylight` files open from apps that send `application/zip` or `application/octet-stream`. The Capture widget's mic opens dictation.
+- The first shortcut fix used a string resource for `targetPackage`. Android does not resolve resources there, and `publishedShortcutsReachTheRegisteredActivity` caught it. The benchmark build now uses its own shortcut XML.
+
+Results after the fixes: shared JVM, iOS simulator and Android host tests passed, as did the Xcode suite (one iPad-only test skipped). Store and migration device tests passed 27 of 27 on the Pixel 8. The app device suite passed on both the Pixel 8 and the Pixel 10 Pro XL (29 tests, one skipped). Roborazzi references were re-recorded only for Today and the sheets drawn over it, after reviewing the diffs.
+
+Still open: Android allows an inexact alarm up to a one-hour window, while the copy says “a few minutes late”. The 24-hour refill soak, the widget midnight soak and lowering the Urgent channel have not been run. The public privacy policy URL is still empty.

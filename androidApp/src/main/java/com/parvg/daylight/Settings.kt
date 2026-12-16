@@ -100,7 +100,7 @@ private fun Planner.version():String {
         SettingsLink(model,"notifications","Notifications",when {
             !model.app.getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled() -> "Notifications are off"
             !model.app.getSystemService(android.app.AlarmManager::class.java).canScheduleExactAlarms() -> "Alerts may be a few minutes late"
-            alerts.coverage!=null -> "Scheduled through ${alerts.coverage}"
+            alerts.coverage!=null -> "Scheduled through ${runCatching{LocalDate.parse(alerts.coverage).format(DateTimeFormatter.ofPattern("EEE d MMM"))}.getOrDefault(alerts.coverage)}"
             else -> "Default alerts and delivery"
         })
     }

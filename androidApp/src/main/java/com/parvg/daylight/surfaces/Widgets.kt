@@ -131,11 +131,17 @@ private fun style(color: ColorProvider, size: Int, bold: Boolean = false) =
 private fun CaptureContent(context: Context) {
     Box(GlanceModifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Row(GlanceModifier.fillMaxWidth().height(52.dp).appWidgetBackground().cornerRadius(28.dp)
-            .background(GlanceTheme.colors.tertiary).clickable(actionStartActivity(route(context, "capture")))
-            .padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(context.getString(R.string.surface_capture_hint), GlanceModifier.defaultWeight(),
-                style(ColorProvider(Color.White), 14, true), maxLines = 1)
-            Glyph(R.drawable.surface_mic, ColorProvider(Color.White), 19)
+            .background(GlanceTheme.colors.tertiary).padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(GlanceModifier.defaultWeight().fillMaxHeight().clickable(actionStartActivity(route(context, "capture"))),
+                contentAlignment = Alignment.CenterStart) {
+                Text(context.getString(R.string.surface_capture_hint), style = style(ColorProvider(Color.White), 14, true), maxLines = 1)
+            }
+            // The mic opens capture already listening (daylight://capture?mic=true).
+            val dictate = route(context, "capture").apply { data = data?.buildUpon()?.appendQueryParameter("mic", "true")?.build() }
+            Box(GlanceModifier.width(52.dp).fillMaxHeight().clickable(actionStartActivity(dictate)),
+                contentAlignment = Alignment.Center) {
+                Glyph(R.drawable.surface_mic, ColorProvider(Color.White), 19, context.getString(R.string.surface_dictate))
+            }
         }
     }
 }

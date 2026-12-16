@@ -34,8 +34,14 @@ class AlertAdapterTest {
     @Test fun privateTitleIsRedactedAndOnlyCompleteRequiresDeviceAuthentication() {
         val request = delivery.copy(isPrivate = true, urgent = true)
         val note = notification(context, request)
-        assertEquals(Notification.VISIBILITY_SECRET, note.visibility)
+        assertEquals(Notification.VISIBILITY_PRIVATE, note.visibility)
         assertEquals("Daylight reminder", note.extras.getCharSequence(Notification.EXTRA_TITLE))
+        val lockScreen = requireNotNull(note.publicVersion)
+        assertEquals("Daylight reminder", lockScreen.extras.getCharSequence(Notification.EXTRA_TITLE))
+        assertTrue(lockScreen.actions.isNullOrEmpty())
+        assertNull(lockScreen.extras.getCharSequence(Notification.EXTRA_TEXT))
+        assertFalse(lockScreen.toString().contains("Private title"))
+        assertNull(notification(context, delivery).publicVersion)
         assertEquals(URGENT, note.channelId)
         assertTrue(note.actions[0].isAuthenticationRequired)
         assertTrue(note.actions.drop(1).none { it.isAuthenticationRequired })
@@ -53,6 +59,37 @@ class AlertAdapterTest {
         val quick = delivery.copy(category = "quickLog")
         assertTrue(notification(context, quick).actions[0].actionIntent.isBroadcast)
         assertTrue(notification(context, quick.copy(isPrivate = true)).actions[0].actionIntent.isActivity)
+    }
+
+    @Test fun foregroundAlertsAlwaysReachTheShadeAndAreSilentOnlyWithBannersOff() {
+        val manager = context.service<NotificationManager>()
+        registerChannels(manager)
+        val shade = org.robolectric.Shadows.shadowOf(manager)
+        fun posted(banner: Boolean, front: Boolean, item: Delivery = delivery): Notification {
+            manager.cancelAll()
+            AlarmAdapter(context, manager, context.service(), banner, emptySet()) { front }.post(item)
+            return requireNotNull(shade.getNotification(item.key, REMINDER_ID)) { "banner=$banner front=$front" }
+        }
+        for (front in listOf(true, false)) {
+            val note = posted(banner = true, front = front)
+            assertNull(note.group)
+            assertEquals(TASK, note.channelId)
+            assertEquals(3, note.actions.size)
+        }
+        val silent = posted(banner = false, front = true)
+        assertEquals("daylight.quiet", silent.group)
+        assertEquals(Notification.GROUP_ALERT_SUMMARY, silent.groupAlertBehavior)
+        assertNull(posted(banner = false, front = false).group)
+        assertNull(posted(banner = true, front = true, item = delivery.copy(urgent = true)).group)
+        manager.cancelAll()
+        AlarmAdapter(context, manager, context.service(), true, setOf(TASK)) { true }.post(delivery)
+        assertNull(shade.getNotification(delivery.key, REMINDER_ID))
+    }
+
+    @Test fun coverageUsesTheSettingsDateLabel() {
+        assertEquals(java.time.LocalDate.parse("2027-01-08")
+            .format(java.time.format.DateTimeFormatter.ofPattern("EEE d MMM")), DaylightAlerts.coverageLabel("2027-01-08"))
+        assertEquals("soon", DaylightAlerts.coverageLabel("soon"))
     }
 
     @Test fun deferPromptsUntilThereIsARealRequest() {

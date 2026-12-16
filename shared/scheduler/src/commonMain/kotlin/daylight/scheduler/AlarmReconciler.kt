@@ -50,7 +50,24 @@ class AlarmReconciler(private val ledger: AlarmLedger, private val device: Alarm
         val changes = plan.copy(remove = remove.map { it.key })
         prepare(changes)
         val failures = mutableMapOf<String, String>()
+        // 04 ledger lifecycle: a fired alarm's row is deleted only after its notification is posted.
+        // Post first, so a process death in between re-posts it (same tag, replaced in place) on the
+        // next pass instead of losing it. A row whose post failed stays in the ledger for retry.
+        var posted = 0
+        for (item in (missed + plan.add.filter { it.fireAt <= now }).distinctBy { it.key }) {
+            try {
+                device.post(item.redacted())
+                posted++
+            } catch (_: Exception) {
+                failures[item.key] = "Unable to post alert"
+                continue
+            }
+            // Ready-to-start requests have no alarm row; consume them now rather than on the
+            // revision-checked acknowledgement, which a racing edit can reject.
+            if (item.ready) runCatching { ledger.posted(item) }
+        }
         for (row in remove) {
+            if (row.key in failures) continue
             try {
                 device.cancel(row)
                 if (!rebuild) ledger.remove(row)
@@ -72,23 +89,6 @@ class AlarmReconciler(private val ledger: AlarmLedger, private val device: Alarm
             } catch (_: Exception) {
                 runCatching { device.cancel(row) }
                 failures[row.key] = "Unable to schedule alert"
-            }
-        }
-        var posted = 0
-        for (item in (missed + plan.add.filter { it.fireAt <= now }).distinctBy { it.key }) {
-            if (item.key in failures) continue
-            try {
-                device.post(item.redacted())
-                posted++
-            } catch (_: Exception) {
-                // Keep an undelivered, already-due row for the next retry. Ready-to-start
-                // requests live in AlertLedger until their acknowledgement succeeds.
-                due.firstOrNull { it.key == item.key }?.let { row ->
-                    var code = row.requestCode
-                    while (!used.add(code)) code = (code + 1) and Int.MAX_VALUE
-                    ledger.record(row.copy(requestCode = code))
-                }
-                failures[item.key] = "Unable to post alert"
             }
         }
         return AlarmResult(changes, rebuild, failures, posted)

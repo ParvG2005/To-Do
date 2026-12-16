@@ -57,13 +57,15 @@ open class MainActivity:FragmentActivity() {
         if(this !is ShareActivity) installSplashScreen()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        model.authenticate={ action ->
-            val prompt=BiometricPrompt(this,object:BiometricPrompt.AuthenticationCallback(){
-                override fun onAuthenticationSucceeded(result:BiometricPrompt.AuthenticationResult){ action() }
-            })
-            prompt.authenticate(BiometricPrompt.PromptInfo.Builder().setTitle(getString(R.string.private_title))
-                .setSubtitle(getString(R.string.private_reason)).setAllowedAuthenticators(BIOMETRIC_STRONG or DEVICE_CREDENTIAL).build())
-        }
+        // Built here, not on demand: BiometricPrompt reattaches its callback after rotation or fold only when
+        // it is constructed in onCreate. The action it unlocks stays in the ViewModel.
+        val prompt=BiometricPrompt(this,object:BiometricPrompt.AuthenticationCallback(){
+            override fun onAuthenticationSucceeded(result:BiometricPrompt.AuthenticationResult){ model.unlockSucceeded() }
+            override fun onAuthenticationError(errorCode:Int,errString:CharSequence){ model.pendingUnlock=null }
+        })
+        val info=BiometricPrompt.PromptInfo.Builder().setTitle(getString(R.string.private_title))
+            .setSubtitle(getString(R.string.private_reason)).setAllowedAuthenticators(BIOMETRIC_STRONG or DEVICE_CREDENTIAL).build()
+        model.authenticate={ prompt.authenticate(info) }
         model.listen=if(SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {{
             if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)startSpeech()
             else permission.launch(Manifest.permission.RECORD_AUDIO)
@@ -74,9 +76,10 @@ open class MainActivity:FragmentActivity() {
                 val light=colors.background==Color(0xfff5f3ee)
                 val view=LocalView.current
                 val unlocked=model.state.unlocked
+                val secure=model.showsPrivate
                 SideEffect {
                     setRecentsScreenshotEnabled(!unlocked)
-                    if(unlocked)window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                    if(secure)window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
                     else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
                     WindowCompat.getInsetsController(window,view).apply {
                         isAppearanceLightStatusBars=light

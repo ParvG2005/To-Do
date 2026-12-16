@@ -196,7 +196,7 @@ class WidgetMidnightWorker(context: Context, parameters: WorkerParameters) : Cor
 
 class WidgetClockReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action in setOf(Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED, Intent.ACTION_DATE_CHANGED)) {
+        if (intent.action in setOf(Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED)) {
             WorkManager.getInstance(context).enqueueUniqueWork("Daylight.WidgetClock", ExistingWorkPolicy.REPLACE,
                 OneTimeWorkRequestBuilder<WidgetMidnightWorker>().build())
         }

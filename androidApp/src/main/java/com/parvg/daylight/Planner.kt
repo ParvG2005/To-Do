@@ -40,7 +40,9 @@ class Planner @JvmOverloads constructor(val app:Application, val store:daylight.
     var notice by mutableStateOf<String?>(null)
     var error by mutableStateOf<String?>(null)
     var confirmation by mutableStateOf<Confirmation?>(null)
-    var authenticate:((()->Unit)->Unit)?=null
+    // The activity owns the BiometricPrompt (built in onCreate). The action waiting on it lives here so it survives recreation.
+    var authenticate:(()->Unit)?=null
+    var pendingUnlock:(()->Unit)?=null
     var selectedTime:String?=null
     var selectedDate by mutableStateOf(today)
     var sharedTitle=""
@@ -100,9 +102,25 @@ class Planner @JvmOverloads constructor(val app:Application, val store:daylight.
     }
     fun unlock(then:()->Unit={}) {
         if(!secure) {error=app.getString(R.string.no_lock);return}
-        if(state.unlocked)then() else authenticate?.invoke {
-            store.setUnlocked(true);refresh();then()
+        if(state.unlocked)then() else {
+            pendingUnlock={store.setUnlocked(true);refresh();then()}
+            authenticate?.invoke()
         }
+    }
+    fun unlockSucceeded(){ pendingUnlock?.also{pendingUnlock=null}?.invoke() }
+    // True while unlocked Private content is on screen: a Private owner's screen, or any screen that lists everything.
+    val showsPrivate:Boolean get() {
+        if(!state.unlocked)return false
+        val id=route.substringAfter('/',"")
+        fun privateList(listId:String?)=listId!=null && folder(listId)?.isPrivate==true
+        fun privateTracker(trackerId:String)=state.tracking?.trackers?.any{it.id==trackerId && it.isPrivate}==true
+        if(modal==null) when(route.substringBefore('/')) {
+            "lock" -> return true
+            "list" -> return privateList(id)
+            "task" -> return privateList(item(id)?.listId)
+            "tracker" -> return privateTracker(id)
+        }
+        return state.lists.any{it.isPrivate && it.deletedAt==null} || state.tracking?.trackers?.any{it.isPrivate && it.deletedAt==null}==true
     }
     fun lock() {
         if(!state.unlocked)return
@@ -155,6 +173,11 @@ class Planner @JvmOverloads constructor(val app:Application, val store:daylight.
         val prefix=when(d){today->"Today";today.plusDays(1)->"Tomorrow";today.minusDays(1)->"Yesterday";else->d.format(DateTimeFormatter.ofPattern("EEE d MMM"))}
         return prefix+(value.time?.let { " "+time(date?.toLocalTime()?.toString()?:it) }?:"")
     }
+    private fun displayName(uri:Uri):String? = runCatching {
+        app.contentResolver.query(uri,arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),null,null,null)?.use {
+            if(it.moveToFirst()) it.getString(0) else null
+        }
+    }.getOrNull()
     fun receive(intent:Intent?) {
         if(intent==null)return
         val delivery=DaylightAlerts.route(intent)
@@ -179,7 +202,10 @@ class Planner @JvmOverloads constructor(val app:Application, val store:daylight.
                 sharedTitle=raw.replace(url,"").trim().ifBlank { intent.getStringExtra(Intent.EXTRA_SUBJECT) ?: Uri.parse(url).host.orEmpty() }
                 sheet("capture")
             }
-            data?.scheme=="content" && intent.action==Intent.ACTION_VIEW -> {sharedFile=data;open("backup")}
+            data?.scheme=="content" && intent.action==Intent.ACTION_VIEW -> {
+                // application/zip and octet-stream match any download, so only a .daylight display name opens Restore.
+                if(displayName(data)?.endsWith(".daylight",ignoreCase=true)==true){sharedFile=data;open("backup")}
+            }
             data?.scheme=="daylight" -> {
                 val id=data.lastPathSegment
                 when(data.host){

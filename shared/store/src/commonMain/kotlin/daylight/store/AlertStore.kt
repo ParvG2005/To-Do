@@ -17,6 +17,10 @@ import kotlinx.serialization.encodeToString
 internal fun DaylightStore.ledger(): AlertLedger = db.notificationsQueries.load("alerts").executeAsOneOrNull()
     ?.let { codec.decodeFromString(it) } ?: AlertLedger()
 
+/** A snooze replaces its original request only until it fires. After that it is kept for the 24 h
+ * catch-up window (04) so a late alarm can still be replayed, but it no longer hides a new request. */
+private fun AlertLedger.snoozing(key: String, ms: Long) = snoozes[key]?.let { it.fireAt > ms } == true
+
 private fun DaylightStore.persist(value: AlertLedger) = db.notificationsQueries.store("alerts", codec.encodeToString(value))
 
 private fun State.readyTasks(env: Environment): Map<String, Task> {
@@ -43,7 +47,8 @@ internal fun DaylightStore.invalidateAlerts(before: Map<String, String>, after: 
     // Coalesce invalidations while preserving failed device operations and their attempt count.
     val operations = prior.operations.filterNot { it.target == "*" } + SchedulingOperation("*", "reconcile", now)
     persist(prior.copy(revision = prior.revision + 1, ready = ready, operations = operations,
-        snoozes = prior.snoozes.filterValues { it.fireAt > now },
+        // Keep fired snoozes until catch-up can no longer need them (24 h past fireAt).
+        snoozes = prior.snoozes.filterValues { it.fireAt > now - DAY },
         processed = prior.processed.filterValues { it > now - 30 * DAY }))
 }
 
@@ -85,7 +90,7 @@ internal fun State.taskDeliveries(env: Environment, ledger: AlertLedger, forReco
             alert.id, fire, if (ready) "Ready to start: ${task.title}" else task.title,
             lists[task.listId]?.isPrivate == true, urgent = urgent, ready = ready,
             silent = !urgent && defaults.isQuiet(fire, zone))
-        if (request.key !in ledger.snoozes) deliveries += request.redacted()
+        if (!ledger.snoozing(request.key, ms)) deliveries += request.redacted()
     }
 
     for (task in tasks.values) {
@@ -167,7 +172,7 @@ internal fun State.taskDeliveries(env: Environment, ledger: AlertLedger, forReco
         }
     }
     val liveTrackers = trackers.associateBy { it.key }
-    deliveries += trackers.filter { it.fireAt > ms && it.key !in ledger.snoozes }.map { it.redacted() }
+    deliveries += trackers.filter { it.fireAt > ms && !ledger.snoozing(it.key, ms) }.map { it.redacted() }
     for ((key, snooze) in ledger.snoozes) {
         if (snooze.fireAt <= ms) continue
         if (snooze.category == "task") {
@@ -212,6 +217,15 @@ internal fun DaylightStore.finishChanges(revision: Long, failures: Map<String, S
     }
     persist(current.copy(operations = failed, ready = ready))
     true
+}
+
+/** A posted Ready-to-start alert is consumed at once, independently of the acknowledged revision:
+ * an edit racing the acknowledgement must not post it again. A later unblock records a new instant
+ * and still fires. Does not bump the revision, so the pending acknowledgement remains valid. */
+internal fun DaylightStore.consumeReady(posted: Delivery) = db.transaction {
+    if (!posted.ready) return@transaction
+    val current = ledger()
+    if (current.ready[posted.ownerId] == posted.fireAt) persist(current.copy(ready = current.ready - posted.ownerId))
 }
 
 internal fun DaylightStore.performAlertAction(request: Delivery, action: String, authenticated: Boolean): Boolean =
