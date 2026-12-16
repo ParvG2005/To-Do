@@ -56,6 +56,14 @@ final class DaylightUITests: XCTestCase {
         XCTAssertEqual(confirm.label, "Delete 1 task")
         screen("Delete confirmation")
         tap(app.buttons["Cancel"])
+        ask("Delete \"Buy printer ink\", not \"Return library books\".")
+        XCTAssertTrue(confirm.waitForExistence(timeout: 6))
+        XCTAssertEqual(confirm.label, "Delete 1 task")
+        tap(confirm)
+        tap(app.buttons["Inbox"])
+        XCTAssertTrue(app.buttons["Complete Return library books"].waitForExistence(timeout: 6))
+        XCTAssertFalse(app.buttons["Complete Buy printer ink"].exists)
+        tap(app.buttons["Today"])
         ask("What should I take for this headache?")
         XCTAssertTrue(app.buttons["Log 2 glasses of water"].waitForExistence(timeout: 6))
         XCTAssertFalse(confirm.exists)
@@ -72,6 +80,55 @@ final class DaylightUITests: XCTestCase {
         screen("Daylight Pro")
         tap(monthly)
         XCTAssertTrue(app.buttons["StartPro"].label.contains("$1.99"))
+    }
+
+    @MainActor
+    func testDoubleTapAddsOneTaskAndUndoRemovesIt() {
+        let app = start()
+        tap(app.buttons["FirstCapture"])
+        let title = app.descendants(matching: .any)["TaskTitle"].firstMatch
+        tap(title)
+        title.typeText("Review draft today")
+        app.buttons["Add"].doubleTap()
+        let item = app.buttons.matching(identifier: "Complete Review draft")
+        XCTAssertTrue(item.firstMatch.waitForExistence(timeout: 6))
+        // Today can display the same task in more than one section.
+        tap(app.buttons["Inbox"])
+        XCTAssertTrue(item.firstMatch.waitForExistence(timeout: 6))
+        XCTAssertEqual(item.count, 1)
+        tap(app.buttons["More"])
+        tap(app.buttons["Undo"])
+        XCTAssertTrue(app.staticTexts["Inbox zero"].waitForExistence(timeout: 6))
+        XCTAssertEqual(item.count, 0)
+    }
+
+    @MainActor
+    func testCaptureSurvivesRotationAndResume() {
+        let app = start()
+        let device = XCUIDevice.shared
+        defer { device.orientation = .portrait }
+        tap(app.buttons["FirstCapture"])
+        let title = app.descendants(matching: .any)["TaskTitle"].firstMatch
+        tap(title)
+        title.typeText("Check draft")
+        device.orientation = .landscapeLeft
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        XCTAssertEqual(title.value as? String, "Check draft")
+        device.orientation = .portrait
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        XCTAssertEqual(title.value as? String, "Check draft")
+        device.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 6) || app.state == .runningBackgroundSuspended)
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 6))
+        XCTAssertEqual(title.value as? String, "Check draft")
+        title.typeText(" today")
+        XCTAssertEqual(title.value as? String, "Check draft today")
+        app.buttons["Add"].doubleTap()
+        tap(app.buttons["Inbox"])
+        let items = app.buttons.matching(identifier: "Complete Check draft")
+        XCTAssertTrue(items.firstMatch.waitForExistence(timeout: 6))
+        XCTAssertEqual(items.count, 1)
     }
 
     @MainActor

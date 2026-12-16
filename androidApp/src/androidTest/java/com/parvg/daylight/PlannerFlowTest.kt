@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.text.TextRange
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import daylight.core.*
 import org.junit.Assert.*
@@ -47,17 +48,25 @@ class PlannerFlowTest {
     @Test fun captureRetainsDraftAcrossRecreationAndDismissal() {
         val name = "Plan picnic " + System.nanoTime()
         ui.onNodeWithText("Capture…").performClick()
-        ui.onNodeWithTag("capture-title").performTextInput(name)
+        val field = ui.onNodeWithTag("capture-title")
+        field.performTextInput(name)
         ui.activityRule.scenario.recreate()
-        ui.onNodeWithTag("capture-title").assertTextEquals(name)
+        field.assertTextEquals(name)
+        field.performTextInput(" soon")
+        field.assertTextEquals("$name soon")
+        field.performTextInputSelection(TextRange(5,11))
+        ui.activityRule.scenario.recreate()
+        field.performTextInput("dinner")
+        val edited = name.replace("picnic", "dinner") + " soon"
+        field.assertTextEquals(edited)
         ui.onNodeWithText("Cancel").performClick()
         ui.onNodeWithText("Discard draft?").assertIsDisplayed()
         ui.onNodeWithText("Keep editing").performClick()
-        ui.onNodeWithTag("capture-title").assertTextEquals(name)
+        field.assertTextEquals(edited)
         ui.onNodeWithText("Cancel").performClick()
         ui.onNodeWithText("Discard").performClick()
         ui.onNodeWithTag("capture-title").assertDoesNotExist()
-        assertTrue(model.state.tasks.none { it.title == name })
+        assertTrue(model.state.tasks.none { it.title == name || it.title == edited })
     }
 
     @Test fun captureNestedStepAndUndoCompletion() {

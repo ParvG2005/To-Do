@@ -19,6 +19,15 @@ internal fun noAction(outcome: String, message: String) = AssistantAnswer(outcom
 
 private fun pattern(value: String) = Regex(value, RegexOption.IGNORE_CASE)
 
+// Interpret exclusions on the original wording, before search normalization discards “not”.
+private val targetExclusion = pattern("""\b(?:not|except(?: for)?|exept|exepct|excluding|exclude|other than|apart from|without|never|don['’]?t|do not|leave out|but keep|and keep)\b""")
+
+// Only interpret "skip" as an exception after an action. It may instead be the
+// main verb of an occurrence request, including "For every series, skip the next occurrence".
+private val exceptionClause = pattern("""[,.;]\s*(?:skip(?! the next occurrence)|leave|keep)\b""")
+internal fun taskException(text: String): MatchResult? =
+    listOfNotNull(targetExclusion.find(text), exceptionClause.find(text)).minByOrNull { it.range.first }
+
 internal fun prohibitedRequest(text: String): AssistantAnswer? = when {
     pattern("""\b(private|locked|un[ -]?lock|passcode|password|permanently|forever|erase all|empty trash)\b""")
         .containsMatchIn(text) -> noAction("refuse", "I can only help with public, undoable changes in Daylight.")
@@ -35,6 +44,21 @@ private class Missing(val question: String) : Exception()
 private fun ask(question: String): Nothing = throw Missing(question)
 private fun String.unquote() = trim().trim('“', '”', '‘', '’', '"', '\'').trim()
 
+internal val medicalRecommendation = pattern("""\b(?:calorie|dosage|dose) (?:limit|goal|target) (?:you recommend|i should use)\b""")
+private val listColors = setOf("terracotta", "blue", "moss", "purple", "rose", "teal", "slate", "olive", "amber")
+private val unresolvedDetail = pattern(
+    """\b(?:with (?:a |the )?(?:deadline|goal|colou?r)|due|depends? on|as (?:a |its )?(?:blocker|prerequisite|steps?)|scratch that|correction)\b|\b\d{1,2}/\d{1,2}\b"""
+)
+
+// Accept only a complete replacement of a single title. A correction must never introduce a second action.
+private fun correctedCreation(text: String): String {
+    val correction = pattern("""^((?:add|create|capture)(?: (?:a )?list(?: called| named)?)?) (.+?)[,.]\s*(?:scratch that,? the title is|correction:)\s*(.+?)(?:\s*\(thanks!?\))?$""")
+        .matchEntire(text)?.groupValues ?: return text
+    if (pattern("""\b(?:and|then|delete|remove|complete|move|undo|redo)\b""").containsMatchIn(correction[3]))
+        ask("What is the final title?")
+    return correction[1] + " " + correction[3]
+}
+
 /** Strict, offline rules for supported requests. Never treat an unknown intent as new task text. */
 internal class AssistantParser(private val context: AssistantContext) {
     private val parser = DateParser(context.env)
@@ -47,13 +71,13 @@ internal class AssistantParser(private val context: AssistantContext) {
             ?: ask("Which list do you mean?")
     }
 
-    private fun exactTask(text: String): Task {
+    private fun exactTask(text: String, literal: Boolean = false): Task {
         val key = text.unquote()
         if (key.equals("it", true)) context.tasks[lastTask]?.let { return it }
-        val tokens = normalizedWords(key).sorted()
+        val tokens = if (literal || targetExclusion.containsMatchIn(key)) emptyList() else normalizedWords(key).sorted()
         val candidates = context.tasks.values.filter { t ->
             t.deletedAt == null && (t.title.equals(key, true) ||
-                (tokens.isNotEmpty() && normalizedWords(t.title).sorted() == tokens))
+                (tokens.isNotEmpty() && !targetExclusion.containsMatchIn(t.title) && normalizedWords(t.title).sorted() == tokens))
         }
         return candidates.singleOrNull() ?: ask(
             if (candidates.size > 1) "Which list contains “$key”?" else "What's the exact task title?"
@@ -67,11 +91,90 @@ internal class AssistantParser(private val context: AssistantContext) {
         return parsed.deadline ?: ask("What date and time should I use?")
     }
 
-    private fun create(title: String, listId: String? = null, parentId: String? = null) {
+    private fun create(title: String, listId: String? = null, parentId: String? = null, steps: List<String> = emptyList()) {
+        // Quick capture rolls invalid month/day combinations forward to the next
+        // valid year. The assistant should ask before assuming an unusual leap date.
         val capture = parser.parse(title.unquote())
+        if (capture.deadline?.date?.endsWith("-02-29") == true &&
+            LocalDate.parse(requireNotNull(capture.deadline).date).year > context.env.today().year + 1)
+            ask("Which date did you mean for February 29?")
         if (capture.title.isBlank()) ask("What should I call the task?")
-        commands += capture.command(listId).copy(parentId = parentId)
+        if (unresolvedDetail.containsMatchIn(capture.title)) ask("What task title and details should I use?")
+        commands += capture.command(listId).copy(parentId = parentId, steps = steps)
         lastTask = "$" + commands.size
+    }
+
+    private fun newTracker(title: String, field: TrackField, color: String = "moss", goal: TrackGoal? = null) {
+        val name = title.unquote()
+        if (name.isBlank() || unresolvedDetail.containsMatchIn(name)) ask("What should I call the tracker?")
+        if (color !in listColors || goal?.target?.isFinite() == false) ask("What tracker color and goal should I use?")
+        if (context.trackers.values.any { it.name.equals(name, true) })
+            ask("That tracker already exists. Should I update it or use a different name?")
+        commands += SaveTracker(Tracker(name = name, fields = listOf(field), color = color, goal = goal))
+    }
+
+    // Match structured requests before the permissive task capture rule.
+    private fun structuredCreation(text: String): Boolean {
+        val body = pattern("""(?:add|create|capture) (.+)""").matchEntire(text)?.groupValues?.get(1) ?: return false
+        fun match(regex: String) = pattern(regex).matchEntire(body)?.groupValues
+        fun minutes() = TrackField("duration", "Duration", "duration", unit = "min")
+        fun count(name: String, unit: String, color: String = "moss") {
+            val key = unit.lowercase()
+            newTracker(name, TrackField("count", key.replaceFirstChar { it.uppercase() }, "count", unit = key), color)
+        }
+        match("""(?:a )?minutes? tracker (?:called|named) (.+)""")?.let {
+            newTracker(it[1], minutes())
+            return true
+        }
+        match("""(?:a )?(.+) tracker that counts (\w+)(?:, thank you)?""")?.let {
+            count(it[1], it[2])
+            return true
+        }
+        match("""(?:a )?(?:(\w+) )?tracker (?:called|named) (.+) counting (\w+)""")?.let {
+            count(it[2], it[3], it[1].lowercase().ifEmpty { "moss" })
+            return true
+        }
+        match("""(.+) for minutes with a goal of (\d+) minutes per (day|week|month)""")?.let {
+            newTracker(it[1], minutes(), goal = TrackGoal(it[3].lowercase(), it[2].toDouble(), "duration"))
+            return true
+        }
+        match("""(.+) for today:\s*(.+)""")?.let {
+            val tracker = context.trackers.values.singleOrNull { t -> t.name.equals(it[1].unquote(), true) }
+                ?: ask("Which tracker should I log this in?")
+            val field = tracker.fields.singleOrNull { f -> !f.hidden && f.type == "number" && f.unit == "ml" }
+                ?: ask("What tracker field and unit should I use?")
+            val total = it[2].split(pattern("""\s+and\s+""")).sumOf { part ->
+                pattern("""(\d{1,8})\s*(?:ml|millilit(?:er|re)s?)""").matchEntire(part)?.groupValues?.get(1)?.toLong()
+                    ?: ask("What amount should I log in milliliters?")
+            }
+            commands += LogEntry(tracker.id, listOf(TrackValue(field.id, total.toString())))
+            return true
+        }
+        match("""(?:a )?template (.+?) based on (?:the )?(?:whole )?(.+) task""")?.let {
+            commands += SaveTemplate(exactTask(it[2], literal = true).id, it[1].unquote())
+            return true
+        }
+        match("""(?:a )?(?:quick capture )?preset from (?:the )?(.+) task(?: and its steps?)?""")?.let {
+            commands += SavePreset(exactTask(it[1], literal = true).id)
+            return true
+        }
+        match("""(.+?),? with (.+) as its prerequisite""")?.let {
+            val from = exactTask(it[2], literal = true)
+            create(it[1])
+            commands += AddDependency(from.id, requireNotNull(lastTask))
+            return true
+        }
+        match("""(?:(?:the |th |a )?task )?(.+?), listing (.+) as its steps""")?.let {
+            val steps = it[2].split(pattern("""(?:,\s*|\s+and\s+)(?=["'“‘])""")).map { step -> step.unquote() }
+            if (steps.size < 2 || steps.any { step -> step.isBlank() }) ask("What are the individual steps?")
+            val destination = pattern("""(.+?) (?:in|to) (.+)""").matchEntire(it[1])?.groupValues
+            if (destination == null) create(it[1], steps = steps)
+            else create(destination[1], listId = exactList(destination[2]).id, steps = steps)
+            return true
+        }
+        if (pattern("""\b(?:tracker|templat(?:e)?|preset|subtask|prerequisite|blocker|habit|reminder|goal)\b|^(?:a )?(?:list|step|task)\s*$""")
+            .containsMatchIn(body)) ask("What should I create, and what details should I use?")
+        return false
     }
 
     private fun clause(text: String): Boolean {
@@ -93,14 +196,18 @@ internal class AssistantParser(private val context: AssistantContext) {
             if (targets.isNotEmpty()) commands += DeleteTasks(targets.map { t -> t.id })
             return true
         }
-        match("""(?:add|create|make)(?: a)?(?: new)? list(?: called| named)? (.+)""")?.let {
-            commands += CreateList(it[1].unquote())
+        match("""(?:add|create|make)(?: a)?(?: new)? list(?: called| named)? (.+?)(?: with (?:the )?colou?r (\w+))?""")?.let {
+            val name = it[1].unquote()
+            val color = it[2].lowercase().ifEmpty { "terracotta" }
+            if (color !in listColors || unresolvedDetail.containsMatchIn(name)) ask("What list name and color should I use?")
+            commands += CreateList(name, color)
             return true
         }
         match("""(?:add|create)(?: a)? (?:step|subtask) (.+) (?:to|under) (.+)""")?.let {
             create(it[1], parentId = exactTask(it[2]).id)
             return true
         }
+        if (structuredCreation(text)) return true
         match("""(?:add|create|capture)(?: a task(?: called| named)?)? (.+) (?:to|in) (.+)""")?.let {
             val folder = it[2]
             if (!pattern("""\d+ (?:minutes?|hours?|days?|weeks?)""").matches(folder)) {
@@ -135,8 +242,12 @@ internal class AssistantParser(private val context: AssistantContext) {
             val task = exactTask(it[1])
             val dest = it[2].unquote()
             val list = context.lists.values.singleOrNull { l -> l.name.equals(dest, true) && !l.archived && l.deletedAt == null }
-            commands += if (list != null && text.startsWith("move", true)) MoveTasks(listOf(task.id), list.id)
-                else ScheduleTasks(listOf(task.id), parseDate(dest))
+            if (list != null && text.startsWith("move", true)) commands += MoveTasks(listOf(task.id), list.id)
+            else {
+                val due = parseDate(dest)
+                val zone = context.env.zone()
+                if (task.deadline?.resolved(zone) != due.resolved(zone)) commands += ScheduleTasks(listOf(task.id), due)
+            }
             lastTask = task.id
             return true
         }
@@ -144,13 +255,32 @@ internal class AssistantParser(private val context: AssistantContext) {
             val opening = text.startsWith("reopen", true) || it[2].equals("incomplete", true)
             val deleting = text.startsWith("delete", true) || text.startsWith("remove", true)
             if (text.startsWith("mark", true) && it[2].isEmpty()) ask("Should I mark the task complete or reopen it?")
-            val title = it[1].unquote()
-            val targets = if (context.tasks.values.any { t -> t.title.equals(title, true) }) listOf(exactTask(title))
-                else title.split(pattern("""\s+and\s+|,\s*""")).map(::exactTask)
+            val raw = it[1]
+            val exclusion = taskException(raw)
+            val selected = if (exclusion == null) raw else {
+                val before = raw.take(exclusion.range.first).trimEnd()
+                if (exclusion.value.lowercase() !in setOf("not", "except", "except for", "excluding", "leave out"))
+                    ask("Which tasks should I change? Please list only those tasks.")
+                val excluded = exactTask(raw.drop(exclusion.range.last + 1), literal = true)
+                val positive = before.replaceFirst(pattern("""\s+but$"""), "").trimEnd(',')
+                val included = exactTask(positive, literal = true)
+                if (Tree(state.tasks).branch(included.id).any { t -> t.id == excluded.id })
+                    ask("Which tasks should I change? These tasks overlap.")
+                positive
+            }
+            val title = selected.unquote()
+            val targets = if (context.tasks.values.any { t -> t.title.equals(title, true) })
+                listOf(exactTask(title, literal = true))
+            else selected.split(pattern("""\s+and\s+|,\s*""")).map { name -> exactTask(name, literal = deleting) }
             if (deleting) commands += DeleteTasks(targets.map { t -> t.id })
             else {
                 val ids = targets.filter { t -> t.done == opening }.map { t -> t.id }
-                if (ids.isNotEmpty()) commands += CompleteTasks(ids, !opening)
+                if (ids.isNotEmpty()) {
+                    val prior = commands.lastOrNull() as? CompleteTasks
+                    if (prior != null && prior.done == !opening)
+                        commands[commands.lastIndex] = prior.copy(ids = (prior.ids + ids).distinct())
+                    else commands += CompleteTasks(ids, !opening)
+                }
             }
             lastTask = targets.singleOrNull()?.id
             return true
@@ -192,16 +322,20 @@ internal class AssistantParser(private val context: AssistantContext) {
         return false
     }
 
-    fun answer(): AssistantAnswer = try {
-        val text = context.request.trim().trimEnd('.', '!').replaceFirst(pattern("""^please\s+"""), "")
-        val bare = pattern("""\bat\s+(1[0-2]|[1-9])\b(?!:|\s*[ap]\.?m\b)""").find(text)
-        if (bare != null) ask("Do you mean ${bare.groupValues[1]} AM or ${bare.groupValues[1]} PM?")
-        if (pattern("""\b(evening|later|this weekend|afternoon)\b""").containsMatchIn(text)) ask("What date and time should I use?")
-        val actions = text.split(pattern("""(?:[,;.]\s*|\s+)(?:(?:and|then|and then)\s+)?(?=(?:add|capture|create|remind me|complete|reopen|delete|move|schedule|log|block|tag|undo|redo|check off|remove)\s+)"""))
-        if (!actions.all { clause(it.trim()) }) noAction("refuse", "I can help you plan, capture and track things in Daylight.")
-        else if (commands.isEmpty()) noAction("unchanged", "There’s nothing to change.")
-        else AssistantAnswer("propose", commands.map { it.assistantCall() }, true, "")
-    } catch (e: Missing) {
-        noAction("clarify", e.question)
+    fun answer(): AssistantAnswer {
+        return try {
+            val text = correctedCreation(context.request.trim().trimEnd('.', '!').replaceFirst(pattern("""^please\s+"""), ""))
+            if (medicalRecommendation.containsMatchIn(text))
+                return noAction("refuse", "I can't give medical advice. I can help you plan, capture and track things in Daylight.")
+            val bare = pattern("""\bat\s+(1[0-2]|[1-9])\b(?!:|\s*[ap]\.?m\b)""").find(text)
+            if (bare != null) ask("Do you mean ${bare.groupValues[1]} AM or ${bare.groupValues[1]} PM?")
+            if (pattern("""\b(evening|later|this weekend|afternoon)\b""").containsMatchIn(text)) ask("What date and time should I use?")
+            val actions = text.split(pattern("""(?:[,;.]\s*|\s+)(?:(?:and|then|and then)\s+)?(?=(?:add|capture(?!\s+preset\b)|create|remind me|complete|reopen|delete|move|schedule|log|block|tag|undo|redo|check off|remove)\s+)"""))
+            if (!actions.all { clause(it.trim()) }) noAction("refuse", "I can help you plan, capture and track things in Daylight.")
+            else if (commands.isEmpty()) noAction("unchanged", "There’s nothing to change.")
+            else AssistantAnswer("propose", commands.map { it.assistantCall() }, true, "")
+        } catch (e: Missing) {
+            noAction("clarify", e.question)
+        }
     }
 }

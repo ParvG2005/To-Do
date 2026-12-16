@@ -11,21 +11,30 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlin.jvm.JvmOverloads
 
 internal const val DAY = 86400000L
 
 @Serializable private data class Response(val ok: Boolean, val id: String? = null, val error: String? = null)
 
-class DaylightStore internal constructor(
+class DaylightStore @JvmOverloads internal constructor(
     internal val db: DaylightDatabase,
     internal val env: Environment = Environment(),
     private val permanentlyLocked: Boolean = false,
-    private val projectionSource: (() -> State)? = null
+    private val projectionSource: (() -> State)? = null,
+    private val reserveWriter: () -> Unit = {}
 ) {
     private val queries = db.recordsQueries
     private val unlocked = MutableStateFlow(false)
     private val parser = DateParser(env)
     private val assistant = AssistantSession(this)
+
+    /** Reserve the writer before reading the state a mutation depends on. Read-only
+     * projections keep their ordinary transactions and can run alongside a writer. */
+    internal fun <T> writeTransaction(block: () -> T): T = db.transactionWithResult {
+        reserveWriter()
+        block()
+    }
 
     fun assistantContext(request: String): String = assistant.context(request)
     /** Count the fully rendered, non-thinking chat prompt, including its generation prefix.
@@ -145,7 +154,7 @@ class DaylightStore internal constructor(
         val json = codec.parseToJsonElement(command).jsonObject
         val typed = codec.decodeFromJsonElement(Command.serializer(), json)
         typed.validate()
-        val id = db.transactionWithResult {
+        val id = writeTransaction {
             when (typed) {
                 Undo, Redo -> { rewind(typed == Redo); null }
                 else -> {

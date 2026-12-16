@@ -194,9 +194,9 @@ fun DaylightStore.reconciliationWork(): AlertWork = db.transactionWithResult {
     State(readRows()).taskDeliveries(env, ledger(), forReconciliation = true)
 }
 
-internal fun DaylightStore.enqueueChanges(changes: AlertChanges) = db.transaction {
+internal fun DaylightStore.enqueueChanges(changes: AlertChanges) = writeTransaction {
     val current = ledger()
-    if (changes.revision != current.revision) return@transaction
+    if (changes.revision != current.revision) return@writeTransaction
     val pending = current.operations.associateBy { it.target }
     val now = env.now().toEpochMilliseconds()
     val operations = changes.remove.map { pending[it]?.copy(action = "remove") ?: SchedulingOperation(it, "remove", now) } +
@@ -204,9 +204,9 @@ internal fun DaylightStore.enqueueChanges(changes: AlertChanges) = db.transactio
     persist(current.copy(operations = operations))
 }
 
-internal fun DaylightStore.finishChanges(revision: Long, failures: Map<String, String>): Boolean = db.transactionWithResult {
+internal fun DaylightStore.finishChanges(revision: Long, failures: Map<String, String>): Boolean = writeTransaction {
     val current = ledger()
-    if (current.revision != revision) return@transactionWithResult false
+    if (current.revision != revision) return@writeTransaction false
     val failed = current.operations.mapNotNull { op ->
         failures[op.target]?.let { op.copy(attempts = op.attempts + 1, lastError = it.take(200)) }
     }
@@ -222,28 +222,28 @@ internal fun DaylightStore.finishChanges(revision: Long, failures: Map<String, S
 /** A posted Ready-to-start alert is consumed at once, independently of the acknowledged revision:
  * an edit racing the acknowledgement must not post it again. A later unblock records a new instant
  * and still fires. Does not bump the revision, so the pending acknowledgement remains valid. */
-internal fun DaylightStore.consumeReady(posted: Delivery) = db.transaction {
-    if (!posted.ready) return@transaction
+internal fun DaylightStore.consumeReady(posted: Delivery) = writeTransaction {
+    if (!posted.ready) return@writeTransaction
     val current = ledger()
     if (current.ready[posted.ownerId] == posted.fireAt) persist(current.copy(ready = current.ready - posted.ownerId))
 }
 
 internal fun DaylightStore.performAlertAction(request: Delivery, action: String, authenticated: Boolean): Boolean =
-    db.transactionWithResult {
+    writeTransaction {
         val rows = readRows()
         val state = State(rows)
         val prior = ledger()
         val token = "${request.key}@${request.fireAt}"
-        if (token in prior.processed) return@transactionWithResult true
+        if (token in prior.processed) return@writeTransaction true
         val now = env.now().toEpochMilliseconds()
         val task = state.tasks[request.ownerId]
         if (request.category == "task") {
-            if (!state.canAct(request, env)) return@transactionWithResult false
-        } else if (state.trackerDeliveries(env.now(), env.zone(), env.systemFirstWeekday()).none { it.key == request.key }) return@transactionWithResult false
+            if (!state.canAct(request, env)) return@writeTransaction false
+        } else if (state.trackerDeliveries(env.now(), env.zone(), env.systemFirstWeekday()).none { it.key == request.key }) return@writeTransaction false
         when (action) {
             "complete" -> {
-                if (task == null || request.category != "task") return@transactionWithResult false
-                if (state.lists[task.listId]?.isPrivate == true && !authenticated) return@transactionWithResult false
+                if (task == null || request.category != "task") return@writeTransaction false
+                if (state.lists[task.listId]?.isPrivate == true && !authenticated) return@writeTransaction false
                 val editor = Editor(state, env, authenticated)
                 val command = CompleteTasks(listOf(task.id), true, overrideBlocked = true,
                     occurrenceId = request.occurrenceId.takeUnless { it == task.id })
@@ -257,7 +257,7 @@ internal fun DaylightStore.performAlertAction(request: Delivery, action: String,
                 persist(prior.copy(revision = prior.revision + 1, snoozes = prior.snoozes + (request.key to updated),
                     operations = prior.operations + SchedulingOperation(request.key, "update", now)))
             }
-            else -> return@transactionWithResult false
+            else -> return@writeTransaction false
         }
         val current = ledger()
         persist(current.copy(processed = current.processed + (token to now)))

@@ -27,7 +27,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -38,10 +40,12 @@ import kotlinx.coroutines.withContext
     val kind=route.substringBefore('/')
     val task=model.item(route.substringAfter('/').substringBefore('/'))
     val capture=kind in listOf("capture","captureDate","dictate","addStep")
-    var title by rememberSaveable { mutableStateOf(model.sharedTitle) }
+    var title by rememberSaveable(stateSaver=TextFieldValue.Saver) {
+        mutableStateOf(titleAtEnd(model.sharedTitle))
+    }
     var discard by rememberSaveable { mutableStateOf(false) }
     fun requestClose():Boolean {
-        if(capture && title.isNotBlank()){discard=true;return false}
+        if(capture && title.text.isNotBlank()){discard=true;return false}
         return true
     }
     val state=rememberModalBottomSheetState(skipPartiallyExpanded=true,confirmValueChange={it!=SheetValue.Hidden || requestClose()})
@@ -70,7 +74,9 @@ import kotlinx.coroutines.withContext
 }
 
 private val hashTag=Regex("""(?<!\S)#([\p{L}\p{N}_-]+)""")
-@Composable private fun CaptureForm(model:Planner,kind:String,parent:Task?,title:String,change:(String)->Unit,cancel:()->Unit) {
+private fun titleAtEnd(text:String)=TextFieldValue(text, TextRange(text.length))
+@Composable private fun CaptureForm(model:Planner,kind:String,parent:Task?,draft:TextFieldValue,change:(TextFieldValue)->Unit,cancel:()->Unit) {
+    val title=draft.text
     val focus=remember{FocusRequester()}
     val initialList=if(parent!=null)parent.listId else model.route.takeIf{it.startsWith("list/")}?.substringAfter('/')
     var list by rememberSaveable{mutableStateOf(initialList)}
@@ -108,7 +114,7 @@ private val hashTag=Regex("""(?<!\S)#([\p{L}\p{N}_-]+)""")
         parsed=withContext(Dispatchers.Default){codec.decodeFromString<ParsedCapture>(store.parseInList(input,list))}
     }
     LaunchedEffect(Unit){focus.requestFocus();if(kind=="dictate")model.listen?.invoke()}
-    LaunchedEffect(model.dictated){model.dictated?.let{change(it);model.dictated=null}}
+    LaunchedEffect(model.dictated){model.dictated?.let{change(titleAtEnd(it));model.dictated=null}}
     fun add(){
         val raw=if(ignore)ParsedCapture(input) else codec.decodeFromString<ParsedCapture>(store.parseInList(input,list))
         val p=raw.copy(deadline=raw.deadline.takeUnless{dropDue},block=raw.block.takeUnless{dropBlock},
@@ -141,8 +147,13 @@ private val hashTag=Regex("""(?<!\S)#([\p{L}\p{N}_-]+)""")
         Text(if(parent==null)"New task" else "Add step",style=type.titleLarge)
         Button(onClick=::add,enabled=input.isNotBlank(),colors=ButtonDefaults.buttonColors(containerColor=fillBlue,contentColor=Color.White)){Text("Add")}
     }
-    androidx.compose.foundation.text.BasicTextField(title,{ if('\n' in it && '\n' !in title){if(input.isNotBlank())add();return@BasicTextField} // hardware Enter submits, like the IME Done key
-        change(it);ignore=false;removeRule=false;dropDue=false;dropBlock=false;droppedAlerts=emptyList()},Modifier.fillMaxWidth().testTag("capture-title").focusRequester(focus).padding(vertical=8.dp),
+    androidx.compose.foundation.text.BasicTextField(draft,{ next ->
+        if('\n' in next.text && '\n' !in title){if(input.isNotBlank())add();return@BasicTextField} // hardware Enter submits, like the IME Done key
+        change(next)
+        if(next.text!=title){
+            ignore=false;removeRule=false;dropDue=false;dropBlock=false;droppedAlerts=emptyList()
+        }
+    },Modifier.fillMaxWidth().testTag("capture-title").focusRequester(focus).padding(vertical=8.dp),
         textStyle=type.titleLarge.copy(color=colors.onSurface),maxLines=4,
         keyboardOptions=KeyboardOptions(imeAction=ImeAction.Done),keyboardActions=KeyboardActions(onDone={if(input.isNotBlank())add()}),
         cursorBrush=androidx.compose.ui.graphics.SolidColor(colors.primary),decorationBox={inner->
@@ -162,7 +173,7 @@ private val hashTag=Regex("""(?<!\S)#([\p{L}\p{N}_-]+)""")
         }
         if(useDate)Chip(model.due(Deadline(date,time.takeIf{timed}))+"  ×",true){useDate=false}
         if(manualRule!=null)Chip(manualRule.frequency+"  ×",true){ruleText=null}
-        hashtags.forEach { tag->Chip("#$tag  ×"){change(title.replace("#$tag","").trim())} }
+        hashtags.forEach { tag->Chip("#$tag  ×"){change(titleAtEnd(title.replace("#$tag","").trim()))} }
         preset?.let{Chip(it.name+"  ×",true){choice=null;steps="";tags="";priority="none";list=initialList}}
     }
     if(choice==null && parsed.suggestions.isNotEmpty())Strip {

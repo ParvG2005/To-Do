@@ -94,6 +94,16 @@ class AssistantFlowTest {
             ui.onNodeWithText("Cancel").performClick()
             ui.runOnIdle {
                 assertEquals(2, m.visible.count { it.title == first || it.title == second })
+            }
+            ui.onNodeWithTag("assistant-orb").performClick()
+            submit("Delete \"$first\", not \"$second\".")
+            ui.onNodeWithText("Delete 1 task").assertExists()
+            ui.onNodeWithTag("assistant-confirm").performClick()
+            ui.runOnIdle {
+                assertTrue(m.visible.none { it.title == first })
+                assertEquals(1, m.visible.count { it.title == second })
+                assertTrue(m.send(Undo))
+                assertEquals(2, m.visible.count { it.title == first || it.title == second })
                 assertTrue(m.send(Undo))
                 assertTrue(m.visible.none { it.title == first || it.title == second })
             }

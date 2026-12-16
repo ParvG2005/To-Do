@@ -61,6 +61,10 @@ internal class AssistantSession(private val store: DaylightStore) {
         history: List<Operation>, version: Int, confirmation: Boolean, dropping: Boolean
     ): StagedAssistant {
         requirePromptTargets(publicInput(scope, history), calls.values)
+        // “Don't suggest 'X'” names a memory, not a task exception. Mixed
+        // proposals must still enforce task exclusions on every command.
+        val memoryOnly = calls.values.all { it.tool == "editMemory" || it.tool == "dismissSuggestion" }
+        val excluded = if (memoryOnly) emptySet() else scope.excludedTaskIds()
         val results = mutableMapOf<Int, String>()
         val cards = linkedMapOf<Int, AssistantCard>()
         var rows = before
@@ -72,7 +76,7 @@ internal class AssistantSession(private val store: DaylightStore) {
                 if (dropping) continue else throw e // A card that depended on a removed result must go too.
             }
             val working = State(rows)
-            scope.checkTarget(command, results.values, working)
+            scope.checkTarget(command, results.values, working, excluded)
             if (command is CompleteTasks || command is ScheduleTasks) {
                 val redundant = when (command) {
                     is CompleteTasks -> command.ids.map { id ->
@@ -122,6 +126,11 @@ internal class AssistantSession(private val store: DaylightStore) {
             }
             val changed = (rows.keys + after.keys).filter { rows[it] != after[it] }
             if (changed.isEmpty()) continue
+            // Catch cascades (parent completion, list deletion, occurrence changes)
+            // even when the protected task never appears in a command argument.
+            require(excluded.none { id ->
+                "task:$id" in changed || changed.any { it.startsWith("occurrence:$id@") }
+            })
             require(AssistantPrivacy(State(rows)).permits(changed) && AssistantPrivacy(State(after)).permits(changed))
             cards[index] = card
             rows = after
@@ -165,6 +174,7 @@ internal class AssistantSession(private val store: DaylightStore) {
                     modelAnswer(response)
                 }
                 if (answer.outcome == "propose") {
+                    require(!medicalRecommendation.containsMatchIn(request))
                     require(answer.message.isEmpty() && answer.commands.size in 1..16)
                     stage(scope, rows, answer.commands.withIndex().associate { it.index + 1 to it.value }, version,
                         answer.requiresConfirmation)
@@ -198,7 +208,7 @@ internal class AssistantSession(private val store: DaylightStore) {
     }
 
     fun apply(proposal: String): String = try {
-        store.db.transaction {
+        store.writeTransaction {
             val prior = redeem(proposal)
             val before = store.readRows()
             val scope = context(prior.request, before)

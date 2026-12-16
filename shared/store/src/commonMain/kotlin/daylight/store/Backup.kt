@@ -214,7 +214,7 @@ internal fun DaylightStore.readBackup(data: String, replace: Boolean, confirmed:
             state.trackLinks.keys.retainAll(state.tasks.keys)
         }
         val rows = state.records()
-        db.transaction {
+        writeTransaction {
             // A failed write rolls back the old library, undo stack, search index,
             // health import state and alert queue together. A crash after commit
             // leaves a single durable reconcile operation for the next launch.

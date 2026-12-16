@@ -108,8 +108,41 @@ internal fun modelAnswer(response: String): AssistantAnswer {
     return codec.decodeFromJsonElement(AssistantAnswer.serializer(), root)
 }
 
-internal fun AssistantContext.checkTarget(c: Command, created: Collection<String>, working: State) {
+// Use the original snapshot for every command, including commands bound to
+// earlier results. Never allow an earlier rename to bypass an explicit exception.
+internal fun AssistantContext.excludedTaskIds(): Set<String> {
+    val clause = taskException(request) ?: return emptySet()
+    val head = request.take(clause.range.first)
+    val suffix = request.drop(clause.range.last + 1)
+    // "Skip" and "leave out" can request an occurrence change. Only treat
+    // them as exceptions when a separate action or bulk scope precedes them.
+    val marker = words(clause.value)
+    if (marker == "skip" || marker == "leave out") {
+        val action = Regex("""\b(delete|remove|trash|clear|complete|check off|move|tag|schedule|pause|all|each|every|everything)\b""")
+        if (!action.containsMatchIn(words(head))) return emptySet()
+    }
+    if (marker == "and keep" && suffix.trimStart().startsWith("it as", true)) return emptySet()
+    val tail = if (marker == "not" && suffix.trimStart().startsWith("that one,", true)) head else suffix
+    val quotedName = Regex("""“([^”]+)”|"([^"]+)"|‘([^’]+)’|'([^']+)'""")
+    val quoted = quotedName.findAll(tail)
+        .map { it.groupValues.drop(1).first(String::isNotEmpty) }.toList()
+    val candidates = state.tasks.values.filter { t ->
+        t.deletedAt == null && (t.listId == null || state.lists[t.listId]?.isPrivate == false)
+    }
+    val protected = quoted.mapTo(mutableSetOf()) { title ->
+        candidates.single { it.title.equals(title, true) }.id
+    }
+    // Also protect unquoted names, even when the other exceptions were quoted.
+    val unquoted = quotedName.replace(tail, " ")
+    if (unquoted.isNotBlank()) for (t in candidates) if (named(unquoted, t.title)) protected += t.id
+    return protected
+}
+
+internal fun AssistantContext.checkTarget(
+    c: Command, created: Collection<String>, working: State, excluded: Set<String>
+) {
     fun task(id: String) {
+        require(id !in excluded)
         require((id in tasks || id in created) && id in working.tasks)
         val t = tasks[id] ?: return
         val matches = tasks.values.filter { it.title.equals(t.title, true) }
@@ -153,7 +186,20 @@ internal fun AssistantContext.checkTarget(c: Command, created: Collection<String
             series(it, c.occurrenceId)
             if (working.seriesFor(working.tasks.getValue(it)) != null) require(c.occurrenceId != null)
         }
-        is DeleteTasks -> { require(delete); c.ids.forEach(::task) }
+        is DeleteTasks -> {
+            require(delete)
+            c.ids.forEach(::task)
+            taskException(request)?.let { clause ->
+                val positive = request.take(clause.range.first)
+                require(excluded.isNotEmpty())
+                val bulk = Regex("""\b(?:all|each|every|everything)\b""", RegexOption.IGNORE_CASE).containsMatchIn(positive)
+                for (id in c.ids) {
+                    val t = working.tasks.getValue(id)
+                    val inNamedList = lists[t.listId]?.let { named(positive, it.name) } == true
+                    require(named(positive, t.title) || bulk && inNamedList)
+                }
+            }
+        }
         is ScheduleTasks -> c.ids.forEach(::task)
         is ScheduleBlocks -> c.ids.forEach(::task)
         is TagTasks -> c.ids.forEach(::task)

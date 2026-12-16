@@ -47,7 +47,11 @@ struct DeadlineControls: View {
 struct CaptureSheet: View {
     @Environment(Planner.self) var model
     @Environment(\.dismiss) var dismiss
+    @Environment(\.verticalSizeClass) private var heightClass
+    @Environment(\.scenePhase) private var phase
     @FocusState private var focused: Bool
+    @State private var resumeTitleFocus = false
+    @State private var submitting = false
     @State private var title = ""
     @State private var list: String?
     @State private var tags = ""
@@ -99,7 +103,7 @@ struct CaptureSheet: View {
                 Spacer()
                 Text(parent == nil ? "New task" : "New step").font(.bodyText(18,bold:true))
                 Spacer()
-                Button("Add") { save() }.disabled(actualTitle.isEmpty)
+                Button("Add") { save() }.disabled(actualTitle.isEmpty || submitting)
                     .foregroundStyle(.white).padding(.horizontal,17).frame(minHeight:40)
                     .background(Color.action.opacity(actualTitle.isEmpty ? 0.5 : 1),in:Capsule())
             }
@@ -171,7 +175,7 @@ struct CaptureSheet: View {
                             Divider()
                             TextField("Links, one per line",text:$links,axis:.vertical).textInputAutocapitalization(.never).autocorrectionDisabled()
                         }.padding().surface()
-                    } else {
+                    } else if heightClass != .compact || !focused {
                         Text("Try “Book train tickets tomorrow 3pm”").font(.bodyText(13)).foregroundStyle(Color.muted)
                     }
                 }
@@ -180,6 +184,16 @@ struct CaptureSheet: View {
         .presentationDetents([.height(320),.large],selection:$detent)
         .interactiveDismissDisabled(!title.isEmpty || expanded)
         .onAppear { if mic { listen() } else { focused = true } }
+        // End the keyboard transition before the sheet is suspended. Keep the draft in place.
+        .onChange(of: phase) {
+            if phase == .active {
+                if resumeTitleFocus { focused = true }
+                resumeTitleFocus = false
+            } else if focused {
+                resumeTitleFocus = true
+                focused = false
+            }
+        }
         .onChange(of:list) { parsed = model.parse(title,list:list) }
         .onDisappear { model.speech.stop() }
         .sheet(isPresented:$showingRepeat) {
@@ -247,7 +261,9 @@ struct CaptureSheet: View {
         priority = "none"; steps = ""; tags = ""; prerequisites = ""
     }
     func save() {
-        guard !actualTitle.isEmpty else { return }
+        // The sheet stays tappable during its dismissal transition.
+        guard !submitting, !actualTitle.isEmpty else { return }
+        submitting = true
         var fields: [String:Any] = ["title":actualTitle,"tags":tags.wordsByComma,"priority":priority,"steps":steps.nonemptyLines,"notes":notes.clean,"links":links.nonemptyLines]
         fields["deadline"] = due?.fields
         fields["listId"] = list
@@ -257,7 +273,11 @@ struct CaptureSheet: View {
         fields["prerequisites"] = prerequisites.nonemptyLines
         fields["block"] = planBlock?.payload
         fields["repeatRule"] = planRule?.payload
-        if model.send("createTask",fields,toast:"Task added") { dismiss() }
+        if model.send("createTask",fields,toast:"Task added") {
+            dismiss()
+        } else {
+            submitting = false
+        }
     }
 }
 struct EditorForm<Content: View>: View {

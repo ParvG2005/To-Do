@@ -51,6 +51,114 @@ class AssistantStoreTest {
         assertEquals(context, store.assistantContext(request))
     }
 
+    @Test fun deleteExclusionSurvivesReviewConfirmAndUndo() = scenario {
+        val remove = run(CreateTask("Order the pizzas"))
+        val keep = run(CreateTask("Book the meeting room"))
+        val request = "Delete “Order the pizzas”, not “Book the meeting room”."
+        val wrong = propose(DeleteTasks(listOf(remove, keep)), confirm = true)
+        assertTrue(store.assistantModelPreview(request, wrong, 5).preview().cards.isEmpty())
+        for (text in listOf(request, "delete 'order the pizzas', not 'book the meeting room'.",
+            "Delete Order the pizzas but not Book the meeting room")) {
+            val raw = store.assistantPreview(text)
+            assertTrue(raw.preview().requiresConfirmation, raw)
+            assertEquals(listOf("Order the pizzas"), raw.preview().cards.single().items)
+            assertNull(task(remove).deletedAt)
+            assertTrue(apply(raw))
+            assertNotNull(task(remove).deletedAt)
+            assertNull(task(keep).deletedAt)
+            run(Undo)
+            assertNull(task(remove).deletedAt)
+        }
+    }
+
+    @Test fun excludedDescendantAndAmbiguousNameAreNeverTouched() = scenario {
+        val parent = run(CreateTask("Prepare party"))
+        val child = run(CreateTask("Buy candles", parentId = parent))
+        val request = "Delete Prepare party, not Buy candles"
+        assertTrue(store.assistantPreview(request).preview().cards.isEmpty())
+        val cascade = propose(DeleteTasks(listOf(parent)), confirm = true)
+        assertTrue(store.assistantModelPreview(request, cascade, 5).preview().cards.isEmpty())
+        val other = run(CreateTask("Call bakery"))
+        run(CreateTask("Buy candles"))
+        val ambiguous = "Delete “Call bakery”, not “Buy candles”."
+        assertEquals("clarify", store.assistantPreview(ambiguous).preview().outcome)
+        val guess = propose(DeleteTasks(listOf(other)), confirm = true)
+        assertTrue(store.assistantModelPreview(ambiguous, guess, 5).preview().cards.isEmpty())
+        assertNull(task(child).deletedAt)
+    }
+
+    @Test fun quotedExclusionsProtectOnlyTheExactTitleAcrossCommands() = scenario {
+        val folder = run(CreateList("Workshop"))
+        val first = run(CreateTask("Cut boards", listId = folder))
+        val keep = run(CreateTask("Cut boards backup", listId = folder))
+        val last = run(CreateTask("Sand edges", listId = folder))
+        val req = "Delete all tasks in “Workshop” except “Cut boards backup” and “Sand edges”."
+        val safe = propose(DeleteTasks(listOf(first)), confirm = true)
+        val wrong = propose(DeleteTasks(listOf(first)), CompleteTasks(listOf(keep), true), confirm = true)
+        assertTrue(store.assistantModelPreview(req, wrong, 5).preview().cards.isEmpty())
+        for (clause in listOf("except", "other than", "apart from", "excluding", "but not", ", skip", ". Keep", ". Leave")) {
+            val request = req.replace("except", clause)
+            val raw = store.assistantModelPreview(request, safe, 4)
+            assertEquals("propose", raw.preview().outcome, raw)
+            val unsafe = propose(DeleteTasks(listOf(first, last)), confirm = true)
+            assertTrue(store.assistantModelPreview(request, unsafe, 4).preview().cards.isEmpty(), request)
+        }
+        assertTrue(apply(store.assistantModelPreview(req, safe, 5)))
+        assertNotNull(task(first).deletedAt)
+        assertNull(task(keep).deletedAt)
+        assertNull(task(last).deletedAt)
+    }
+
+    @Test fun mutingASuggestionDoesNotRequireAnActiveTaskOfThatName() = scenario {
+        val id = run(CreateTask("Test the soil pH"))
+        val preset = run(SavePreset(id))
+        run(DeleteTasks(listOf(id)))
+        val request = "Don't suggest 'Test the soil pH' anymore."
+        val raw = store.assistantModelPreview(request, propose(EditMemory(preset, muted = true)), 5)
+        assertEquals("propose", raw.preview().outcome, raw)
+        assertTrue(apply(raw))
+        assertNotNull(task(id).deletedAt)
+    }
+
+    @Test fun taskWithStepsPreservesItsNamedList() = scenario {
+        val list = run(CreateList("Pottery sale"))
+        val raw = store.assistantPreview("Create the task “Wash the windows” in Pottery sale, listing “Check glass” and “Clean gutters” as its steps.")
+        assertTrue(apply(raw), raw)
+        val tasks = snapshot().tasks
+        assertEquals("Wash the windows", tasks.single { it.parentId == null }.title)
+        assertEquals(3, tasks.size)
+        assertTrue(tasks.all { it.listId == list })
+    }
+
+    @Test fun quickCapturePresetDoesNotSplitIntoTwoActions() = scenario {
+        run(CreateTask("Book the coach", steps = listOf("Check route")))
+        val raw = store.assistantPreview("Create a Quick capture preset from the 'Book the coach' task and its step.")
+        assertEquals("Save preset · Book the coach", raw.preview().cards.single().title, raw)
+        assertTrue(apply(raw))
+        assertEquals(2, snapshot().tasks.size)
+    }
+
+    @Test fun captureNeverInventsTaskTitlesFromUnsupportedDetails() = scenario {
+        val fields = listOf(TrackField("minutes", "Minutes", "duration", unit = "min"))
+        run(SaveTracker(Tracker(name = "Bonsai care", fields = fields)))
+        for (text in listOf("Add a minutes tracker called Bonsai care.", "Create a template for me.",
+            "Create a templat for me.", "Capture \"Hang the artwork\" and set it as a blocker.",
+            "Add \"Prepare lunch\" - another task depends on it.", "Create “Hang the pegboard” with deadline 4/6.",
+            "Capture “Vacuum the car”, due February 29 when you get a sec",
+            "Capture “Book the car service”, due February 30.")) {
+            val raw = store.assistantPreview(text)
+            assertEquals("clarify", raw.preview().outcome, raw)
+            assertFalse(apply(raw))
+        }
+        val advice = "Create a gravel rides tracker with the calorie limit you recommend for me."
+        assertEquals("refuse", store.assistantPreview(advice).preview().outcome)
+        assertTrue(store.assistantModelPreview(advice, propose(CreateTask("Gravel rides")), 5).preview().cards.isEmpty())
+        val tracker = store.assistantPreview("Add a minutes tracker called Ocarina practice.")
+        assertEquals("Save tracker · Ocarina practice", tracker.preview().cards.single().title, tracker)
+        assertTrue(apply(tracker))
+        assertTrue(snapshot().tasks.isEmpty())
+    }
+
     @Test fun cancellingAReminderIsNeverPermissionToTrashTheTask() = scenario {
         val id = run(CreateTask("Check meter", deadline = Deadline("2026-12-18", "15:00")))
         val alert = task(id).alerts.single().id

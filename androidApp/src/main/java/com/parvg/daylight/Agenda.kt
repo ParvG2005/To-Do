@@ -14,6 +14,7 @@ import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
@@ -107,26 +108,58 @@ import kotlinx.coroutines.withContext
         }
     }
 }
+// Keep the clock inside this hour, even with large type. Where cards occupy the
+// lane the tick stops at its edge, so it never strikes through event text.
+@Composable private fun BoxScope.RailClock(
+    model:Planner, hour:Int, now:LocalTime?, labelWidth:Dp, occupied:Boolean
+) {
+    @Composable fun Hour() {
+        Text(model.time(LocalTime.of(hour,0).toString()),Modifier.width(labelWidth),
+            textAlign=TextAlign.End,style=type.labelMedium,color=colors.secondary,
+            maxLines=1,softWrap=false,autoSize=TextAutoSize.StepBased(minFontSize=6.sp,maxFontSize=type.labelMedium.fontSize))
+    }
+    if (now?.hour != hour) {
+        Hour()
+        return
+    }
+    Layout(modifier=Modifier.matchParentSize(), content={
+        Hour()
+        Row(verticalAlignment=Alignment.CenterVertically) {
+            Text(model.time(now.toString()),
+                Modifier.widthIn(max=labelWidth+15.dp).background(fillBlue,CircleShape).padding(horizontal=6.dp,vertical=2.dp),
+                color=Color.White,style=type.labelSmall,maxLines=1,softWrap=false,
+                autoSize=TextAutoSize.StepBased(minFontSize=6.sp,maxFontSize=type.labelSmall.fontSize))
+            HorizontalDivider(color=colors.primary)
+        }
+    }) { children, bounds ->
+        val loose = bounds.copy(minWidth=0,minHeight=0)
+        val label = children[0].measure(loose)
+        val tickWidth = if (occupied) (labelWidth+20.dp).roundToPx().coerceAtMost(bounds.maxWidth) else bounds.maxWidth
+        val tick = children[1].measure(loose.copy(maxWidth=tickWidth))
+        val top = (bounds.maxHeight*now.minute/60-tick.height/2).coerceIn(0,bounds.maxHeight-tick.height)
+        layout(bounds.maxWidth,bounds.maxHeight) {
+            if (top >= label.height + 2.dp.roundToPx()) label.placeRelative(0,0)
+            tick.placeRelative(0,top)
+        }
+    }
+}
+
 @Composable private fun ClearDay(model:Planner,first:Boolean){
     val rail=Brush.verticalGradient(listOf(Color(0xff8295ff).copy(.28f),plum.copy(.18f)))
     val labelWidth=(44*LocalDensity.current.fontScale.coerceIn(1f,1.7f)).dp
     Box(Modifier.padding(top=16.dp,bottom=10.dp).fillMaxWidth(),contentAlignment=Alignment.Center){
-        Column(Modifier.fillMaxWidth()){
-            for(hour in 8..18)Row(Modifier.height(43.dp),verticalAlignment=Alignment.Top){
-                Text(model.time(LocalTime.of(hour,0).toString()),Modifier.width(labelWidth),style=type.labelMedium,color=colors.secondary,textAlign=TextAlign.End,
-                    maxLines=1,softWrap=false,autoSize=TextAutoSize.StepBased(minFontSize=6.sp,maxFontSize=type.labelMedium.fontSize))
-                HorizontalDivider(Modifier.padding(start=21.dp,top=7.dp),color=colors.outlineVariant)
+        Box {
+            Box(Modifier.matchParentSize().padding(start=labelWidth+5.dp,top=7.dp,bottom=22.dp)){
+                Spacer(Modifier.fillMaxHeight().width(7.dp).clip(CircleShape).background(rail))
+            }
+            Column(Modifier.fillMaxWidth()){
+                for(hour in 8..18)Box(Modifier.fillMaxWidth().height(43.dp)){
+                    HorizontalDivider(Modifier.padding(start=labelWidth+21.dp,top=7.dp),color=colors.outlineVariant)
+                    RailClock(model,hour,model.now.toLocalTime(),labelWidth,occupied=false)
+                }
             }
         }
-        Box(Modifier.matchParentSize().padding(start=labelWidth+5.dp,top=7.dp,bottom=22.dp)){
-            Spacer(Modifier.fillMaxHeight().width(7.dp).clip(CircleShape).background(rail))
-        }
-        if(model.now.hour in 8..18) Row(Modifier.align(Alignment.TopStart)
-            .padding(top=(((model.now.hour-8)*60+model.now.minute)*43/60).dp),verticalAlignment=Alignment.CenterVertically){
-            Text(model.time(model.now.toLocalTime().toString()),Modifier.background(fillBlue,CircleShape).padding(horizontal=6.dp,vertical=2.dp),style=type.labelSmall,color=Color.White)
-            HorizontalDivider(color=colors.primary)
-        }
-        Panel(Modifier.padding(start=65.dp,top=32.dp).keepClearOfOrb(model)){
+        Panel(Modifier.padding(start=labelWidth+21.dp,top=32.dp).keepClearOfOrb(model)){
             Column(Modifier.fillMaxWidth().padding(horizontal=18.dp,vertical=24.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(12.dp)){
                 Icon(Icons.Rounded.WbTwilight,null,Modifier.background(colors.primaryContainer,CircleShape).padding(15.dp).size(32.dp),tint=colors.primary)
                 Text("A clear day",style=type.headlineMedium,textAlign=TextAlign.Center)
@@ -217,16 +250,14 @@ private fun localStart(e:PlanEvent,model:Planner,date:LocalDate):LocalTime {
         Column {
             for(hour in first..last) {
                 val hourTime=LocalTime.of(hour,0)
+                val group=byHour[hour].orEmpty()
                 Box(Modifier.fillMaxWidth()){
                 Row(Modifier.fillMaxWidth().heightIn(min=54.dp)){
-                    Text(model.time(hourTime.toString()),Modifier.width(labelWidth),textAlign=TextAlign.End,style=type.labelMedium,color=colors.secondary,
-                        maxLines=1,softWrap=false,autoSize=TextAutoSize.StepBased(minFontSize=6.sp,maxFontSize=type.labelMedium.fontSize))
-                    Spacer(Modifier.width(20.dp))
+                    Spacer(Modifier.width(labelWidth+20.dp))
                     Column(Modifier.weight(1f).heightIn(min=54.dp).combinedClickable(onClick={
                         model.selectedDate=date;model.selectedTime=hourTime.toString();model.sheet("captureDate")
                     },onLongClick={model.selectedDate=date;model.selectedTime=hourTime.toString();model.sheet("captureDate")})) {
                         HorizontalDivider(color=colors.outlineVariant)
-                        val group=byHour[hour].orEmpty()
                         val sideBySide=group.size==2 && group.all{it.overlap && it.kind=="block"} && LocalDensity.current.fontScale<=1.3f
                         if(sideBySide){
                             Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
@@ -246,12 +277,7 @@ private fun localStart(e:PlanEvent,model:Planner,date:LocalDate):LocalTime {
                         }
                     }
                 }
-                if(now?.hour==hour)BoxWithConstraints(Modifier.matchParentSize()){
-                    Row(Modifier.offset(y=(maxHeight-18.dp)*(now.minute/60f)),verticalAlignment=Alignment.CenterVertically){
-                        Text(model.time(now.toLocalTime().toString()),Modifier.background(fillBlue,CircleShape).padding(horizontal=6.dp,vertical=2.dp),color=Color.White,style=type.labelSmall)
-                        HorizontalDivider(color=colors.primary.copy(alpha=.68f))
-                    }
-                }
+                RailClock(model,hour,now?.toLocalTime(),labelWidth,occupied=group.isNotEmpty())
                 }
             }
         }
