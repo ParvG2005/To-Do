@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import DaylightShared
 @testable import Daylight
 
 @MainActor struct AssistantTests {
@@ -51,6 +52,68 @@ import Testing
         // sandbox reclaim the temporary database rather than unlinking a live file.
         let path = FileManager.default.temporaryDirectory.appending(path: "\(UUID()).sqlite")
         return Planner(path: path.path, pro: pro)
+    }
+
+    @Test func compactContextPreservesTheRequestedSeriesAndPreviewIsReadOnly() throws {
+        let planner = library(pro: DaylightPro(arguments: ["-daylight-assistant-preview"]))
+        let start = Dates.day(planner.now)
+        let series = Daylight.RepeatRule(frequency: "weekly", startDate: start, interval: 2, times: ["08:15", "15:30"])
+        try #require(planner.send("createTask", ["title": "Gallery rounds", "repeatRule": series.payload]))
+        let id = try #require(planner.state.visible.first?.id)
+        for index in 1...11 {
+            try #require(planner.send("createTask", ["title": "Gallery opening checklist \(index)"]))
+        }
+
+        let request = "Pause “Gallery rounds”"
+        let input = planner.store.assistantContext(request: request)
+        let root = try #require(try JSONSerialization.jsonObject(with: Data(input.utf8)) as? [String: Any])
+        let context = try #require(root["context"] as? [String: Any])
+        let tasks = try #require(context["tasks"] as? [[String: Any]])
+        #expect(tasks.compactMap { $0["id"] as? String } == [id])
+        let observations = try #require(root["observations"] as? [String: Any])
+        let events = try #require(observations["recurrence"] as? [[String: Any]])
+        let event = try #require(events.first { $0["taskId"] as? String == id })
+        let rule = try #require(event["rule"] as? [String: Any])
+        #expect(rule["startDate"] as? String == start)
+        #expect(rule["interval"] as? Int == 2)
+        #expect(rule["times"] as? [String] == series.times)
+        #expect(event["paused"] as? Bool == false)
+
+        let response = """
+        {"outcome":"propose","commands":[{"tool":"pauseSeries","arguments":{"id":"\(id)","paused":true}}],
+        "requiresConfirmation":false,"message":""}
+        """
+        let raw = planner.store.assistantModelPreview(request: request, response: response, schemaVersion: 5)
+        let proposal = try JSONDecoder().decode(AssistantProposal.self, from: Data(raw.utf8))
+        #expect(proposal.canApply)
+        planner.reload()
+        #expect(planner.state.item(id)?.repeatRule?.paused(on: start) == false)
+        planner.store.assistantCancel()
+    }
+
+    @Test func promptBudgetReservesTheAnswerAndNeverTokenizesPrivateRequests() throws {
+        let planner = library(pro: DaylightPro(arguments: ["-daylight-assistant-preview"]))
+        let store = planner.store
+        let request = "Add Check the display rail"
+        let raw = store.assistantModelMessages(request: request, responseTokens: 256) { _ in
+            KotlinInt(int: 768)
+        }
+        let messages = try JSONDecoder().decode([[String: String]].self, from: Data(raw.utf8))
+        #expect(messages.compactMap { $0["role"] } == ["system", "user"])
+        let user = try #require(messages.last?["content"])
+        #expect(user.contains(request))
+        let tooLarge = store.assistantModelMessages(request: request, responseTokens: 256) { _ in
+            KotlinInt(int: 769)
+        }
+        #expect(tooLarge == "[]")
+        // An interactive unlock must never grant the model access, even without a privacy keyword.
+        store.setUnlocked(unlocked: true)
+        try #require(planner.send("createList", ["name": "Curator records", "isPrivate": true]))
+        let denied = store.assistantModelMessages(request: "Show Curator records", responseTokens: 256) { _ in
+            Issue.record("A blocked request reached the model tokenizer.")
+            return KotlinInt(int: 1)
+        }
+        #expect(denied == "[]")
     }
 
     @Test func batchHasOneUndoAndTrashRequiresConfirmation() throws {

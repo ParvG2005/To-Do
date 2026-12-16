@@ -26,7 +26,7 @@ internal class AssistantContext(val state: State, val env: Environment, val requ
     private val ordering = Regex("\\b(first|last|front|back|end|start|top|bottom|reorder|position|rank|ahead|above|below|before|after|earlier|later|second|third|fourth|fifth|move up|move down)\\b").containsMatchIn(query)
     private val occurrenceRequested =
         !Regex("\\b(pause|resume|unpause|suspend)\\b").containsMatchIn(query) &&
-        Regex("\\b(skip|postpone|occurrences?|instance|next|cancel|this time|reopen|complete|done|check off|tick off|missed|reschedule|mark)\\b")
+        Regex("\\b(skip|skipped|postpone|needs to move|clashes|move the occurrence|occurrences?|instance|next|cancel|this time|reopen|complete|done|check off|tick off|missed|reschedule|mark)\\b")
             .containsMatchIn(query)
     private val alertDefaultsRelevant =
         Regex("\\b(due|deadline|remind|alert|alerts|reminder|reminders|notification|notifications|notify|repeat|every|block|schedule|reschedule)\\b")
@@ -49,7 +49,25 @@ internal class AssistantContext(val state: State, val env: Environment, val requ
     }
     private val groups = pool.filter { it.deletedAt == null }.groupBy { it.listId to it.parentId }
     private val direct = ranked(pool) { it.title }
-    private val selected = (direct + pool.filter { t ->
+    private val exact = direct.filter { named(request, it.title) }
+    // A request can identify one side of a dependency, or a series by
+    // frequency alone. Include public alternatives so the model can ask which.
+    private val alternatives = when {
+        Regex("""\b(blockers?|prerequisites?|dependenc(?:y|ies)|depends on)\b""").containsMatchIn(query) -> {
+            val ids = exact.ifEmpty { direct }.map { it.id }.toSet()
+            val adjacent = state.edges.values.filter { it.from in ids || it.to in ids }
+                .flatMap { listOf(it.from, it.to) }.toSet()
+            pool.filter { it.id in adjacent }
+        }
+        Regex("""\b(pause|resume|hold|unpause|suspend|repeat|repeats|series)\b""").containsMatchIn(query) &&
+            direct.none { it.repeatRule != null } -> {
+            val frequency = Regex("""\b(daily|weekly|monthly|yearly)\b""").find(query)?.value
+            pool.filter { it.repeatRule != null && (frequency == null || it.repeatRule?.frequency == frequency) }
+                .take(4)
+        }
+        else -> emptyList()
+    }
+    private val selected = (exact + alternatives + direct + pool.filter { t ->
         namedLists.any { it.id == t.listId } || t.parentId != null && direct.any { it.id == t.parentId } ||
             direct.any { it.parentId == t.id }
     }).distinctBy { it.id }.take(MAX_MATCHES)
@@ -64,10 +82,15 @@ internal class AssistantContext(val state: State, val env: Environment, val requ
         it.privateListId == null && it.tasks.all { t -> visible(t.listId) } && privacy.permits(listOf("template:${it.id}"))
     }) { it.name }.associateBy { it.id }
     val ranges = ranked(state.ranges.values.filter { visible(it.listId) }) { it.name }.associateBy { it.id }
-    val suggestions = ranked(state.memoryItems(env).map { it.value }.filter {
+    private val publicSuggestions = state.memoryItems(env).map { it.value }.filter {
         visible(it.listId) && privacy.permits(listOf("memory:${it.id}", "preset:${it.id}")) &&
             it.trackerLink?.let { link -> state.trackers[link.trackerId]?.isPrivate != false } != true
-    }) { it.name }.associateBy { it.id }
+    }
+    val suggestions = ranked(publicSuggestions) { it.name }.ifEmpty {
+        if (Regex("""\bsuggestions?\b""").containsMatchIn(query))
+            publicSuggestions.filter { it.source == "user" }.take(4)
+        else emptyList()
+    }.associateBy { it.id }
     val entries = state.trackEntries.values.filter { it.trackerId in trackers && it.source != "health" &&
         (it.deletedAt == null || restoring) }.sortedByDescending { it.at }.take(MAX_MATCHES).associateBy { it.id }
     val excuses = state.excuses.values.filter { it.trackerId in trackers }.take(MAX_MATCHES).associateBy { it.id }
@@ -79,6 +102,16 @@ internal class AssistantContext(val state: State, val env: Environment, val requ
         val dates = mutableSetOf<LocalDate>()
         Regex("""\b\d{4}-\d\d-\d\d\b""").findAll(request).take(8).forEach {
             runCatching { LocalDate.parse(it.value) }.getOrNull()?.let(dates::add)
+        }
+        if (named(query, "tomorrow")) dates.add(today.shift(1))
+        if (named(query, "yesterday")) dates.add(today.shift(-1))
+        Regex("""\bin (\d{1,3}) days?\b""").findAll(query).take(8).forEach {
+            dates.add(today.shift(it.groupValues[1].toInt()))
+        }
+        Regex("""\b(?:on )?the (\d{1,2})(?:st|nd|rd|th)\b""").findAll(query).take(8).forEach {
+            val day = it.groupValues[1].toInt()
+            val month = if (day >= today.dayOfMonth) today else today.plus(1, DateTimeUnit.MONTH)
+            runCatching { LocalDate(month.year, month.month, day) }.getOrNull()?.let(dates::add)
         }
         for (month in Month.entries) {
             val name = month.name.lowercase()

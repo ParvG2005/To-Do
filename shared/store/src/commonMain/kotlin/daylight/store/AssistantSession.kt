@@ -43,14 +43,16 @@ internal class AssistantSession(private val store: DaylightStore) {
         return AssistantContext(state, env, request)
     }
 
+    private fun publicInput(scope: AssistantContext, history: List<Operation>): String {
+        val policy = AssistantPrivacy(scope.state)
+        fun available(redo: Boolean) = history.nextOperation(redo)?.journal()?.let(policy::permits) == true
+        return scope.project(scope.json(available(false), available(true)))
+    }
+
     fun context(request: String): String = try {
         store.db.transactionWithResult {
             require(prohibitedRequest(request) == null)
-            val context = context(request, store.readRows())
-            val policy = AssistantPrivacy(context.state)
-            val history = operations()
-            fun available(redo: Boolean) = history.nextOperation(redo)?.journal()?.let(policy::permits) == true
-            context.json(available(false), available(true))
+            publicInput(context(request, store.readRows()), operations())
         }
     } catch (_: Exception) { "{}" }
 
@@ -58,6 +60,7 @@ internal class AssistantSession(private val store: DaylightStore) {
         scope: AssistantContext, before: Map<String, String>, calls: Map<Int, AssistantCall>,
         history: List<Operation>, version: Int, confirmation: Boolean, dropping: Boolean
     ): StagedAssistant {
+        requirePromptTargets(publicInput(scope, history), calls.values)
         val results = mutableMapOf<Int, String>()
         val cards = linkedMapOf<Int, AssistantCard>()
         var rows = before

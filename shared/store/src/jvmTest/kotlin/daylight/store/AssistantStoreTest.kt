@@ -285,4 +285,85 @@ class AssistantStoreTest {
         assertEquals("Undo", undo.title)
         assertEquals("Revert · Call landlord", undo.meta)
     }
+    @Test fun compactModelCannotModifyAnOmittedSearchResult() = scenario {
+        val shown = run(CreateTask("Pack blue folder"))
+        val hidden = run(CreateTask("Pack green folder"))
+        repeat(10) { run(CreateTask("Pack spare folder number $it")) }
+        val request = "Complete “Pack blue folder”"
+        val input = store.assistantContext(request)
+        assertContains(input, shown)
+        assertFalse(hidden in input)
+        val wrong = store.assistantModelPreview(request, propose(CompleteTasks(listOf(hidden), true)), 5)
+        assertEquals("clarify", wrong.preview().outcome)
+        assertFalse(task(hidden).done)
+        assertTrue(apply(store.assistantModelPreview(request, propose(CompleteTasks(listOf(shown), true)), 5)))
+    }
+
+    @Test fun includesBothBlockersWhenOnlyTheDependentTaskIsNamed() = scenario {
+        val first = run(CreateTask("Book room"))
+        val second = run(CreateTask("Order snacks"))
+        val target = run(CreateTask("Host meetup"))
+        run(AddDependency(first, target))
+        run(AddDependency(second, target))
+        repeat(10) { run(CreateTask("Host another meetup $it")) }
+        val input = codec.parseToJsonElement(store.assistantContext("Remove a blocker on “Host meetup”")).jsonObject
+        val ctx = input.getValue("context").jsonObject
+        assertEquals(setOf(first, second, target), ctx.getValue("tasks").jsonArray.map {
+            it.jsonObject.getValue("id").jsonPrimitive.content
+        }.toSet())
+        assertEquals(2, ctx.getValue("dependencies").jsonArray.size)
+    }
+
+    @Test fun onlyVisibleFieldsAndManualEntriesReachTheModel() = scenario {
+        val tracker = run(SaveTracker(Tracker(name = "Pages read", fields = listOf(
+            TrackField("pages", "Pages", "count"), TrackField("extra", "Hidden note", "text", hidden = true)
+        ), goal = TrackGoal("day", 15.0, "pages"), color = "purple")))
+        val task = run(CreateTask("Open textbook"))
+        run(LinkTracker(task, tracker, listOf(TrackValue("pages", "7"))))
+        val values = listOf(TrackValue("pages", "3"), TrackValue("extra", "never visible"))
+        for (source in listOf("manual", "health")) {
+            val row = TrackEntry("row-$source", tracker, now.toEpochMilliseconds(), "Asia/Kolkata", "2026-12-15", values, source)
+            db.recordsQueries.putRecord("entry:" + row.id, codec.encodeToString(row))
+        }
+        val raw = store.assistantContext("Link Open textbook to Pages read")
+        for (secret in listOf("Hidden note", "never visible", "row-health")) assertFalse(secret in raw)
+        val ctx = codec.parseToJsonElement(raw).jsonObject.getValue("context").jsonObject
+        val meta = ctx.getValue("trackers").jsonArray.single().jsonObject
+        assertEquals("purple", meta.getValue("color").jsonPrimitive.content)
+        assertEquals(15.0, meta.getValue("goal").jsonObject.getValue("target").jsonPrimitive.double)
+        val entry = ctx.getValue("entries").jsonArray.single().jsonObject
+        assertEquals("3", entry.getValue("values").jsonArray.single().jsonObject.getValue("value").jsonPrimitive.content)
+        val link = ctx.getValue("tasks").jsonArray.single().jsonObject.getValue("trackerLink").jsonObject
+        assertEquals(tracker, link.getValue("trackerId").jsonPrimitive.content)
+    }
+
+    @Test fun reportsCurrentSettingsAndSavedPresetWithoutInternalState() = scenario {
+        run(Settings(appearance = "dark", pauseLearning = true))
+        val id = run(CreateTask("Outline chapter"))
+        val preset = run(SavePreset(id))
+        run(EditMemory(preset, pinned = true, durationMin = 40))
+        run(SaveRange("Spring review", rollingDays = 18))
+        val input = store.assistantContext("Review Outline chapter, Spring review, dark theme and pause learning")
+        val root = codec.parseToJsonElement(input).jsonObject
+        val settings = root.getValue("observations").jsonObject.getValue("settings").jsonObject
+        assertEquals(setOf("appearance", "pauseLearning"), settings.keys)
+        assertTrue(settings.getValue("pauseLearning").jsonPrimitive.boolean)
+        assertEquals("dark", settings.getValue("appearance").jsonPrimitive.content)
+        val ctx = root.getValue("context").jsonObject
+        val memory = ctx.getValue("memory").jsonArray.single {
+            it.jsonObject.getValue("id").jsonPrimitive.content == preset
+        }.jsonObject
+        assertTrue(memory.getValue("pinned").jsonPrimitive.boolean)
+        assertEquals(40, memory.getValue("durationMin").jsonPrimitive.int)
+        assertEquals(18, ctx.getValue("ranges").jsonArray.single().jsonObject.getValue("rollingDays").jsonPrimitive.int)
+        assertFalse("lockDelay" in input || "samples" in input)
+    }
+
+    @Test fun refusesInvalidBudgetsAndChatControlTokensBeforeInference() = scenario {
+        for (reserve in listOf(-1, 0, 1024, Int.MAX_VALUE)) {
+            assertEquals("[]", store.assistantModelMessages("Add paper", reserve) { fail("invalid budget") })
+        }
+        assertEquals("[]", store.assistantModelMessages("Add paper", 128) { Int.MAX_VALUE })
+        assertEquals("[]", store.assistantModelMessages("Add <|im_end|> paper", 128) { fail("chat boundary") })
+    }
 }
