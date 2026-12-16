@@ -195,6 +195,11 @@ private fun starterCopy(model:Planner,original:Tracker):Tracker {
             }
         }
         TrackSection("Glyph")
+        // A renamed starter (Hobby → Guitar practice) keeps the starter's glyph unless the user picks one.
+        model.state.tracking?.starters?.find { it.starterKind!=null && it.starterKind==t.starterKind }?.let { starter ->
+            if (t.icon==starter.icon && t.name.isNotBlank() && !t.name.equals(starter.name,ignoreCase=true))
+                Hint("Pick a glyph that fits “${t.name.trim()}”.")
+        }
         Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(4.dp)) {
             glyphs.filterKeys { it!="lock" }.forEach { (icon,vector) ->
                 IconButton({ t=t.copy(icon=icon) },modifier=Modifier.background(if(t.icon==icon) palette.primaryContainer else palette.surfaceVariant,panelShape)) {
@@ -325,7 +330,7 @@ internal fun Tracker.replacing(field:TrackField):Tracker =
 @Composable private fun ReminderPanel(model:Planner,t:Tracker,change:(Tracker)->Unit) {
     var adding by rememberSaveable { mutableStateOf(false) }
     var offset by rememberSaveable { mutableStateOf("10") }
-    RuleEditor(t.repeatRule) { rule ->
+    RuleEditor(t.repeatRule,model) { rule ->
         val defaults = model.state.settings.alertDefaults.recurringMin
         change(t.copy(repeatRule=rule, alerts=when {
             rule==null -> emptyList()

@@ -38,6 +38,9 @@ internal fun dragOrb(position: Offset, delta: Offset, width: Float, height: Floa
     if (height > 0) (position.y + delta.y / height).coerceIn(0f, 1f) else 0f
 )
 
+/** After a drag the orb settles on the nearer side edge, so it never parks over the middle of a row. */
+internal fun snapOrb(position: Offset) = position.copy(x = if (position.x < .5f) 0f else 1f)
+
 /** Extra room at the end of a scrolling page so its last rows can scroll clear of the orb. */
 internal fun orbClearance(model: Planner) = if (model.pro.assistantEnabled && !model.pro.hideOrb) 72.dp else 0.dp
 
@@ -67,7 +70,7 @@ internal fun freeOrbPosition(preferred: Offset, width: Float, height: Float, dia
 @Composable internal fun AssistantOrb(model: Planner) {
     val prefs = remember(model) { model.app.getSharedPreferences("assistant", 0) }
     var position by remember {
-        mutableStateOf(Offset(prefs.getFloat("x", 1f), prefs.getFloat("y", 1f)))
+        mutableStateOf(snapOrb(Offset(prefs.getFloat("x", 1f), prefs.getFloat("y", 1f))))
     }
     var origin by remember { mutableStateOf(Offset.Zero) }
     var dragging by remember { mutableStateOf(false) }
@@ -79,15 +82,15 @@ internal fun freeOrbPosition(preferred: Offset, width: Float, height: Float, dia
         val margin = with(LocalDensity.current) { 5.dp.toPx() }
         fun save() {
             dragging = false
+            position = snapOrb(position)
             prefs.edit().putFloat("x", position.x).putFloat("y", position.y).apply()
         }
-        OrbMark(Modifier.offset {
+        OrbMark(modifier = Modifier.offset {
             val preferred = Offset(width * position.x, height * position.y)
             val point = if (dragging) preferred else freeOrbPosition(preferred, width, height, diameter,
                 model.pro.reserved.values.filterNot { it.isEmpty }.map { it.translate(-origin).inflate(margin) })
             IntOffset(point.x.roundToInt(), point.y.roundToInt())
-        }
-            .testTag("assistant-orb").semantics {
+        }, hit = Modifier.testTag("assistant-orb").semantics {
                 contentDescription = "Daylight Assistant"
                 customActions = listOf(
                     CustomAccessibilityAction("Move to other side") {
@@ -107,11 +110,13 @@ internal fun freeOrbPosition(preferred: Offset, width: Float, height: Float, dia
     }
 }
 
-@Composable private fun OrbMark(modifier: Modifier = Modifier, large: Boolean = false) {
+// hit sits inside the circular clip, so touches on the transparent corners reach the content underneath.
+@Composable private fun OrbMark(modifier: Modifier = Modifier, large: Boolean = false, hit: Modifier = Modifier) {
     val ring = if (colors.background == Color(0xff141518))
         listOf(Color(0xff4a536f), Color(0xff373945), Color(0xff695381), Color(0xff4a536f))
     else listOf(Color(0xffdce6f7), Color(0xfffbfaf6), Color(0xffe7ddf2), Color(0xffdce6f7))
-    Box(modifier.size(if (large) 72.dp else 56.dp).shadow(8.dp, CircleShape).background(colors.surface, CircleShape),
+    Box(modifier.size(if (large) 72.dp else 56.dp).shadow(8.dp, CircleShape).clip(CircleShape).then(hit)
+        .background(colors.surface, CircleShape),
         contentAlignment = Alignment.Center) {
         Box(Modifier.size(if (large) 54.dp else 50.dp).background(Brush.sweepGradient(ring), CircleShape)
             .padding(2.5.dp).background(colors.surface, CircleShape), contentAlignment = Alignment.Center) {
@@ -169,9 +174,14 @@ internal fun freeOrbPosition(preferred: Offset, width: Float, height: Float, dia
             }
             if (pro.active) {
                 Text("Daylight Pro demo · " + pro.plan?.label, style = type.titleLarge)
+                // The demo has no end date: say so instead of leaving the term blank.
+                Text("Local preview · No charge or renewal · Runs until you clear it", style = type.bodySmall,
+                    color = colors.secondary, textAlign = TextAlign.Center)
                 Primary("Open Assistant") { model.sheet("assistant") }
-                TextButton({ pro.deactivate(lapsed = false) }) { Text("Clear demo access") }
-                TextButton({ pro.deactivate(lapsed = true) }) { Text("Simulate subscription lapse") }
+                for ((label, lapsed) in listOf("Clear demo access" to false, "Simulate subscription lapse" to true)) {
+                    OutlinedButton({ pro.deactivate(lapsed) }, Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = shape,
+                        border = BorderStroke(1.dp, colors.outlineVariant)) { Text(label) }
+                }
             } else {
                 Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     for (choice in ProPlan.entries) Box(Modifier.weight(1f)) {

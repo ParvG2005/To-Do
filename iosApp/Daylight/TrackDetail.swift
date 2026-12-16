@@ -21,12 +21,12 @@ struct TrackDetail:View {
                     }
                     if let goal = t.goal {
                         Text((goal.atMost ? "At most " : "") + t.amount(goal.target) + (goal.period == "custom" ? " · Custom" : " / " + goal.period)).chip(active:true)
-                        HStack {
+                        HStack(alignment:.top) {
                             if goal.period != "custom" {
                                 metric("Current streak","\(p.streak) " + goal.period + (p.streak == 1 ? "" : "s"))
                             }
-                            metric(goal.period == "custom" ? "Progress" : "This " + goal.period,t.amount(p.total) + " of " + t.amount(goal.target))
-                        }
+                            metric(goal.period == "custom" ? "Progress" : goal.period == "day" ? "Today" : "This " + goal.period,t.amount(p.total) + " of " + t.amount(goal.target))
+                        }.fixedSize(horizontal:false,vertical:true)
                         if goal.period == "custom", let start = p.start, let end = p.end {
                             Text(start + " – " + end + (p.completed > 0 ? " · Met" : p.missed > 0 ? " · Missed" : "")).font(.bodyText(14))
                         } else {
@@ -93,7 +93,7 @@ struct TrackDetail:View {
         VStack(alignment:.leading,spacing:6) {
             Text(name).font(.bodyText(14)).foregroundStyle(Color.muted)
             Text(value).font(.head(22))
-        }.frame(maxWidth:.infinity,minHeight:65,alignment:.leading).padding(14).surface()
+        }.frame(maxWidth:.infinity,minHeight:65,maxHeight:.infinity,alignment:.topLeading).padding(14).surface()
     }
     func option(_ name:String,_ icon:String,_ value:String) -> some View {
         HStack { Label(name,systemImage:icon).foregroundStyle(Color.ink); Spacer(); Text(value).foregroundStyle(Color.muted); Image(systemName:"chevron.right") }.padding()
@@ -311,11 +311,18 @@ private struct TrackChart:View {
                 Text(point.spoken + " · " + (point.populated ? formatted(point.value) : "No entries") + (point.excused ? " · Excused" : ""))
                     .font(.bodyText(14,bold:true)).foregroundStyle(t.tint)
             } else {
-                HStack {
+                HStack(spacing:12) {
                     Text(kind + ((field?.displayUnit ?? "").isEmpty ? "" : " · " + (field?.displayUnit ?? "")))
                     Spacer()
+                    // The goal is labelled here rather than on the plot, where it collided with gridline labels.
+                    if let guide = goalLine {
+                        HStack(spacing:5) {
+                            GoalDash().stroke(Color.muted,style:StrokeStyle(lineWidth:1,dash:[3,3])).frame(width:14,height:2)
+                            Text("Goal " + formatted(guide))
+                        }.accessibilityElement(children:.combine)
+                    }
                     if data.contains(where: { $0.excused }) { Label("Excused",systemImage:"circle.dashed") }
-                }.font(.bodyText(13)).foregroundStyle(Color.muted)
+                }.font(.bodyText(13)).foregroundStyle(Color.muted).lineLimit(1).minimumScaleFactor(0.8)
             }
         }.padding(16).surface()
             .onChange(of:span) { offset = 0; selection = nil }
@@ -325,7 +332,9 @@ private struct TrackChart:View {
     }
     private func plot(_ data:[Point]) -> some View {
         let step = span == .month ? 5 : span == .year ? 2 : 1
-        let labels = data.enumerated().filter { $0.offset % step == 0 }.map { $0.element.id }
+        // Categorical axes can still draw every value, so thin the labels by index as well.
+        let shown = Set(data.enumerated().filter { $0.offset % step == 0 }.map { $0.element.id })
+        let labels = data.map(\.id).filter(shown.contains)
         let guide = goalLine
         return Chart {
             ForEach(data) { point in
@@ -335,25 +344,36 @@ private struct TrackChart:View {
                     .accessibilityLabel(point.spoken)
                     .accessibilityValue((point.populated ? formatted(point.value) : "No entries") + (point.excused ? ", excused" : ""))
                 if point.excused {
+                    // Lifted above the baseline so the marker never overlaps the day labels.
                     PointMark(x:.value("Date",point.id),y:.value("Excused",0))
-                        .symbol { Image(systemName:"circle.dashed").font(.caption).foregroundStyle(Color.muted) }
+                        .symbol { Image(systemName:"circle.dashed").font(.system(size:span == .month ? 8 : 11)).foregroundStyle(Color.muted) }
+                        .offset(y:span == .month ? -6 : -9)
                 }
             }
             if let guide {
                 RuleMark(y:.value("Goal",guide)).foregroundStyle(Color.muted).lineStyle(StrokeStyle(lineWidth:1,dash:[3,3]))
-                    .annotation(position:.top,alignment:.trailing) { Text("Goal " + formatted(guide)).font(.bodyText(12,bold:true)).foregroundStyle(Color.muted) }
+                    .accessibilityLabel("Goal").accessibilityValue(formatted(guide))
             }
             if let selection { RuleMark(x:.value("Selected",selection)).foregroundStyle(t.tint.opacity(0.4)) }
         }.chartXSelection(value:$selection)
             .chartXAxis {
                 AxisMarks(values:labels) { axis in
-                    if let id = axis.as(String.self),let point = data.first(where:{ $0.id == id }) {
-                        AxisValueLabel { Text(point.label).font(.bodyText(11,bold:true)) }
+                    if let id = axis.as(String.self),shown.contains(id),let point = data.first(where:{ $0.id == id }) {
+                        AxisValueLabel { Text(point.label).font(.bodyText(11,bold:true)).fixedSize() }
                     }
                 }
             }
             .chartYAxis { AxisMarks(position:.trailing,values:.automatic(desiredCount:3)) }
             .frame(height:158)
+    }
+}
+
+private struct GoalDash:Shape {
+    func path(in rect:CGRect) -> Path {
+        var path = Path()
+        path.move(to:CGPoint(x:rect.minX,y:rect.midY))
+        path.addLine(to:CGPoint(x:rect.maxX,y:rect.midY))
+        return path
     }
 }
 

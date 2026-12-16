@@ -7,7 +7,8 @@ struct TaskReminders: View {
     private var regular: [TaskReminder] { item.alerts.filter { $0.kind == "normal" } }
     private var beyond: [String] { model.reminders.report.beyond[item.id] ?? [] }
     var body: some View {
-        if !beyond.isEmpty {
+        // With notifications off nothing is scheduled, so coverage would contradict the "Enable notifications" note below.
+        if !beyond.isEmpty && !model.reminders.unavailable {
             CoverageCard(title: "Some alerts can’t be scheduled yet", message: "Daylight keeps the next 60. Open Daylight regularly to refresh.") {
                 Button(model.reminders.report.coverageLabel ?? "View coverage") { model.path.append(.notifications) }
                     .font(.bodyText(14, bold: true)).multilineTextAlignment(.leading)

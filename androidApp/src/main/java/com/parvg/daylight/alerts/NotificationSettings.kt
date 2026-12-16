@@ -126,14 +126,12 @@ internal fun NotificationRows(status: AlertStatus, settings: Preferences, save: 
                     else -> "All upcoming alerts scheduled"
                 })
             }
-            for (id in status.blocked) {
+            // With notifications off, channel and timing details describe nothing that can be delivered.
+            if (status.allowed) for (id in status.blocked) {
                 val label = channels[id] ?: continue
                 DividerLine()
                 SettingRow("$label · Turned off in Android settings") { context.alertSettings(channel = id) }
             }
-        }
-        if (status.loaded && !status.allowed && !status.exact) {
-            StatusCard(true, "Alerts may be a few minutes late", "Allow exact times") { context.alertSettings(exact = true) }
         }
         Column {
             Section("Default alerts")

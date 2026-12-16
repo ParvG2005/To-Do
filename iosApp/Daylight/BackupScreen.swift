@@ -34,6 +34,7 @@ struct BackupReceipt: Decodable {
 
 struct BackupScreen: View {
     @Environment(Planner.self) private var model
+    @Environment(\.self) private var environment
     @AppStorage("lastSuccessfulExport") private var lastExport: Double = 0
     @State private var includePrivate = false
     @State private var exporting = false
@@ -124,6 +125,9 @@ struct BackupScreen: View {
         .alert("Restore complete",isPresented:Binding(get:{ result != nil },set:{ if !$0 { result = nil } })) {
             Button("Done") { model.path = []; model.tab = .today }
         } message: { Text(result ?? "") }
+        // Alerts are drawn by UIKit, which resolved the adaptive blue against the light palette and
+        // left a dark "Done" on the dark alert. Pass the colour already resolved for this scheme.
+        .tint(Color(Color.blueInk.resolve(in: environment)))
     }
     private var trashCount: Int {
         let state = model.state

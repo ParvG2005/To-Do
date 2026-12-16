@@ -88,6 +88,8 @@ struct TrackEdit: View {
     @State private var healthFailure:String?
     @State private var repeatEditor = false
     let nested:Bool
+    private static let extraIcons = ["moon","sun.max","clock","music.note","guitars","pianokeys","heart","leaf","bicycle","figure.walk",
+                                     "book","pencil","paintbrush","camera","dumbbell","cup.and.saucer","fork.knife","drop","star"]
     init(original:Tracker,nested:Bool = false) { _t = State(initialValue:original); self.nested = nested }
     var body: some View {
         if nested { form } else { NavigationStack { form } }
@@ -123,18 +125,29 @@ struct TrackEdit: View {
                     }
                 }
             }
-            Section("Glyph") {
-                ScrollView(.horizontal) {
-                    HStack {
-                        ForEach(Array(Set(model.state.tracking.starters.map(\.icon) + ["moon","sun.max","clock","music.note","heart","leaf","bicycle"])).sorted(),id:\.self) { icon in
-                            Button { t.icon = icon } label: {
-                                Image(systemName:icon).frame(width:42,height:42).background(t.icon == icon ? Color.wash : Color.tray,in:RoundedRectangle(cornerRadius:9))
-                                    .foregroundStyle(t.icon == icon ? Color.blueInk : Color.ink)
-                            }.buttonStyle(.plain).accessibilityLabel(icon.split(separator:".").first.map(String.init) ?? icon)
+            Section {
+                HStack(spacing:12) {
+                    Image(systemName:t.icon).font(.title3).foregroundStyle(t.tint)
+                        .frame(width:44,height:44).background(t.tint.opacity(0.14),in:Circle())
+                    Text("Tap an icon below to change it").font(.bodyText(14)).foregroundStyle(Color.muted)
+                }.accessibilityElement(children:.combine)
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal) {
+                        HStack {
+                            ForEach(Array(Set(model.state.tracking.starters.map(\.icon) + Self.extraIcons + [t.icon])).sorted(),id:\.self) { icon in
+                                Button { t.icon = icon } label: {
+                                    Image(systemName:icon).frame(width:42,height:42).background(t.icon == icon ? Color.wash : Color.tray,in:RoundedRectangle(cornerRadius:9))
+                                        .overlay(RoundedRectangle(cornerRadius:9).stroke(t.icon == icon ? Color.blueInk : .clear,lineWidth:1.5))
+                                        .foregroundStyle(t.icon == icon ? Color.blueInk : Color.ink)
+                                }.buttonStyle(.plain).id(icon)
+                                    .accessibilityLabel(icon.split(separator:".").first.map(String.init) ?? icon)
+                                    .accessibilityAddTraits(t.icon == icon ? .isSelected : [])
+                            }
                         }
-                    }
-                }.scrollIndicators(.hidden)
-            }
+                    }.scrollIndicators(.hidden)
+                        .onAppear { proxy.scrollTo(t.icon,anchor:.center) }
+                }
+            } header: { Text("Icon") }
             Section("Fields") {
                 ForEach($t.fields) { $field in
                     NavigationLink {

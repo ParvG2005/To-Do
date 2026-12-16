@@ -43,6 +43,24 @@ internal fun movedBlock(block: WorkBlock, from: LocalDate, target: LocalDate): W
         epochMillis = null)
 
 private fun LocalDate.print(pattern: String) = format(DateTimeFormatter.ofPattern(pattern))
+/** Week row total. A capacity-0 day is closed: it is labelled, never reported as "Over by". */
+internal fun loadLabel(minutes: Int, closed: Boolean): String = when {
+    closed && minutes == 0 -> "Day off"
+    closed -> "Closed · " + duration(minutes)
+    else -> duration(minutes)
+}
+
+/**
+ * Month cell density. "All" counts one-off work only, so a daily repeating task does not fill
+ * every cell; repeating work is still shown by the Recurring filter.
+ */
+internal fun monthDots(day: DayPlan, filter: Int): Int = when (filter) {
+    1 -> day.deadlines
+    2 -> day.events.count { it.occurrenceId != null }
+    3 -> day.completed
+    else -> day.events.filter { it.occurrenceId == null }.distinctBy { if (it.locked) it else it.taskId }.size
+}
+
 internal fun duration(minutes: Int): String = when {
     minutes < 60 -> "${minutes}m"
     minutes % 60 == 0 -> "${minutes / 60}h"
@@ -124,7 +142,7 @@ fun PlanScreen(model: Planner, initialMode: Int = 1, provided: Plan? = null) {
         else -> active?.name ?: "Custom range"
     }
     val detail = when (mode) {
-        0 -> if (plan == null) "" else "${duration(plan.minutes)} planned · ${plan.deadlines} due"
+        0 -> if (plan == null) "" else "${duration(plan.minutes)} planned · ${plan.due} due"
         2 -> start.year.toString()
         else -> spanLabel(start, end) + (if (mode == 3) " · ${1 + end.toEpochDay() - start.toEpochDay()} days" else "") +
             (plan?.let { " · ${duration(it.minutes)} planned" } ?: "")
@@ -408,15 +426,9 @@ private fun MonthGrid(model: Planner, plan: Plan, selected: LocalDate, first: In
 @Composable
 private fun MonthCell(model: Planner, day: DayPlan, selected: LocalDate, filter: Int, open: (LocalDate) -> Unit) {
     val date = LocalDate.parse(day.date)
-    val recurring = day.events.count { it.occurrenceId != null }
     val overdue = day.events.count { !it.done && it.kind == "deadline" &&
         (it.start.epochMillis?.let { due -> due <= model.now.toInstant().toEpochMilli() } ?: (date < model.today)) }
-    val dots = when (filter) {
-        1 -> day.deadlines
-        2 -> recurring
-        3 -> day.completed
-        else -> day.commitments + day.deadlines + day.completed
-    }
+    val dots = monthDots(day, filter)
     val modifier = if (selected == date) Modifier.background(colors.primaryContainer).border(1.dp, colors.primary) else Modifier
     Column(modifier.fillMaxWidth().heightIn(min = 66.dp).clickable { open(date) }.semantics(mergeDescendants = true) {
         contentDescription = "${date.print("EEEE d MMMM")}, ${day.commitments} commitments, ${day.deadlines} deadlines, ${day.completed} done"
@@ -543,7 +555,8 @@ private fun CapacityDays(model: Planner, plan: Plan, custom: Boolean, open: (Loc
                 val lastDay = i == plan.days.lastIndex
                 item(key = day.date, contentType = "capacity") {
                     val date = LocalDate.parse(day.date)
-                    val over = day.minutes > day.capacity
+                    val closed = day.closed
+                    val over = !closed && day.minutes > day.capacity
                     val today = date == model.today
                     val target = hit == date
                     CapacitySlice(first = i == 0, last = lastDay && due.isEmpty()) {
@@ -555,7 +568,7 @@ private fun CapacityDays(model: Planner, plan: Plan, custom: Boolean, open: (Loc
                                 Column(Modifier.weight(1.1f)) {
                                     Text(date.print("EEE d"), style = type.titleSmall, color = when {
                                         today || target -> colors.primary
-                                        day.capacity == 0 -> colors.secondary
+                                        day.closed -> colors.secondary
                                         else -> colors.onSurface
                                     })
                                     if (today) Text("Today", style = type.labelSmall, color = colors.primary)
@@ -566,8 +579,8 @@ private fun CapacityDays(model: Planner, plan: Plan, custom: Boolean, open: (Loc
                                 }
                                 CapacityMeter(day, Modifier.weight(2f))
                                 Column(Modifier.weight(1.2f), horizontalAlignment = Alignment.End) {
-                                    Text(if (day.capacity == 0 && day.minutes == 0) "Day off" else duration(day.minutes),
-                                        style = type.titleSmall, color = if (over) colors.error else colors.onSurface)
+                                    Text(loadLabel(day.minutes, closed), style = type.titleSmall,
+                                        color = when { over -> colors.error; closed -> colors.secondary; else -> colors.onSurface })
                                     if (over) Text("Over by ${duration(day.minutes - day.capacity)}", style = type.labelSmall,
                                         color = colors.error)
                                     if (day.recurringMinutes > 0) Text("↻ " + duration(day.recurringMinutes),
@@ -760,8 +773,12 @@ private fun CapacityMeter(day: DayPlan, modifier: Modifier) {
                 if (to > start) drawRoundRect(tint, Offset(start + gap, y - stroke / 2),
                     Size((to - start - 2 * gap).coerceAtLeast(1f), stroke), CornerRadius(2.dp.toPx()))
             }
-            segment(used, minOf(end, target), color)
-            segment(maxOf(used, target), end, red)
+            // A closed day (capacity 0) has nothing to exceed: draw its work neutrally, not as overload.
+            if (day.closed) segment(used, end, if (event.locked) ink else marker)
+            else {
+                segment(used, minOf(end, target), color)
+                segment(maxOf(used, target), end, red)
+            }
             used = end
         }
         drawLine(marker, Offset(target, 1f), Offset(target, size.height - 1), 1.dp.toPx(),

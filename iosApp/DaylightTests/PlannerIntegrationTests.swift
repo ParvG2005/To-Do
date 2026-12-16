@@ -128,4 +128,69 @@ struct PlannerIntegrationTests {
         #expect(app.send("editMemory",["id":setup.id,"pinned":true]))
         #expect(app.parse("gy").suggestions.first?.id == setup.id)
     }
+
+    @Test func postponeDefaultsToTomorrowForMissedOccurrences() throws {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = try #require(TimeZone(identifier: "Asia/Kolkata"))
+        func date(_ y: Int, _ m: Int, _ d: Int, _ h: Int = 0, _ min: Int = 0) throws -> Date {
+            try #require(cal.date(from: DateComponents(year: y, month: m, day: d, hour: h, minute: min)))
+        }
+        let now = try date(2026, 12, 16, 9, 51)
+        // Missed 6 Nov 11:00 occurrence: tomorrow at 11:00, not 7 Nov.
+        #expect(PostponeEditor.defaultDate(for: try date(2026, 11, 6, 11), now: now, calendar: cal) == (try date(2026, 12, 17, 11)))
+        // Missed all-day occurrence (midnight): tomorrow, all day.
+        #expect(PostponeEditor.defaultDate(for: try date(2026, 12, 15), now: now, calendar: cal) == (try date(2026, 12, 17)))
+        // Earlier today is not missed: the next day at the same time.
+        #expect(PostponeEditor.defaultDate(for: try date(2026, 12, 16, 7), now: now, calendar: cal) == (try date(2026, 12, 17, 7)))
+        // Future occurrences move by one day.
+        #expect(PostponeEditor.defaultDate(for: try date(2026, 12, 20, 18, 30), now: now, calendar: cal) == (try date(2026, 12, 21, 18, 30)))
+    }
+
+    @Test func listsShowOpenTasksBeforeCompletedOnes() throws {
+        let app = Planner(path:try database())
+        for title in ["A", "B", "C", "D"] { #expect(app.send("createTask",["title":title])) }
+        let ids = Dictionary(uniqueKeysWithValues: app.state.roots(nil).map { ($0.title, $0.id) })
+        #expect(app.send("completeTasks",["ids":[try #require(ids["A"]), try #require(ids["C"])],"done":true]))
+        let roots = app.state.roots(nil)
+        let manual = roots.map(\.title)
+        let grouped = roots.openFirst.map(\.title)
+        #expect(grouped == manual.filter { ["B","D"].contains($0) } + manual.filter { ["A","C"].contains($0) })
+        #expect(grouped.prefix(2).allSatisfy { ["B","D"].contains($0) })
+    }
+
+    @Test func completingThePrerequisiteAnnouncesTheReadyTask() throws {
+        let app = Planner(path:try database())
+        #expect(app.send("createTask",["title":"Receive the flour delivery"]))
+        #expect(app.send("createTask",["title":"Stollen production"]))
+        let ids = Dictionary(uniqueKeysWithValues: app.state.roots(nil).map { ($0.title, $0.id) })
+        let flour = try #require(ids["Receive the flour delivery"]), stollen = try #require(ids["Stollen production"])
+        #expect(app.send("addDependency",["from":flour,"to":stollen],toast:"Link added"))
+        #expect(app.toast == "Link added")
+        #expect(app.send("completeTasks",["ids":[flour],"done":true]))
+        #expect(app.toast == "“Stollen production” is ready")
+        #expect(Planner.readyToast([]) == nil)
+        let two = [Planner.ReadyTask(id:"a",title:"A"), Planner.ReadyTask(id:"b",title:"B")]
+        #expect(Planner.readyToast(two) == "2 tasks are ready")
+    }
+
+    @Test func blockCrossingMidnightKeepsItsWholeRangeOnBothDays() throws {
+        let cal = Calendar.current
+        let start = try #require(cal.date(from: DateComponents(year: 2026, month: 12, day: 15, hour: 22, minute: 30)))
+        let midnight = try #require(cal.date(from: DateComponents(year: 2026, month: 12, day: 16)))
+        let end = start.addingTimeInterval(180 * 60)
+        func ms(_ date: Date) -> Int64 { Int64(date.timeIntervalSince1970 * 1000) }
+        let block = WorkBlock(id: "b", date: "2026-12-15", time: "22:30", zone: TimeZone.current.identifier, durationMin: 180)
+        func event(_ from: Date, _ to: Date) -> PlanEvent {
+            PlanEvent(taskId: "t", kind: "block", block: block, start: block.start, minutes: Int(to.timeIntervalSince(from) / 60),
+                      missed: 0, overlap: false, done: false, blockedBy: [], status: "open",
+                      segmentStart: ms(from), segmentEnd: ms(to))
+        }
+        let tuesday = event(start, midnight), wednesday = event(midnight, end)
+        #expect(tuesday.minutes == 90 && wednesday.minutes == 90)
+        #expect(tuesday.timeRange("24") == "22:30–01:30")
+        #expect(!tuesday.continues())
+        #expect(wednesday.continues())
+        #expect(wednesday.timeRange("24") == "↳ Tue 22:30–01:30")
+        #expect(wednesday.timeRange("12") == "↳ Tue 10:30 PM–1:30 AM")
+    }
 }

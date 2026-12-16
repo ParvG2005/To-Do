@@ -79,6 +79,7 @@ struct RootScreen: View {
             }
             .background(Color.paper.ignoresSafeArea())
         }
+        .statusBarBackdrop()
         .safeAreaInset(edge:.bottom, spacing:0) {
             BottomBar().onGeometryChange(for: CGFloat.self) { $0.size.height } action: { barHeight = $0 }
         }
@@ -130,6 +131,12 @@ struct RootScreen: View {
         .onReceive(NotificationCenter.default.publisher(for:UIApplication.significantTimeChangeNotification)) { _ in model.reload(); model.reminders.requestRefresh() }
         .onReceive(NotificationCenter.default.publisher(for:.NSSystemTimeZoneDidChange)) { _ in model.reminders.requestRefresh() }
         .task { await model.listen() }
+        .task {
+            // Warm the shared capture parser once after launch, so its first-use cost
+            // isn't paid on the first keystroke in the capture sheet.
+            try? await Task.sleep(for:.seconds(1))
+            _ = model.parse("")
+        }
         .task(id:phase) { if phase == .active { await model.health.refresh(model) } }
         .task { while !Task.isCancelled {
             do { try await Task.sleep(for:.seconds(30)) } catch { break }
@@ -154,6 +161,9 @@ struct HistoryButtons: View {
 struct BottomBar: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(Planner.self) var model
+    /// The bar sits in the root's bottom safe-area inset, so the keyboard would lift it over the content
+    /// (Search results). While Search's field has the keyboard up, the tabs step aside.
+    @State private var keyboardUp = false
     var body: some View {
         VStack(spacing:0) {
             if let toast = model.toast, model.state.canUndo {
@@ -165,6 +175,7 @@ struct BottomBar: View {
                     .padding(.horizontal,20).padding(.bottom,6)
             }
             if model.selecting { BatchBar() }
+            else if hiddenForKeyboard {}
             else if showCapture && sizeClass == .regular {
                 HStack {
                     Spacer()
@@ -185,7 +196,7 @@ struct BottomBar: View {
                 }.padding(.leading,20).padding(.trailing,6).background(Color.sheet,in:Capsule())
                     .overlay(Capsule().stroke(Color.line)).padding(.horizontal,20).padding(.vertical,10)
             }
-            if showTabs {
+            if showTabs && !hiddenForKeyboard {
                 HStack {
                     ForEach(SectionTab.allCases,id:\.self) { tab in
                         let active = model.tab == tab
@@ -202,7 +213,11 @@ struct BottomBar: View {
                 }.frame(maxWidth:sizeClass == .regular ? 420 : .infinity).padding(.vertical,6).frame(maxWidth:.infinity).overlay(alignment:.top) { Divider() }
             }
         }.background(Color.paper)
+        .onReceive(NotificationCenter.default.publisher(for:UIResponder.keyboardWillShowNotification)) { _ in keyboardUp = true }
+        .onReceive(NotificationCenter.default.publisher(for:UIResponder.keyboardWillHideNotification)) { _ in keyboardUp = false }
     }
+    /// Only for Search's own field; a sheet's keyboard never moves this bar.
+    var hiddenForKeyboard: Bool { keyboardUp && model.modal == nil && model.path.last == .search }
     var showCapture: Bool {
         if model.isArchived { return false }
         if case .folder(let id) = model.path.last { return model.state.folder(id)?.isPrivate != true || model.state.unlocked }

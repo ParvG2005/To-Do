@@ -9,6 +9,8 @@ import kotlinx.datetime.daysUntil
 import kotlinx.coroutines.flow.*
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlin.jvm.JvmOverloads
@@ -16,6 +18,8 @@ import kotlin.jvm.JvmOverloads
 internal const val DAY = 86400000L
 
 @Serializable private data class Response(val ok: Boolean, val id: String? = null, val error: String? = null)
+/** A task whose last open prerequisite was resolved by the command that produced this result. */
+@Serializable data class ReadyTask(val id: String, val title: String, val readyToStart: Boolean = false)
 
 class DaylightStore @JvmOverloads internal constructor(
     internal val db: DaylightDatabase,
@@ -150,10 +154,14 @@ class DaylightStore @JvmOverloads internal constructor(
         return codec.encodeToString(capture.copy(suggestions = suggestions))
     }
 
+    /** Returns {"ok","id","error"}. When the command left dependent tasks with no open prerequisite, the
+     * result also carries "unblocked":[{"id","title","readyToStart"}]; the key is absent otherwise. Locked
+     * Private tasks are never listed. */
     fun execute(command: String): String = try {
         val json = codec.parseToJsonElement(command).jsonObject
         val typed = codec.decodeFromJsonElement(Command.serializer(), json)
         typed.validate()
+        var unblocked = emptyList<ReadyTask>()
         val id = writeTransaction {
             when (typed) {
                 Undo, Redo -> { rewind(typed == Redo); null }
@@ -161,7 +169,9 @@ class DaylightStore @JvmOverloads internal constructor(
                     val rows = readRows()
                     val state = State(rows)
                     val editor = Editor(state, env, unlocked.value)
+                    val waiting = state.blockedDependents()
                     val id = editor.applyCommand(typed)
+                    unblocked = state.readyAfter(waiting, unlocked.value)
                     if (typed is ImportHealth && typed.samples.isNotEmpty()) {
                         db.healthQueries.record(typed.trackerId, env.now().toEpochMilliseconds())
                     }
@@ -171,10 +181,38 @@ class DaylightStore @JvmOverloads internal constructor(
                 }
             }
         }
-        codec.encodeToString(Response(true, id))
+        if (unblocked.isEmpty()) codec.encodeToString(Response(true, id))
+        else JsonObject(codec.encodeToJsonElement(Response(true, id)).jsonObject +
+            ("unblocked" to codec.encodeToJsonElement(unblocked))).toString()
     } catch (e: Exception) {
         codec.encodeToString(Response(false, error = if (e is IllegalArgumentException)
             e.message?.take(120) ?: "Invalid command" else "Unable to save changes"))
+    }
+
+    /** Up to three lists to file a task into, best first, as [{"id","name"}]. Deterministic and offline:
+     * see [State.suggestLists]. Empty for an unknown, deleted or locked Private task. */
+    fun suggestLists(taskId: String): String = db.transactionWithResult {
+        codec.encodeToString(State(readRows()).suggestLists(taskId, unlocked.value))
+    }
+
+    private fun State.blockedDependents(): Set<String> {
+        val targets = edges.values.mapTo(mutableSetOf()) { it.to }
+        if (targets.isEmpty()) return emptySet()
+        val planner = planner(env)
+        return targets.filterTo(mutableSetOf()) { id ->
+            tasks[id]?.takeIf { it.deletedAt == null }?.let(planner::project)?.let { !it.done && it.blockedBy.isNotEmpty() } == true
+        }
+    }
+
+    private fun State.readyAfter(waiting: Set<String>, unlocked: Boolean): List<ReadyTask> {
+        if (waiting.isEmpty()) return emptyList()
+        val planner = planner(env)
+        return waiting.mapNotNull { tasks[it] }.filter { t ->
+            val list = lists[t.listId]
+            t.deletedAt == null && list?.deletedAt == null && list?.archived != true && (unlocked || list?.isPrivate != true) &&
+                planner.project(t).let { !it.done && it.blockedBy.isEmpty() }
+        }.sortedWith(compareBy({ it.listId.orEmpty() }, { it.order }, { it.id }))
+            .map { ReadyTask(it.id, it.title, it.readyToStart) }
     }
 
     fun alertWork(): AlertWork = currentWork()

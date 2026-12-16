@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct BlockFields: View {
+    @Environment(Planner.self) var model
     @Binding var block:WorkBlock
     var body: some View {
         Toggle("All day",isOn:Binding(get:{block.time == nil},set:{ all in
@@ -10,6 +11,7 @@ struct BlockFields: View {
             block.date = Dates.day(date); block.epochMillis = nil
             if block.time != nil { block.time = date.label("HH:mm"); block.zone = TimeZone.current.identifier }
         }),displayedComponents:block.time == nil ? [.date] : [.date,.hourAndMinute])
+        .clockFormat(model.state.settings.timeFormat)
         if block.time == nil { Stepper("\(block.days) days",value:$block.days,in:1...366) }
         else {
             HStack {
@@ -81,7 +83,17 @@ struct PostponeEditor: View {
             return model.error == nil
         }) {
             DatePicker("Move to",selection:$date,displayedComponents:event.start.time == nil ? [.date] : [.date,.hourAndMinute])
-        }.onAppear { date = event.start.localDate.daysLater(1) }
+                .clockFormat(model.state.settings.timeFormat)
+        }.onAppear { date = Self.defaultDate(for:event.start.localDate,now:model.now) }
+        .presentationDetents([.medium])
+    }
+    /// A missed occurrence (before today) moves to tomorrow at its own time of day; otherwise to the next day.
+    static func defaultDate(for occurrence:Date, now:Date, calendar:Calendar = .current) -> Date {
+        let today = calendar.startOfDay(for:now)
+        guard occurrence < today else { return calendar.date(byAdding:.day,value:1,to:occurrence) ?? occurrence }
+        let tomorrow = calendar.date(byAdding:.day,value:1,to:today) ?? today
+        let time = calendar.dateComponents([.hour,.minute],from:occurrence)
+        return calendar.date(bySettingHour:time.hour ?? 0,minute:time.minute ?? 0,second:0,of:tomorrow) ?? tomorrow
     }
 }
 struct TaskPlanning: View {
@@ -145,7 +157,8 @@ struct TaskPlanning: View {
                             TaskLine(item:target)
                             if !model.isArchived {
                                 Button { model.send("removeDependency",["from":upstream ? other : item.id,"to":upstream ? item.id : other],toast:"Link removed") } label: {
-                                    Image(systemName:"minus.circle").frame(width:44,height:44)
+                                    Image(systemName:"xmark").font(.system(size:13,weight:.semibold)).foregroundStyle(Color.muted)
+                                        .frame(width:28,height:28).background(Color.tray,in:Circle()).frame(width:44,height:44)
                                 }.accessibilityLabel("Remove link to \(target.title)")
                             }
                         } else { Button("Private task") { Task { await model.unlock() } }.frame(minHeight:44) }

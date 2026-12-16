@@ -229,9 +229,13 @@ internal class AssistantSession(private val model: Planner) {
                         inner()
                     })
                 model.listen?.let { listen -> Action(Icons.Rounded.Mic, "Dictate request", listen) }
-                IconButton(::send, enabled = session.input.isNotBlank() && !session.busy) {
-                    Box(Modifier.size(36.dp).background(fillBlue, CircleShape), contentAlignment = Alignment.Center) {
-                        Icon(Icons.Rounded.ArrowUpward, "Send request", tint = androidx.compose.ui.graphics.Color.White)
+                val canSend = session.input.isNotBlank() && !session.busy
+                IconButton(::send, enabled = canSend) {
+                    // Looks disabled until there is something to send.
+                    Box(Modifier.size(36.dp).background(if (canSend) fillBlue else colors.outlineVariant, CircleShape),
+                        contentAlignment = Alignment.Center) {
+                        Icon(Icons.Rounded.ArrowUpward, "Send request",
+                            tint = if (canSend) androidx.compose.ui.graphics.Color.White else colors.secondary)
                     }
                 }
             }

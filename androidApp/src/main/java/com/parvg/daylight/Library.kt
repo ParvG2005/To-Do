@@ -15,6 +15,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -29,6 +30,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import daylight.core.*
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
@@ -52,9 +56,12 @@ private fun Planner.overdue(task: Task): Boolean {
 
 internal data class BranchRow(val task: Task, val depth: Int, val expandable: Boolean)
 
-/** Iterative preorder traversal also handles imported trees deeper than the screen. */
+/**
+ * Iterative preorder traversal also handles imported trees deeper than the screen.
+ * Among siblings, open tasks come first and completed ones follow; each group keeps the manual order.
+ */
 internal fun libraryRows(tasks: List<Task>, collapsed: Set<String>, root: String? = null): List<BranchRow> {
-    val children = tasks.groupBy { it.parentId }
+    val children = tasks.groupBy { it.parentId }.mapValues { (_, siblings) -> siblings.sortedBy { it.done } }
     val stack = ArrayDeque<Pair<Task, Int>>()
     val first = if (root == null) children[null].orEmpty() else tasks.filter { it.id == root }
     first.asReversed().forEach { stack.addLast(it to 0) }
@@ -103,7 +110,8 @@ private fun highlight(value: String, query: String): AnnotatedString {
 @Composable
 private fun TaskLine(
     model: Planner, row: BranchRow, folded: Boolean = false, toggle: (() -> Unit)? = null,
-    readOnly: Boolean = false, query: String = "", reorder: Modifier? = null, isTarget: Boolean = false
+    readOnly: Boolean = false, query: String = "", reorder: Modifier? = null, isTarget: Boolean = false,
+    inbox: Boolean = false
 ) {
     val task = row.task
     var menu by remember { mutableStateOf(false) }
@@ -122,10 +130,12 @@ private fun TaskLine(
     fun skip() {
         if (occurrence != null) model.send(EditOccurrence(task.id, occurrence, "skipped"), "Occurrence skipped")
     }
-    val swipe = if (archived || selecting) Modifier else Modifier.pointerInput(task.id, task.done, limit, occurrence) {
+    // The Inbox hint promises "Swipe right to file": there a right swipe of any length files.
+    val reach = if (inbox) limit * 1.5f else limit * 2.5f
+    val swipe = if (archived || selecting) Modifier else Modifier.pointerInput(task.id, task.done, limit, occurrence, inbox) {
         detectHorizontalDragGestures(onDragCancel = { offset = 0f }, onDragEnd = {
             when {
-                offset > limit * 2 -> check()
+                !inbox && offset > limit * 2 -> check()
                 offset >= limit -> model.file(task.id)
                 offset <= -limit * 1.8f && occurrence != null -> skip()
                 offset <= -limit -> { model.selectedDate = model.today; model.sheet("schedule/" + task.id) }
@@ -133,16 +143,16 @@ private fun TaskLine(
             offset = 0f
         }) { change, dx ->
             change.consume()
-            offset = (offset + dx).coerceIn(-limit * 2, limit * 2.5f)
+            offset = (offset + dx).coerceIn(-limit * 2, reach)
         }
     }
     Box(Modifier.fillMaxWidth().clip(shape).then(swipe)) {
-        if (offset != 0f) Box(Modifier.matchParentSize().background(if (offset > 0 && offset <= limit * 2) fillBlue else colors.tertiary)
+        if (offset != 0f) Box(Modifier.matchParentSize().background(if (offset > 0 && (inbox || offset <= limit * 2)) fillBlue else colors.tertiary)
             .padding(horizontal = 12.dp), contentAlignment = if (offset > 0) Alignment.CenterStart else Alignment.CenterEnd) {
             Text(when {
                 offset <= -limit * 1.8f && occurrence != null -> "Skip"
                 offset < 0 -> "Schedule"
-                offset > limit * 2 -> if (task.done) "Reopen" else "Complete"
+                !inbox && offset > limit * 2 -> if (task.done) "Reopen" else "Complete"
                 else -> "File"
             }, color = Color.White, style = type.labelLarge)
         }
@@ -311,9 +321,11 @@ fun LibraryScreen(model: Planner, id: String?) {
             itemsIndexed(rows, key = { _, row -> row.task.id }) { index, row ->
                 val task = row.task
                 fun created(t: Task) = Instant.ofEpochMilli(t.createdAt).atZone(model.now.zone).toLocalDate()
-                if (id == null && row.depth == 0) {
+                val prior = if (row.depth == 0) rows.subList(0, index).lastOrNull { it.depth == 0 } else null
+                if (row.depth == 0 && task.done && !ready) {
+                    if (prior == null || !prior.task.done) Section("Completed")
+                } else if (id == null && row.depth == 0) {
                     val date = created(task)
-                    val prior = rows.subList(0, index).lastOrNull { it.depth == 0 }
                     if (prior == null || created(prior.task) != date) Section(when (date) {
                         model.today -> "Today"
                         model.today.minusDays(1) -> "Yesterday"
@@ -356,7 +368,7 @@ fun LibraryScreen(model: Planner, id: String?) {
                 if (drop == task.id && nesting) Text("Nest here", color = colors.primary, style = type.labelMedium)
                 TaskLine(model, row, folded = task.id in collapsed, readOnly = archived, toggle = {
                     collapsed = ArrayList(if (task.id in collapsed) collapsed - task.id else collapsed + task.id)
-                }, reorder = handle, isTarget = drop == task.id)
+                }, reorder = handle, isTarget = drop == task.id, inbox = id == null)
             }
         }
     }
@@ -449,7 +461,7 @@ fun ListsScreen(model: Planner) {
             items(lists, key = { it.id }) { list ->
                 val locked = list.isPrivate && !model.state.unlocked
                 val tasks = matches.filter { it.listId == list.id }
-                val roots = tasks.filter { filter.isNotEmpty() || it.parentId == null }
+                val roots = tasks.filter { filter.isNotEmpty() || it.parentId == null }.sortedWith(compareBy({ it.done }, { it.order }))
                 val count = roots.sumOf { it.total }
                 val done = roots.sumOf { it.completed }
                 val late = tasks.count { model.overdue(it) }
@@ -535,6 +547,10 @@ fun SearchScreen(model: Planner) {
     var from by rememberSaveable { mutableStateOf<String?>(null) }
     var through by rememberSaveable { mutableStateOf<String?>(null) }
     var dates by rememberSaveable { mutableStateOf(false) }
+    // Opening Search puts the cursor (and keyboard) in the field once; coming back from a result does not.
+    val field = remember { androidx.compose.ui.focus.FocusRequester() }
+    var focused by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) { if (!focused) { focused = true; runCatching { field.requestFocus() } } }
     val tasks = model.visible
     val publicLists = model.lists.filter { !it.isPrivate || model.state.unlocked }
     val query = text.trim()
@@ -559,7 +575,8 @@ fun SearchScreen(model: Planner) {
     }
     Column(Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(text, { text = it }, singleLine = true, modifier = Modifier.weight(1f), shape = CircleShape,
+            OutlinedTextField(text, { text = it }, singleLine = true, shape = CircleShape,
+                modifier = Modifier.weight(1f).focusRequester(field),
                 placeholder = { Text("Search tasks and notes", maxLines = 1) },
                 leadingIcon = { Icon(Icons.Rounded.Search, null) },
                 trailingIcon = { if (text.isNotEmpty()) Action(Icons.Rounded.Close, "Clear search") { text = "" } })
@@ -612,6 +629,13 @@ fun SearchScreen(model: Planner) {
         }
     }
 }
+/** Parses DaylightStore.suggestLists: [{"id","name"}], best first. */
+internal fun suggestedLists(json: String): List<Pair<String, String>> =
+    codec.parseToJsonElement(json).jsonArray.map { item ->
+        val entry = item.jsonObject
+        entry.getValue("id").jsonPrimitive.content to entry.getValue("name").jsonPrimitive.content
+    }
+
 @Composable
 fun LibrarySheet(model: Planner, route: String) {
     val ids = model.selection.toList()
@@ -639,6 +663,24 @@ fun LibrarySheet(model: Planner, route: String) {
         when (route.substringBefore('/')) {
             "move" -> {
                 fun move(list: String?, parent: String? = null) = finish(MoveTasks(ids, list, parent), "Tasks moved")
+                // One task: offer the shared store's likely lists first, one tap each.
+                val single = ids.singleOrNull()
+                val suggested by produceState(emptyList<Pair<String, String>>(), single, model.state) {
+                    value = if (single == null) emptyList() else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                        runCatching { suggestedLists(model.store.suggestLists(single)) }.getOrDefault(emptyList())
+                    }
+                }
+                if (suggested.isNotEmpty()) {
+                    Section("Suggested")
+                    Panel {
+                        suggested.forEach { (listId, name) ->
+                            Line(name, icon = Icons.Rounded.AutoAwesome) {
+                                if (model.folder(listId)?.isPrivate == true) model.unlock { move(listId) } else move(listId)
+                            }
+                        }
+                    }
+                    Section("All lists")
+                }
                 Panel {
                     Line("Inbox", icon = Icons.Rounded.Inbox) { move(null) }
                     model.lists.forEach { list ->

@@ -153,6 +153,21 @@ class GoalHistory(private val t: Tracker, entries: List<TrackEntry>, excuses: Li
             missed = if (evaluated && !met) 1 else 0
         }
         return TrackProgress(t.id, due, count, total, met, streak, best, missed, completed,
-            current?.start?.toString(), current?.end?.toString(), TrackMath.cycle(t, logs.values.flatten()))
+            current?.start?.toString(), current?.end?.toString(), TrackMath.cycle(t, logs.values.flatten()), week = week(today))
+    }
+
+    /** Per-day status for the week containing [today], using the streak's goal revision and aggregation rules. */
+    fun week(today: LocalDate): List<TrackDay> {
+        val first = TrackGoal("week", 0.0).window(today, firstWeekday) { null }.start
+        return (0 until 7).map { offset ->
+            val day = first.plus(offset, DateTimeUnit.DAY)
+            val revision = t.revisions.lastOrNull { it.since <= day.toString() }
+            val goal = if (revision == null) t.goal else revision.goal
+            val met = goal?.takeIf { it.period == "day" }?.let { g ->
+                val value = amount(g, TrackWindow(day, day))
+                if (g.atMost) day < today && value <= g.target else value >= g.target
+            }
+            TrackDay(day.toString(), logs[day].orEmpty().isNotEmpty(), met, excused(day))
+        }
     }
 }

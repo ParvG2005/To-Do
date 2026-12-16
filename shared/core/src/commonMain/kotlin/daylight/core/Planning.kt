@@ -75,17 +75,28 @@ import kotlinx.serialization.Serializable
     val start: Deadline, val minutes: Int, val overlap: Boolean, val done: Boolean,
     val blockedBy: List<String>, val missed: Int, val status: String,
     /** A locked Private task: drawn as an untitled segment; taskId is "private" and no identity is exposed (01, DESIGN). */
-    val locked: Boolean = false
+    val locked: Boolean = false,
+    /** For a timed block: the part of the block that falls on this day, as epoch milliseconds [start, end).
+     * A block that crosses midnight appears on each day it touches; [start] and [block] keep the whole block,
+     * while [minutes] and this segment describe only this day's part. Null for deadlines, occurrences and all-day blocks. */
+    val segmentStart: Long? = null, val segmentEnd: Long? = null
 )
 @Serializable data class DayPlan(
     val date: String, val minutes: Int, val capacity: Int, val recurringMinutes: Int, val commitments: Int,
-    val completed: Int, val deadlines: Int, val privateCount: Int, val events: List<PlanEvent>
+    val completed: Int, val deadlines: Int, val privateCount: Int, val events: List<PlanEvent>,
+    /** Things due on this day: every deadline (timed or not) plus each date-only occurrence of a series that has
+     * neither a deadline nor a block. [deadlines] counts deadlines only. */
+    val due: Int = 0,
+    /** Capacity is explicitly 0 for this weekday (for example a shop that closes on Mondays). */
+    val closed: Boolean = false
 )
 @Serializable data class Plan(
     val days: List<DayPlan>, val minutes: Int, val capacity: Int, val recurringMinutes: Int, val commitments: Int,
     val completed: Int, val deadlines: Int, val taskCount: Int, val unscheduled: List<String>, val overdue: List<PlanEvent>,
     /** Distinct locked tasks across the range and unscheduled tray, with no task identities. */
-    val privateCount: Int = 0
+    val privateCount: Int = 0,
+    /** Sum of [DayPlan.due] across the range. */
+    val due: Int = 0
 )
 
 fun LocalDate.weekday() = (dayOfWeek.ordinal + 1) % 7 + 1

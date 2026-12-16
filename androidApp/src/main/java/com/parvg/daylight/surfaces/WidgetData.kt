@@ -22,6 +22,7 @@ import androidx.glance.appwidget.state.getAppWidgetState
 import androidx.glance.appwidget.state.updateAppWidgetState
 import androidx.work.*
 import com.parvg.daylight.alerts.DaylightAlerts
+import com.parvg.daylight.track.quickIncrement
 import daylight.core.*
 import daylight.store.openLockedStore
 import daylight.store.androidPlan
@@ -86,7 +87,7 @@ internal fun TrackData.widgetTracker(id: String?): WidgetTracker {
     val stats = progress.find { it.trackerId == id }
     return WidgetTracker.Public(t.id, t.name, t.starterKind.orEmpty(), t.color,
         if (t.goal == null) stats?.todayCount?.toDouble() ?: 0.0 else stats?.total ?: 0.0,
-        t.goal?.target, t.quickField != null)
+        t.goal?.target, t.quickIncrement)
 }
 
 internal fun projectDay(snapshot: Snapshot, plan: Plan, zone: ZoneId, system24: Boolean, locale: Locale): WidgetDay {

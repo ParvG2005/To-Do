@@ -107,6 +107,7 @@ struct ActionSheetContent: View {
     @State private var tags = ""
     @State private var query = ""
     @State private var newList = false
+    @State private var suggested = [Planner.ListSuggestion]()
     var body: some View {
         Group {
             switch modal {
@@ -122,13 +123,30 @@ struct ActionSheetContent: View {
                     model.send("tagTasks",["ids":ids,"tags":tags.wordsByComma],toast:"Tags added")
                 }) { TextField("Separate with commas",text:$tags) }
             case .move(let ids):
-                EditorForm(title:"File or nest",enabled:true,save:{
+                // Save only when something would change: saving the current list and parent as-is did nothing.
+                let moves = ids.contains { id in model.state.item(id).map { $0.listId != list || $0.parentId != parent } ?? false }
+                EditorForm(title:"File or nest",enabled:moves,save:{
                     var fields:[String:Any] = ["ids":ids]
                     fields["listId"] = list
                     fields["parentId"] = parent
                     return model.send("moveTasks",fields,toast:"Tasks moved")
                 }) {
-                    DestinationPicker(selection:$list).onChange(of:list) { parent = nil }
+                    if !suggested.isEmpty {
+                        Section("Suggested") {
+                            ForEach(suggested) { option in
+                                Button { list = option.id } label: {
+                                    HStack {
+                                        Image(systemName:"folder").foregroundStyle(Color.muted).accessibilityHidden(true)
+                                        Text(option.name).foregroundStyle(Color.ink)
+                                        Spacer()
+                                        if list == option.id { Image(systemName:"checkmark").foregroundStyle(Color.blueInk) }
+                                    }.frame(minHeight:44).contentShape(Rectangle())
+                                }.accessibilityAddTraits(list == option.id ? .isSelected : [])
+                            }
+                        }
+                    }
+                    // A parent from another list can't stay; the one set on open (same list) must survive.
+                    DestinationPicker(selection:$list).onChange(of:list) { if let p = parent, model.state.item(p)?.listId != list { parent = nil } }
                     Picker("Parent task",selection:$parent) {
                         Text("Top level").tag(nil as String?)
                         ForEach(model.state.visible.filter { $0.listId == list && !ids.contains($0.id) }) { item in
@@ -138,7 +156,13 @@ struct ActionSheetContent: View {
                     if model.state.folders.contains(where: { $0.isPrivate }) && !model.state.unlocked {
                         Button("Unlock private lists") { Task { await model.unlock() } }
                     }
-                }.onAppear { list = ids.first.flatMap { model.state.item($0)?.listId } }
+                }.onAppear {
+                    let first = ids.first.flatMap { model.state.item($0) }
+                    list = first?.listId
+                    parent = ids.count == 1 ? first?.parentId : nil
+                    // Suggestions only make sense for one task; several selected tasks rarely share a destination.
+                    suggested = ids.count == 1 ? model.suggestLists(ids[0]) : []
+                }
             case .pickTemplate:
                 NavigationStack {
                     List(model.state.visible.filter { query.isEmpty || $0.title.localizedStandardContains(query) }) { item in

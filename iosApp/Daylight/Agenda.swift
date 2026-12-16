@@ -3,11 +3,15 @@ import SwiftUI
 struct TodayScreen: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(Planner.self) var model
-    @State private var expanded = true
+    /// 0 = never chosen, 1 = expanded, 2 = collapsed. Until the person chooses, a long pile starts collapsed.
+    @AppStorage("today.overdue.expanded") private var overdueChoice = 0
     var body: some View {
         let report = model.report(model.now,model.now)
         let late = report.overdue
         let day = report.days.first
+        let expanded = overdueChoice == 0 ? late.count <= Self.overdueAutoCollapse : overdueChoice == 1
+        // The shared plan's definition (also used by Android): every deadline plus date-only occurrences.
+        let due = report.due ?? day?.due ?? report.deadlines
         ScrollView {
             VStack(alignment:.leading,spacing:22) {
                 HStack(alignment:.top) {
@@ -23,7 +27,7 @@ struct TodayScreen: View {
                             Text(model.now.label("EEEE")).sectionLabel()
                             Text(model.now.label("d MMMM"))
                                 .font(.head()).tracking(-0.6).fixedSize(horizontal:false,vertical:true)
-                            Text("\(report.minutes.durationLabel) planned · \(report.deadlines) due").font(.bodyText(14)).foregroundStyle(Color.muted)
+                            Text("\(report.minutes.durationLabel) planned · \(due) due").font(.bodyText(14)).foregroundStyle(Color.muted)
                         }
                         Spacer()
                     }
@@ -31,10 +35,11 @@ struct TodayScreen: View {
                     Button { model.path.append(.settings) } label: { Image(systemName:"gearshape").font(.title3).frame(width:44,height:44) }.accessibilityLabel("Settings")
                 }.foregroundStyle(Color.ink)
                 if sizeClass != .regular && !late.isEmpty {
-                    Button { expanded.toggle() } label: {
+                    Button { overdueChoice = expanded ? 2 : 1 } label: {
                         HStack { Text("Overdue · \(late.count)"); Spacer(); Image(systemName:expanded ? "chevron.up":"chevron.down") }
                             .font(.bodyText(13,bold:true)).textCase(.uppercase).foregroundStyle(Color.signal)
-                    }
+                            .frame(minHeight:44).contentShape(Rectangle())
+                    }.accessibilityValue(expanded ? "Expanded" : "Collapsed")
                     if expanded { ForEach(late) { EventRow(event:$0).surface() } }
                 }
                 if let day { DayContent(day:day,today:true,overdue:late) }
@@ -49,7 +54,10 @@ struct TodayScreen: View {
                             Button { model.capture() } label: {
                                 Label(model.state.tasks.isEmpty ? "Capture your first task" : "Capture a task",systemImage:"plus").fullButton()
                             }.accessibilityIdentifier("FirstCapture")
-                            Button("Start from a template") { model.path.append(.templates) }.foregroundStyle(Color.blueInk).font(.bodyText(16,bold:true)).frame(minHeight:44)
+                            // Only offered when there is a template to start from; otherwise it led to an empty screen.
+                            if !model.state.templates.isEmpty {
+                                Button("Start from a template") { model.path.append(.templates) }.foregroundStyle(Color.blueInk).font(.bodyText(16,bold:true)).frame(minHeight:44)
+                            }
                         }.anchorPreference(key: AssistantAvoidance.self, value: .bounds) { $0 }
                     }.padding(24).surface().frame(maxWidth:400).frame(maxWidth:.infinity).padding(.top,48)
                 }
@@ -59,10 +67,15 @@ struct TodayScreen: View {
     }
 }
 
+extension TodayScreen {
+    /// More overdue items than this start collapsed, so today's plan stays above the fold.
+    static let overdueAutoCollapse = 3
+}
+
 struct InboxScreen: View {
     @Environment(Planner.self) var model
     var body: some View {
-        let items = model.state.roots(nil)
+        let items = model.state.roots(nil).openFirst
         VStack(spacing:0) {
             if model.selecting { SelectionHeader(items:items).padding(.horizontal,20) }
             else {
@@ -81,34 +94,44 @@ struct InboxScreen: View {
                 NoTasks(icon:"tray",title:"Inbox zero",message:"New captures land here until you file them.",button:"Capture") { model.capture() }
                 Spacer()
             } else {
+                // Each row is its own card (like Today's overdue rows): a swipe slides the whole rounded card,
+                // so no square corner of a shared grouped section is exposed while the actions are open.
+                Text("Swipe right to file · Left to schedule").font(.bodyText(13)).foregroundStyle(Color.muted)
+                    .frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,20).padding(.bottom,4)
                 List {
-                    Section {
-                        ForEach(items) { item in
-                            TaskLine(item:item)
-                                .swipeActions(edge:.leading,allowsFullSwipe:false) {
-                                    Button { model.modal = .move([item.id]) } label: { Label("File",systemImage:"folder") }.tint(.action)
-                                    Button { model.toggle([item.id],complete:!item.done) } label: { Label(item.done ? "Reopen":"Complete",systemImage:"checkmark") }.tint(.moss)
-                                }
-                                .swipeActions(edge:.trailing) {
-                                    Button { model.modal = .schedule([item.id]) } label: { Label("Schedule",systemImage:"calendar") }.tint(.moss)
-                                }
-                                .listRowInsets(EdgeInsets(top:0,leading:6,bottom:0,trailing:12)).listRowBackground(Color.sheet)
-                        }
-                    } header: { Text("Swipe right to file · Left to schedule").textCase(nil).font(.bodyText(13)) }
-                }.scrollContentBackground(.hidden)
+                    ForEach(items) { item in
+                        TaskLine(item:item)
+                            .padding(.leading,6).padding(.trailing,4)
+                            .swipeActions(edge:.leading,allowsFullSwipe:true) {
+                                // First action = full-swipe action: "Swipe right to file" files it.
+                                Button { model.modal = .move([item.id]) } label: { Label("File",systemImage:"folder") }.tint(.action)
+                                Button { model.toggle([item.id],complete:!item.done) } label: { Label(item.done ? "Reopen":"Complete",systemImage:"checkmark") }.tint(.moss)
+                            }
+                            .swipeActions(edge:.trailing) {
+                                Button { model.modal = .schedule([item.id]) } label: { Label("Schedule",systemImage:"calendar") }.tint(.moss)
+                            }
+                            .listRowInsets(EdgeInsets(top:4,leading:20,bottom:4,trailing:20))
+                            .listRowSeparator(.hidden)
+                            .listRowBackground(RoundedRectangle(cornerRadius:12).fill(Color.sheet)
+                                .overlay(RoundedRectangle(cornerRadius:12).stroke(Color.line,lineWidth:0.7))
+                                .padding(.horizontal,20).padding(.vertical,4))
+                    }
+                }.listStyle(.plain).scrollContentBackground(.hidden)
             }
         }.background(Color.paper)
     }
 }
 struct TaskGroup: View {
+    @Environment(Planner.self) var model
     var items: [Item]
     var nested = false
     var query = ""
     var body: some View {
+        let outline = nested && items.contains { !model.state.children($0.id).isEmpty }
         VStack(spacing:0) {
             ForEach(items) { item in
                 if item.id != items.first?.id { Divider() }
-                if nested { Branch(item:item,depth:0) }
+                if nested { Branch(item:item,depth:0,outline:outline) }
                 else { TaskLine(item:item,query:query) }
             }
         }.surface()
@@ -147,6 +170,7 @@ struct TaskLine: View {
                         VStack(alignment:.leading,spacing:3) { metadata }
                     }.font(.bodyText(13)).foregroundStyle(Color.muted)
                 }.padding(.vertical,11).frame(maxWidth:.infinity,minHeight:56,alignment:.leading).contentShape(Rectangle())
+                .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
             }
         }.opacity(item.blockedBy.isEmpty ? 1 : 0.72).buttonStyle(.borderless).padding(.trailing,8)
             .background(model.selecting && selected ? Color.wash : Color.clear)
@@ -168,11 +192,17 @@ struct TaskLine: View {
         }
         return result
     }
+    /// Icon + text with fixed spacing. A plain Label would pick up List's icon column inside the Inbox list,
+    /// pushing the text right and moving that row's separator (walkthrough #32).
+    func meta(_ text:String,_ icon:String) -> some View {
+        HStack(spacing:5) { Image(systemName:icon).imageScale(.small).accessibilityHidden(true); Text(text) }
+            .accessibilityElement(children:.combine)
+    }
     @ViewBuilder var metadata: some View {
-        if !item.blockedBy.isEmpty { Label("Blocked by \(item.blockedBy.count)",systemImage:"link") }
+        if !item.blockedBy.isEmpty { meta("Blocked by \(item.blockedBy.count)","link") }
         if item.repeatRule != nil { Image(systemName:"repeat").foregroundStyle(Color.plum).accessibilityLabel("Repeats") }
         if let due = item.deadline {
-            Label(due.label(model.now,model.state.settings.timeFormat),systemImage:"flag")
+            meta(due.label(model.now,model.state.settings.timeFormat),"flag")
                 .foregroundStyle(!item.done && due.overdue(at:model.now) ? Color.signal : Color.muted)
         }
         if item.total > 1 || !model.state.children(item.id).isEmpty { Text("\(item.completed) of \(item.total)").monospacedDigit() }

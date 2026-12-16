@@ -47,6 +47,8 @@ struct SearchScreen: View {
     @State private var choosingDates = false
     @State private var showHistory = false
     @State private var history = RecentSearches.session
+    @State private var autoFocused = false
+    @State private var retriedFocus = false
 
     private static let inbox = "__inbox__"
     private var term: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -153,6 +155,19 @@ struct SearchScreen: View {
                 .presentationBackground(Color.paper)
                 .privacyShield(phase)
         }
+        // The field must really own the keyboard when Search opens: the first keystrokes go to it.
+        .onAppear {
+            guard !autoFocused else { return }
+            autoFocused = true
+            if !model.selecting { focused = true }
+        }
+        .task {
+            // Fallback only: if the push transition dropped the request above, ask again once it has landed.
+            try? await Task.sleep(for: .milliseconds(400))
+            if !retriedFocus && !model.selecting && !focused && !choosingDates && query.isEmpty { focused = true }
+            retriedFocus = true
+        }
+        .onChange(of: model.selecting) { if model.selecting { focused = false } }
         .onChange(of: results.map(\.id)) { _, ids in
             guard model.selecting else { return }
             model.selected.formIntersection(ids)
@@ -194,7 +209,7 @@ struct SearchScreen: View {
             .padding(.leading, 16)
             .frame(minHeight: 44)
             .background(Color.tray, in: Capsule())
-            .overlay(Capsule().strokeBorder(Color.blueInk, lineWidth: 1).allowsHitTesting(false))
+            .overlay(Capsule().strokeBorder(focused ? Color.blueInk : Color.line, lineWidth: 1).allowsHitTesting(false))
             Button("Cancel") { dismiss() }.frame(minHeight: 44)
         }
         .padding(.horizontal, 20).padding(.bottom, 12)

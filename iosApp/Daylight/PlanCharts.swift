@@ -13,7 +13,7 @@ struct LoadChart: View {
         VStack(spacing:0) {
             ForEach(report.days) { day in
                 let date = day.date.planDate ?? selected
-                let over = day.minutes > day.capacity
+                let over = day.over
                 VStack(alignment:.leading,spacing:5) {
                     Button { choose(date) } label: {
                         HStack(spacing:10) {
@@ -25,16 +25,17 @@ struct LoadChart: View {
                                 let unit = geo.size.width / maximum
                                 ZStack(alignment:.leading) {
                                     Capsule().fill(Color.tray).frame(height:7)
-                                    Capsule().fill(over ? Color.signal : Color.action).frame(width:unit*CGFloat(day.minutes),height:7)
+                                    Capsule().fill(over ? Color.signal : day.isClosed ? Color.muted : Color.action).frame(width:unit*CGFloat(day.minutes),height:7)
                                     Capsule().fill(Color.action).frame(width:unit*CGFloat(min(day.capacity,day.minutes)),height:7)
                                     Rectangle().fill(Color.muted).frame(width:1,height:20).offset(x:unit*CGFloat(day.capacity))
                                 }.frame(height:9)
                             }.frame(height:10)
-                            Text(day.minutes == 0 ? "Free" : day.minutes.durationLabel).monospacedDigit().frame(width:74,alignment:.trailing)
+                            Text(day.minutes == 0 ? (day.isClosed ? "Closed" : "Free") : day.minutes.durationLabel).monospacedDigit().frame(width:74,alignment:.trailing)
                                 .foregroundStyle(over ? Color.signal : Color.ink)
                         }.frame(minHeight:44).contentShape(Rectangle())
                     }.foregroundStyle(day.date == Dates.day(model.now) ? Color.blueInk : Color.ink)
                     if over { Label(day.load,systemImage:"exclamationmark.triangle").font(.bodyText(13,bold:true)).foregroundStyle(Color.signal).frame(maxWidth:.infinity,alignment:.trailing) }
+                    else if day.isClosed && day.minutes > 0 { Label(day.load,systemImage:"moon.zzz").font(.bodyText(13,bold:true)).foregroundStyle(Color.muted).frame(maxWidth:.infinity,alignment:.trailing) }
                     let blocks = day.events.filter { $0.block != nil }
                     if !blocks.isEmpty {
                         ScrollView(.horizontal,showsIndicators:false) {
@@ -99,6 +100,10 @@ struct MonthGrid: View {
     @Binding var filter:String
     let selected:Date
     var choose:(Date)->Void
+    /// Commitments (as the shared plan counts them: work blocks, timed deadlines, occurrences) that don't repeat.
+    static func oneOffCommitments(_ day:PlanDay) -> Int {
+        day.events.filter { $0.occurrenceId == nil && ($0.kind != "deadline" || $0.start.time != nil) }.count
+    }
     /// Overdue deadlines due on this day (locked Private ones included, untitled).
     func overdue(_ day:PlanDay) -> Int {
         let ids = Set((day.events + report.overdue.filter { $0.start.date == day.date })
@@ -126,9 +131,12 @@ struct MonthGrid: View {
                 let date = day.date.planDate ?? selected
                 let today = day.date == Dates.day(model.now)
                 let recurring = day.events.filter { $0.occurrenceId != nil }.count
+                let oneOff = Self.oneOffCommitments(day)
                 let late = overdue(day)
                 // DESIGN Month density cell: up to three ink density dots for the filter's measure.
-                let units = filter == "Deadlines" ? day.deadlines : filter == "Done" ? day.completed : filter == "Recurring" ? recurring : day.commitments
+                // "All" counts one-off commitments only: daily repeating items would otherwise fill every
+                // cell with three dots and hide the real load. They have their own "Recurring" filter.
+                let units = filter == "Deadlines" ? day.deadlines : filter == "Done" ? day.completed : filter == "Recurring" ? recurring : oneOff
                 Button { choose(date) } label: {
                     VStack(spacing:4) {
                         Text(date.label("d")).font(.bodyText(14,bold:true)).monospacedDigit().frame(width:30,height:30)
@@ -146,7 +154,7 @@ struct MonthGrid: View {
                     }.frame(maxWidth:.infinity,minHeight:65)
                     .background(day.date == Dates.day(selected) ? Color.wash : Color.clear)
                     .overlay(Rectangle().stroke(Color.line,lineWidth:0.5))
-                }.accessibilityLabel("\(date.label("EEEE, MMMM d"))\(today ? ", today" : ""), \(day.commitments) commitments, \(day.deadlines) deadlines, \(day.completed) done" + (late > 0 ? ", \(late) overdue" : ""))
+                }.accessibilityLabel("\(date.label("EEEE, MMMM d"))\(today ? ", today" : ""), \(oneOff) one-off and \(recurring) recurring, \(day.deadlines) deadlines, \(day.completed) done" + (late > 0 ? ", \(late) overdue" : ""))
             }
         }.clipShape(RoundedRectangle(cornerRadius:12)).surface()
         if let day = report.days.first(where:{$0.date == Dates.day(selected)}) {

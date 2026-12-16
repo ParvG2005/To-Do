@@ -22,11 +22,11 @@ struct TemplatesScreen: View {
                 if model.state.templates.isEmpty {
                     if model.state.visible.isEmpty {
                         NoTasks(icon: "doc.on.doc", title: "No templates yet",
-                                message: "Create a task first, then save it here with its steps.",
+                                message: "A template is a task you reuse, steps included. Capture a task and add its steps, then choose Save as template from the task’s menu.",
                                 button: "Capture a task") { model.capture() }.surface()
                     } else {
                         NoTasks(icon: "doc.on.doc", title: "No templates yet",
-                                message: "Choose a task you use often to make your first template.",
+                                message: "Choose a task you repeat often. Its steps are saved with it, and using the template makes a fresh copy.",
                                 button: "New from task") { model.modal = .pickTemplate }.surface()
                     }
                 } else {

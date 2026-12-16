@@ -135,12 +135,16 @@ class PlanningEngine(
                         else from + block.durationMin * 60000L
                     if (from >= lastMs || to <= firstMs) continue
                     hasBlock = true
+                    // Days are half-open [midnight, next midnight): a block ending exactly at midnight stays on
+                    // its own day, and a block crossing midnight contributes one segment to each day it touches.
                     var d = maxOf(anchor.localDate(zone), start)
                     while (d <= end && d.atStartOfDayIn(zone).toEpochMilliseconds() < to) {
                         val left = maxOf(from, d.atStartOfDayIn(zone).toEpochMilliseconds())
                         val right = minOf(to, d.shift(1).atStartOfDayIn(zone).toEpochMilliseconds())
-                        val minutes = if (block.time == null) 0 else ((right - left) / 60000).toInt()
-                        enter(d, PlanEvent(task.id, occ?.id, "block", block, anchor, minutes, false, done, blockers, 0, status), block.id)
+                        val timed = block.time != null
+                        val minutes = if (!timed) 0 else ((right - left) / 60000).toInt()
+                        enter(d, PlanEvent(task.id, occ?.id, "block", block, anchor, minutes, false, done, blockers, 0, status,
+                            segmentStart = if (timed) left else null, segmentEnd = if (timed) right else null), block.id)
                         d = d.shift(1)
                     }
                 }
@@ -167,8 +171,11 @@ class PlanningEngine(
                 val candidates = series.between(task, start.shift(-offsets.max() - 1), end.shift(-offsets.min() + 1))
                 (candidates + exceptions.values.filter { it.taskId == task.id }).distinctBy { it.id }.forEach { add(it) }
                 if (today in slots) {
+                    // The Overdue row for a series stands for its most recent miss, so its date and sort order
+                    // reflect the latest missed occurrence; the count still covers every miss. Task projections
+                    // (and their nextOccurrenceId) keep the oldest miss from SeriesEngine.due.
                     val (occ, missed) = next(task)
-                    if (missed > 0 && occ != null) add(occ, missed, true)
+                    if (missed > 0 && occ != null) add(series.missed(task).lastOrNull() ?: occ, missed, true)
                 }
             } else {
                 add(null)
@@ -191,10 +198,13 @@ class PlanningEngine(
             DayPlan(date.toString(), events.sumOf { it.minutes }, settings.capacity[date.weekday() - 1],
                 events.filter { it.occurrenceId != null }.sumOf { it.minutes },
                 events.count { it.kind != "deadline" || it.start.time != null }, completed.getValue(date).size,
-                events.count { it.kind == "deadline" }, hidden.getValue(date).size, events)
+                events.count { it.kind == "deadline" }, hidden.getValue(date).size, events,
+                due = events.count { it.kind == "deadline" || it.kind == "occurrence" && it.start.time == null },
+                closed = settings.capacity[date.weekday() - 1] == 0)
         }
         return Plan(days, days.sumOf { it.minutes }, days.sumOf { it.capacity }, days.sumOf { it.recurringMinutes },
             commitments.size, days.sumOf { it.completed }, days.sumOf { it.deadlines }, included.size, unscheduled,
-            overdue.sortedBy { it.start.moment(zone) }, hidden.values.flatMapTo(privateUnscheduled) { it }.size)
+            overdue.sortedBy { it.start.moment(zone) }, hidden.values.flatMapTo(privateUnscheduled) { it }.size,
+            due = days.sumOf { it.due })
     }
 }

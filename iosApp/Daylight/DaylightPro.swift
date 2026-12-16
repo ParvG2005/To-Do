@@ -11,6 +11,8 @@ enum ProPlan: String, CaseIterable {
 @MainActor @Observable final class DaylightPro {
     private(set) var plan: ProPlan?
     private(set) var available = false
+    /// When the local preview ends (one year or month after activation).
+    private(set) var until: Date?
     var notice: String?
     private let defaults: UserDefaults
     private let key = "DaylightPro.demo."
@@ -44,6 +46,7 @@ enum ProPlan: String, CaseIterable {
             return
         }
         plan = ProPlan(rawValue: saved)
+        self.until = until
         available = plan != nil && !defaults.bool(forKey: key + "paused")
         #endif
     }
@@ -81,6 +84,7 @@ enum ProPlan: String, CaseIterable {
         #if DEBUG
         for keyName in ["plan", "until", "paused"] { defaults.removeObject(forKey: key + keyName) }
         plan = nil
+        until = nil
         available = false
         notice = "Preview ended. Your tasks, plans and trackers are unchanged."
         #endif

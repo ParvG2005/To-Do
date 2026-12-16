@@ -138,6 +138,17 @@ extension View {
             .foregroundStyle(active ? Color.blueInk : Color.ink)
             .background(active ? Color.wash : Color.tray,in:Capsule())
     }
+    /// Date pickers follow Settings › Time format: "24" and "12" pin the clock, "system" keeps the device locale.
+    func clockFormat(_ setting: String) -> some View {
+        environment(\.locale, setting == "system" ? .current : Locale(identifier: setting == "24" ? "en_GB" : "en_US"))
+    }
+    /// Paper behind the status bar, so scrolled content doesn't show through under the clock.
+    func statusBarBackdrop() -> some View {
+        safeAreaInset(edge: .top, spacing: 0) {
+            Color.clear.frame(height: 0)
+                .background(Color.paper.ignoresSafeArea(edges: .top).accessibilityHidden(true).allowsHitTesting(false))
+        }
+    }
     func privacyShield(_ phase: ScenePhase) -> some View {
         overlay {
             if phase != .active { Color.paper.ignoresSafeArea().overlay(Image(systemName:"sunrise").font(.largeTitle).foregroundStyle(Color.blueInk)) }

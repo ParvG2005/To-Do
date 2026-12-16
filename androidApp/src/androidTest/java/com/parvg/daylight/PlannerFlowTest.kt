@@ -59,10 +59,12 @@ class PlannerFlowTest {
         field.performTextInput("dinner")
         val edited = name.replace("picnic", "dinner") + " soon"
         field.assertTextEquals(edited)
+        ui.awaitKeyboardSettled("sheet-content")
         ui.onNodeWithText("Cancel").performClick()
         ui.onNodeWithText("Discard draft?").assertIsDisplayed()
         ui.onNodeWithText("Keep editing").performClick()
         field.assertTextEquals(edited)
+        ui.awaitKeyboardSettled("sheet-content")
         ui.onNodeWithText("Cancel").performClick()
         ui.onNodeWithText("Discard").performClick()
         ui.onNodeWithTag("capture-title").assertDoesNotExist()
@@ -74,6 +76,7 @@ class PlannerFlowTest {
         val title = "Make soup " + System.nanoTime()
         ui.onNodeWithText("Capture…").performClick()
         ui.onNodeWithTag("capture-title").performTextInput(title)
+        ui.awaitKeyboardSettled("sheet-content")
         ui.onNodeWithText("Add").performClick()
         val id = ui.runOnIdle { m.visible.single { it.title == title }.id }
         try {
@@ -83,6 +86,7 @@ class PlannerFlowTest {
             route("task/$id")
             ui.onNodeWithText("+ Add step").performScrollTo().performClick()
             ui.onNodeWithTag("capture-title").performTextInput("Cut carrots")
+            ui.awaitKeyboardSettled("sheet-content")
             ui.onNodeWithText("Add").performClick()
             ui.runOnIdle {
                 val child = m.children(id).single()
@@ -105,6 +109,7 @@ class PlannerFlowTest {
             .putExtra(Intent.EXTRA_TEXT, "Read this https://example.org/notes")) }
         ui.onNodeWithTag("capture-title").assertTextEquals("Read this")
         ui.onNodeWithText("https://example.org/notes").assertExists()
+        ui.awaitKeyboardSettled("sheet-content")
         ui.onNodeWithText("Cancel").performClick()
         ui.onNodeWithText("Discard").performClick()
         for (destination in listOf("search", "today", "capture")) {

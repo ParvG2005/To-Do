@@ -137,13 +137,25 @@ class SeriesEngine(val env: Environment, val exceptions: Map<String, Occurrence>
             byTask[task.id]?.minOfOrNull { it.start.localDate(env.zone()) } ?: LocalDate(9999, 12, 31))
     }
 
+    private fun open(task: Task): List<Occurrence> {
+        val first = firstDay(task)
+        val lead = task.deadline?.let { d -> task.repeatRule?.let { LocalDate.parse(d.date).daysUntil(LocalDate.parse(it.startDate)) } } ?: 0
+        return between(task, first.shift(-1), env.today().shift(maxOf(0, lead))).filter { it.active }
+    }
+
+    private fun missed(past: List<Occurrence>): List<Occurrence> {
+        val zone = env.zone()
+        return past.filter { it.deadline?.isOverdue(env.now(), zone) == true }.sortedBy { it.deadline!!.moment(zone) }
+    }
+
+    /** Every open occurrence whose deadline has passed, oldest deadline first. */
+    fun missed(task: Task): List<Occurrence> = missed(open(task))
+
     fun due(task: Task): Pair<Occurrence?, Int> {
         val today = env.today()
         val zone = env.zone()
-        val first = firstDay(task)
-        val lead = task.deadline?.let { d -> task.repeatRule?.let { LocalDate.parse(d.date).daysUntil(LocalDate.parse(it.startDate)) } } ?: 0
-        val past = between(task, first.shift(-1), today.shift(maxOf(0, lead))).filter { it.active }
-        val missed = past.filter { it.deadline?.isOverdue(env.now(), zone) == true }.sortedBy { it.deadline!!.moment(zone) }
+        val past = open(task)
+        val missed = missed(past)
         if (missed.isNotEmpty()) return missed.first() to missed.size
         past.firstOrNull { it.start.localDate(zone) == today || it.deadline?.localDate(zone) == today }?.let { return it to 0 }
         val rule = task.repeatRule ?: return null to 0

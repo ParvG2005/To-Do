@@ -36,7 +36,7 @@ import androidx.compose.material.icons.automirrored.rounded.ShowChart
 
 internal fun Planner.openLog(t:Tracker,quick:Boolean=false) {
     if (t.locked) unlock { sheet("trackLog/${t.id}") }
-    else if (quick && t.quickField != null) send(LogEntry(t.id,quick=true),"Entry logged")
+    else if (quick && t.quickIncrement) send(LogEntry(t.id,quick=true),"Entry logged")
     else sheet("trackLog/${t.id}")
 }
 internal fun Planner.viewTracker(t:Tracker) {
@@ -84,9 +84,12 @@ internal fun Planner.viewTracker(t:Tracker) {
                 }
             }
         } else item { TrackSection(stringResource(R.string.track_today)) }
+        // Locked trackers all read "Private". Number them so two tiles can be told apart before unlocking.
+        val locked = items.filter { it.locked }
         items(items.chunked(columns),key={row-> row.first().id}) { row ->
             Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min),horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-                for (tracker in row) TrackerTile(model,tracker,data.stats(tracker.id),recent[tracker.id],Modifier.weight(1f).fillMaxHeight())
+                for (tracker in row) TrackerTile(model,tracker,data.stats(tracker.id),recent[tracker.id],Modifier.weight(1f).fillMaxHeight(),
+                    if (locked.size > 1 && tracker.locked) "${tracker.name} ${locked.indexOf(tracker)+1}" else tracker.name)
                 if (row.size < columns) Spacer(Modifier.weight(1f))
             }
         }
@@ -101,9 +104,9 @@ internal fun Planner.viewTracker(t:Tracker) {
     }
 }
 
-@Composable private fun TrackerTile(model:Planner,t:Tracker,p:TrackProgress,latest:TrackEntry?,modifier:Modifier) {
-    val action = stringResource(R.string.track_log,t.name)
-    val detail = "View ${t.name} details"
+@Composable private fun TrackerTile(model:Planner,t:Tracker,p:TrackProgress,latest:TrackEntry?,modifier:Modifier,name:String=t.name) {
+    val action = stringResource(R.string.track_log,name)
+    val detail = "View $name details"
     TrackBox(modifier.testTag("tracker-tile/"+t.id).clip(panelShape).combinedClickable(
         onClickLabel=if(t.locked) "Unlock" else action,
         onClick={model.openLog(t,true)},onLongClickLabel=action,onLongClick={model.openLog(t)}
@@ -116,7 +119,7 @@ internal fun Planner.viewTracker(t:Tracker) {
                 if (p.met && t.goal!=null && !t.locked) {
                     Icon(Icons.Rounded.CheckCircle,"Goal met",Modifier.size(18.dp),tint=palette.tertiary)
                 } else if (t.quickField != null) {
-                    Text(if (t.quickField?.type=="count") "+1" else "Yes",color=palette.primary,style=fonts.labelLarge,
+                    Text(if (!t.quickIncrement) "+ Log" else if (t.quickField?.type=="count") "+1" else "Yes",color=palette.primary,style=fonts.labelLarge,
                         modifier=Modifier.background(palette.primaryContainer,CircleShape).padding(horizontal=9.dp,vertical=4.dp))
                 }
                 IconButton({model.viewTracker(t)}) {
@@ -130,7 +133,7 @@ internal fun Planner.viewTracker(t:Tracker) {
                 horizontalArrangement=Arrangement.spacedBy(9.dp)) {
                 if (!stack && ring) ProgressRing(t,p,40)
                 Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)) {
-                    Text(t.name,style=fonts.titleMedium)
+                    Text(name,style=fonts.titleMedium)
                     if (!t.locked) {
                         Hint(t.ratio(p))
                         if(latest!=null && t.quickField==null) {
@@ -151,6 +154,8 @@ internal fun Planner.viewTracker(t:Tracker) {
     val counts = remember(data.entries,start) { data.entries.filter { it.deletedAt==null && it.day>=start.toString() }
         .groupBy { it.trackerId }.mapValues { (_,entries)->entries.groupBy { it.day } } }
     TrackSection(stringResource(R.string.track_week))
+    // Filled dots use the same goal rule as streaks; a ring is a logged day without a met daily goal.
+    Hint("● Goal met  ○ Logged  ◌ Excused")
     Spacer(Modifier.height(10.dp))
     TrackBox {
         data.activeItems.filterNot { it.locked }.forEachIndexed { index,t ->
@@ -159,10 +164,19 @@ internal fun Planner.viewTracker(t:Tracker) {
             val p = data.stats(t.id)
             TrackLine(t.name,if(t.goal?.period=="week") t.ratio(p) else "${entries.size} of 7 days logged",Modifier.clickable { model.viewTracker(t) }) {
                 Row(horizontalArrangement=Arrangement.spacedBy(4.dp)) {
-                    repeat(7) { i ->
-                        val key = start.plusDays(i.toLong()).toString()
-                        val recorded = entries.containsKey(key)
-                        Box(Modifier.size(9.dp).background(if(recorded) trackerColor(t.color) else palette.surfaceVariant,CircleShape))
+                    val tint = trackerColor(t.color)
+                    val neutral = palette.secondary
+                    for (state in t.weekDots(p,start,entries)) {
+                        val dot = Modifier.size(9.dp)
+                        when (state) {
+                            WeekDot.Met -> Box(dot.background(tint,CircleShape))
+                            WeekDot.Logged -> Box(dot.border(1.5.dp,tint,CircleShape))
+                            WeekDot.Excused -> androidx.compose.foundation.Canvas(dot) {
+                                drawCircle(neutral,size.minDimension/2-0.5.dp.toPx(),style=androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx(),
+                                    pathEffect=androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(2.dp.toPx(),2.dp.toPx()))))
+                            }
+                            WeekDot.None -> Box(dot.background(palette.surfaceVariant,CircleShape))
+                        }
                     }
                 }
             }

@@ -152,7 +152,9 @@ class Planner @JvmOverloads constructor(val app:Application, val store:daylight.
         refresh()
         DaylightAlerts.refresh(app)
         SurfaceServices.afterCommit(app,command,lastId)
-        if(message!=null) toast(message) else notice=null
+        // A command that left dependents with no open prerequisite says so instead of the plain message.
+        val ready=readyNotice(reply)
+        if(ready!=null) toast(ready) else if(message!=null) toast(message) else notice=null
         return true
     }
     fun toggle(ids:List<String>,done:Boolean,occurrence:String?=null) {
@@ -221,6 +223,16 @@ class Planner @JvmOverloads constructor(val app:Application, val store:daylight.
                 }
             }
         }
+    }
+}
+/** "“Title” is ready" or "N tasks are ready" from an execute result's "unblocked" list; null when absent or empty. */
+internal fun readyNotice(reply:JsonObject):String? {
+    val titles=reply["unblocked"]?.let{it as? JsonArray}.orEmpty()
+        .mapNotNull{(it as? JsonObject)?.get("title")?.jsonPrimitive?.contentOrNull}
+    return when(titles.size) {
+        0->null
+        1->"“${titles.single()}” is ready"
+        else->"${titles.size} tasks are ready"
     }
 }
 data class Confirmation(val title:String,val message:String,val positive:String,val action:()->Unit)

@@ -55,13 +55,23 @@ import androidx.compose.ui.text.input.KeyboardType
         Text(label,Modifier.weight(1f));Switch(on,change)
     }
 }
-@Composable fun RuleEditor(initial:RepeatRule?,onSave:(RepeatRule?)->Unit) {
+@Composable fun RuleEditor(initial:RepeatRule?,model:Planner?=null,onSave:(RepeatRule?)->Unit) {
     var show by rememberSaveable { mutableStateOf(false) }
     Line("Repeat",initial?.frequency?.replaceFirstChar{it.uppercase()}?:"Never",Icons.Rounded.Repeat){show=true}
-    if(show) RuleDialog(initial,{show=false}){show=false;onSave(it)}
+    if(show) RuleDialog(initial,{show=false},model){show=false;onSave(it)}
 }
 
-@Composable internal fun RuleDialog(initial:RepeatRule?,close:()->Unit,save:(RepeatRule?)->Unit){
+/**
+ * Postpone proposes a day after the occurrence. A missed occurrence (before today) moves to
+ * tomorrow instead, at the same time of day, so the default is never in the past.
+ */
+internal fun postponeDefault(start:Deadline,today:LocalDate):Deadline {
+    val date=LocalDate.parse(start.date)
+    val next=if(date<today) today.plusDays(1) else date.plusDays(1)
+    return start.copy(date=next.toString(),epochMillis=null)
+}
+
+@Composable internal fun RuleDialog(initial:RepeatRule?,close:()->Unit,model:Planner?=null,save:(RepeatRule?)->Unit){
     val context=LocalContext.current
     val saver=remember { Saver<RepeatRule,String>(
         save={codec.encodeToString(RepeatRule.serializer(),it)},
@@ -112,7 +122,7 @@ import androidx.compose.ui.text.input.KeyboardType
             Option("Skip weekends",rule.skipWeekends){rule=rule.copy(skipWeekends=it)}
             rule.times.forEachIndexed{i,time->
                 Row(verticalAlignment=Alignment.CenterVertically) {
-                    Box(Modifier.weight(1f)){PickTime("Time",time){value->rule=rule.copy(times=rule.times.toMutableList().apply{set(i,value)})}}
+                    Box(Modifier.weight(1f)){PickTime("Time",time,model){value->rule=rule.copy(times=rule.times.toMutableList().apply{set(i,value)})}}
                     Action(Icons.Rounded.Close,"Remove time"){rule=rule.copy(times=rule.times.filterIndexed{j,_->i!=j})}
                 }
             }
@@ -163,7 +173,7 @@ import androidx.compose.ui.text.input.KeyboardType
     val occurrence=path.getOrNull(if(kind=="schedule")3 else 2)?.takeIf{it.isNotBlank()}
     val instance=remember(id,occurrence,model.state){occurrence?.let{model.store.occurrence(id,it)}}
     val block=(instance?.blocks?:task?.blocks)?.find{it.id==path.getOrNull(2)}
-    val base=when { due->task?.deadline;kind=="postpone"->instance?.start;else->block?.start() }
+    val base=when { due->task?.deadline;kind=="postpone"->instance?.start?.let{postponeDefault(it,model.today)};else->block?.start() }
     var date by rememberSaveable{mutableStateOf(base?.date?:(if(due)model.today else model.selectedDate).toString())}
     var timed by rememberSaveable{mutableStateOf(base?.let{it.time!=null}?:!due)}
     var time by rememberSaveable{mutableStateOf(base?.time?:"09:00")}
@@ -177,7 +187,7 @@ import androidx.compose.ui.text.input.KeyboardType
         Strip { listOf("one" to "This one","future" to "This and future","all" to "All").filterNot{it.first=="one" && kind=="repeat"}.forEach{(key,title)->Chip(title,key==scope){scope=key}} }
     }
     if(kind=="repeat"){
-        RuleEditor(task?.repeatRule){submit(SetRepeat(id,it,occurrence,scope))}
+        RuleEditor(task?.repeatRule,model){submit(SetRepeat(id,it,occurrence,scope))}
         return
     }
     Strip {

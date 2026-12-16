@@ -67,14 +67,13 @@ struct ProScreen: View {
                                     Image(systemName: "checkmark.circle").foregroundStyle(Color.blueInk)
                                 }
                             }
-                            if plan == .monthly { Spacer(minLength: 0) }
                             Text(plan.price).font(.type(.labelLg))
-                            if plan == .yearly {
-                                Text("Save 16%").font(.type(.labelSm))
-                                    .foregroundStyle(Color.moss).padding(.horizontal, 10).padding(.vertical, 3)
-                                    .background(Color.moss.opacity(0.14), in: Capsule())
-                            }
-                        }.padding(16).frame(maxWidth: .infinity, minHeight: 118, alignment: .leading)
+                            // Both cards keep the badge row so the prices line up; Monthly's stays invisible.
+                            Text("Save 16%").font(.type(.labelSm))
+                                .foregroundStyle(Color.moss).padding(.horizontal, 10).padding(.vertical, 3)
+                                .background(Color.moss.opacity(0.14), in: Capsule())
+                                .opacity(plan == .yearly ? 1 : 0).accessibilityHidden(plan != .yearly)
+                        }.padding(16).frame(maxWidth: .infinity, minHeight: 118, alignment: .topLeading)
                             .background(Color.sheet, in: RoundedRectangle(cornerRadius: 12))
                             .overlay(RoundedRectangle(cornerRadius: 12)
                                 .strokeBorder(selection == plan ? Color.blueInk : Color.line,
@@ -101,13 +100,21 @@ struct ProScreen: View {
 
     private var active: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Pro preview · \(pro.plan?.name ?? "")").font(.type(.titleLg))
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Pro preview · \(pro.plan?.name ?? "")").font(.type(.titleLg))
+                if let until = pro.until {
+                    Text("Preview ends \(until.formatted(date: .long, time: .omitted))")
+                        .font(.type(.bodySm)).foregroundStyle(Color.muted)
+                }
+            }
             Toggle("Show Assistant orb", isOn: Binding(get: { !hidden }, set: { hidden = !$0 }))
             Text("Tap the orb on any tab to ask Daylight. Drag it to move it.")
                 .font(.type(.bodySm)).foregroundStyle(Color.muted)
             Divider()
-            Button("Pause preview") { pro.pause() }.frame(minHeight: 44)
-            Button("Simulate subscription lapse") { pro.lapse() }.frame(minHeight: 44)
+            VStack(alignment: .leading, spacing: 10) {
+                Button("Pause preview") { pro.pause() }
+                Button("Simulate subscription lapse") { pro.lapse() }
+            }.buttonStyle(.bordered).tint(Color.blueInk).font(.type(.labelLg)).controlSize(.large)
         }.padding(16).surface()
     }
 

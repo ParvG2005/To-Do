@@ -58,7 +58,9 @@ private fun Planner.alertLabel(alert:Alert,owner:Task):String {
         alert.id to DaylightAlerts.reason(model.app,task.id,alert.id,channel)
     }}
     Section("Alerts")
-    if(!status.beyond[task.id].isNullOrEmpty()) {
+    // With notifications off nothing is scheduled; each alert row already says "Notifications are off".
+    val enabled=remember(status) { androidx.core.app.NotificationManagerCompat.from(model.app).areNotificationsEnabled() }
+    if(enabled && !status.beyond[task.id].isNullOrEmpty()) {
         Hint("Some alerts can’t be scheduled yet. Daylight keeps the next 60. Open Daylight regularly to refresh.")
     }
     Panel {

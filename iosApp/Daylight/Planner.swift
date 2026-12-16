@@ -160,7 +160,17 @@ enum SectionTab: String, CaseIterable { case today = "Today", inbox = "Inbox", l
     var speech = CaptureSpeech()
     let health = TrackHealth()
     private var toastTask: _Concurrency.Task<Void, Never>?
-    struct Result: Decodable { let ok: Bool; let error, id: String? }
+    struct Result: Decodable { let ok: Bool; let error, id: String?; var unblocked: [ReadyTask]? }
+    /// A dependent task whose last open prerequisite was just completed (never a locked Private one).
+    struct ReadyTask: Decodable, Equatable { let id, title: String; var readyToStart: Bool? }
+    /// Toast for tasks a change just unblocked; it replaces the change's own toast, which Undo still covers.
+    static func readyToast(_ ready: [ReadyTask]) -> String? {
+        switch ready.count {
+        case 0: nil
+        case 1: "“\(ready[0].title)” is ready"
+        default: "\(ready.count) tasks are ready"
+        }
+    }
     init(path: String, pro: DaylightPro = DaylightPro(), clock: @escaping () -> Date = { .now }) {
         self.pro = pro
         self.clock = clock
@@ -227,7 +237,7 @@ enum SectionTab: String, CaseIterable { case today = "Today", inbox = "Inbox", l
                 _Concurrency.Task { await health.writeLatest(tracker,model:self,id:id) }
             }
             reminders.requestRefresh()
-            showToast(toast)
+            showToast(Self.readyToast(result.unblocked ?? []) ?? toast)
             if ["moveTasks","deleteTasks","completeTasks","scheduleTasks","scheduleBlocks","tagTasks"].contains(op) { deselect() }
             return true
         } catch { self.error = error.localizedDescription; return false }
@@ -263,6 +273,11 @@ enum SectionTab: String, CaseIterable { case today = "Today", inbox = "Inbox", l
             blockedAction = BlockedAction(ids:ids,occurrence:occurrence)
         }
     }
+    /// Up to three likely lists for filing a task, best first (shared, offline).
+    func suggestLists(_ id: String) -> [ListSuggestion] {
+        (try? JSONDecoder().decode([ListSuggestion].self, from: Data(store.suggestLists(taskId: id).utf8))) ?? []
+    }
+    struct ListSuggestion: Decodable, Identifiable, Equatable { let id, name: String }
     func capture(mic: Bool = false) {
         var list: String?, parent: String?
         if case .folder(let id) = path.last { list = id }

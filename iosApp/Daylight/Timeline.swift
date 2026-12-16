@@ -9,7 +9,7 @@ struct DayContent: View {
     var body: some View {
         // Date-only items sit in the all-day strip; timed deadlines are pins on the timeline (DESIGN Deadline pin).
         // Locked Private items have no title, so they appear only as timeline segments and the "N private tasks" row.
-        let strip = day.events.filter { $0.start.time == nil && !$0.locked }
+        let strip = Self.allDay(day)
         // While locked, only Private work blocks are drawn (untitled); locked deadlines count only in Month density (DESIGN).
         let timed = day.events.filter { $0.start.time != nil && !($0.locked && $0.kind == "deadline") }
             .filter { !(today && !$0.done && $0.kind == "deadline" && $0.start.overdue(at:model.now)) }
@@ -26,7 +26,9 @@ struct DayContent: View {
                 }.surface()
             }
         } else if !strip.isEmpty {
-            Text("All day & due · \(strip.count)").sectionLabel()
+            // "All day", not "due": the strip also holds all-day work, and timed deadlines are pins on the timeline.
+            // The header's "N due" is the shared plan's own count, so the two no longer claim the same thing.
+            Text("All day · \(strip.count)").sectionLabel()
             VStack(spacing:0) {
                 ForEach(strip) { event in EventRow(event:event) }
             }.surface()
@@ -43,6 +45,11 @@ struct DayContent: View {
             Timeline(day:day,events:timed)
         }
     }
+}
+
+extension DayContent {
+    /// The "All day" strip: date-only deadlines, all-day blocks and all-day repeating occurrences.
+    static func allDay(_ day:PlanDay) -> [PlanEvent] { day.events.filter { $0.start.time == nil && !$0.locked } }
 }
 
 /// A locked Private task (DESIGN Locked private tasks row): untitled, never opens task detail;
@@ -67,12 +74,7 @@ struct LockedEventRow: View {
         .accessibilityHint("Unlocks Private")
         .accessibilityAddTraits(.isButton)
     }
-    var timeRange: String {
-        let format = model.state.settings.timeFormat
-        let start = event.start.localDate
-        guard event.kind != "deadline", event.minutes > 0 else { return Dates.clock(start,format) }
-        return Dates.clock(start,format) + "–" + Dates.clock(start.addingTimeInterval(Double(event.minutes)*60),format)
-    }
+    var timeRange: String { event.timeRange(model.state.settings.timeFormat) }
 }
 
 struct EventRow: View {
@@ -119,7 +121,13 @@ struct EventRow: View {
                                 if event.missed > 0 { Text("\(event.missed) missed").foregroundStyle(Color.signal) }
                                 if !event.blockedBy.isEmpty { Label("\(event.blockedBy.count)",systemImage:"link") }
                                 if compact { Text(timeRange).monospacedDigit() }
-                                else {
+                                else if let block = event.blockEnd != nil ? event.block : nil {
+                                    // A timed block: its day, the whole range and the whole duration, so a block that
+                                    // crosses midnight reads the same on both days ("Tue 15 Dec 22:30–01:30 · 3h").
+                                    let format = model.state.settings.timeFormat
+                                    Text((event.continues() ? "↳ " : "") + event.start.label(model.now,format) + "–" + Dates.clock(event.blockEnd ?? event.start.localDate,format))
+                                    Text("· \(block.durationMin.durationLabel)")
+                                } else {
                                     Text(event.start.label(model.now,model.state.settings.timeFormat))
                                     if event.minutes > 0 { Text("· \(event.minutes.durationLabel)") }
                                 }
@@ -150,13 +158,9 @@ struct EventRow: View {
         }
     }
     func skip() { offset = 0; model.changeOccurrence(event,status:"skipped") }
-    /// "10 AM–11 AM" for blocks; the due time for deadlines (DESIGN Block card: title + time range).
-    var timeRange: String {
-        let format = model.state.settings.timeFormat
-        let start = event.start.localDate
-        guard event.kind != "deadline", event.minutes > 0 else { return Dates.clock(start,format) }
-        return Dates.clock(start,format) + "–" + Dates.clock(start.addingTimeInterval(Double(event.minutes)*60),format)
-    }
+    /// "10 AM–11 AM" for blocks (the whole block, also on the day it continues into); the due time for
+    /// deadlines (DESIGN Block card: title + time range).
+    var timeRange: String { event.timeRange(model.state.settings.timeFormat) }
     @ViewBuilder var actions: some View {
         if let block = event.block { Button("Edit work block") { model.modal = .block(event.taskId,block,event.occurrenceId) } }
         if event.occurrenceId != nil {
@@ -178,8 +182,10 @@ struct Timeline: View {
     /// Hour labels (49) + Daylight Rail; cards start after it.
     private let gutter:CGFloat = 67
     private let railX:CGFloat = 52
+    /// Minute of this day where the event's card starts: a block's own segment for this day when the
+    /// shared plan gives one (a block from the previous evening starts at 00:00 here).
     func startMinute(_ event:PlanEvent) -> Int {
-        let date = event.start.localDate
+        let date = event.segmentStart.map { Date(timeIntervalSince1970:Double($0)/1000) } ?? event.start.localDate
         guard Dates.day(date) == day.date else { return 0 }
         return Calendar.current.component(.hour,from:date)*60 + Calendar.current.component(.minute,from:date)
     }

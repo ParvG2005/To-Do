@@ -125,7 +125,7 @@ struct AssistantSurface: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
     @AppStorage("assistant.orb.hidden") private var hidden = false
-    @AppStorage("assistant.orb.x") private var x = 0.96
+    @AppStorage("assistant.orb.x") private var x = 1.0
     @AppStorage("assistant.orb.y") private var y = 1.0
     @GestureState private var delta = CGSize.zero
     @State private var open = false
@@ -134,10 +134,23 @@ struct AssistantSurface: ViewModifier {
     private var visible: Bool {
         guard model.pro.available, !hidden, !model.selecting, model.modal == nil,
               model.toConfirm.isEmpty, model.blockedAction == nil, !model.reminders.explain else { return false }
+        // Hidden on Private screens: the assistant never reads them, so it would only cover content.
         switch model.path.last {
-        case nil, .folder, .item, .tracker: return true
+        case nil: return true
+        case .folder(let id): return model.state.folder(id)?.isPrivate != true
+        case .item(let id): return model.state.folder(model.state.item(id)?.listId)?.isPrivate != true
+        case .tracker(let id): return model.state.tracking.item(id)?.isPrivate != true
         default: return false
         }
+    }
+    /// Drag end: keep the vertical position but snap to the nearer side edge, then re-apply the
+    /// bounds and avoidance rules. Returns the stored (x, y) fractions.
+    static func snapped(_ point: CGPoint, in size: CGSize, avoiding actions: CGRect? = nil) -> (x: Double, y: Double) {
+        let vertical = max(1, size.height - 80)
+        let side: Double = point.x < size.width / 2 ? 0 : 1
+        let fy = min(1, max(0, (point.y - 40) / vertical))
+        let final = center(x: side, y: fy, in: size, avoiding: actions)
+        return ((final.x - 40) / max(1, size.width - 80), (final.y - 40) / vertical)
     }
     static func center(x: Double, y: Double, in size: CGSize, delta: CGSize = .zero,
                        avoiding actions: CGRect? = nil) -> CGPoint {
@@ -175,22 +188,23 @@ struct AssistantSurface: ViewModifier {
                                 .transition(reduceMotion ? .opacity : .move(edge: .bottom))
                         } else if area.height >= 80, actions?.insetBy(dx: -28, dy: -28).contains(position) != true {
                             AssistantOrb()
-                                .contentShape(Circle())
+                                // The hit area covers the whole orb plus its shadow, so edge taps never reach rows underneath.
+                                .padding(8).contentShape(Circle())
                                 .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
                                     .updating($delta) { value, offset, _ in offset = value.translation }
                                     .onEnded { value in
                                         let offset = value.translation
                                         if hypot(offset.width, offset.height) < 6 { open = true; return }
                                         let point = Self.center(x: x, y: y, in: area, delta: offset, avoiding: actions)
-                                        x = (point.x - 40) / max(1, area.width - 80)
-                                        y = (point.y - 40) / max(1, area.height - 80)
+                                        let snap = Self.snapped(point, in: area, avoiding: actions)
+                                        withAnimation(reduceMotion ? nil : .spring(duration: 0.3)) { x = snap.x; y = snap.y }
                                     })
                                 .accessibilityElement(children: .ignore)
                                 .accessibilityLabel("Ask Daylight")
                                 .accessibilityIdentifier("AssistantOrb")
                                 .accessibilityAddTraits(.isButton)
                                 .accessibilityAction { open = true }
-                                .accessibilityAction(named: "Reset position") { x = 0.96; y = 1.0 }
+                                .accessibilityAction(named: "Reset position") { x = 1.0; y = 1.0 }
                                 .position(position)
                         }
                     }
@@ -345,12 +359,13 @@ private struct AssistantWindow: View {
                     Image(systemName: model.speech.isListening ? "stop.fill" : "mic").frame(width: 44, height: 44)
                 }.foregroundStyle(Color.muted).accessibilityLabel(model.speech.isListening ? "Stop listening" : "Dictate request")
             }
+            let empty = input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             Button { submit(input) } label: {
                 Image(systemName: "arrow.up").font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(.white).frame(width: 36, height: 36)
-                    .background(Color.action, in: Circle()).frame(width: 44, height: 44)
+                    .foregroundStyle(empty ? Color.muted : .white).frame(width: 36, height: 36)
+                    .background(empty ? Color.line : Color.action, in: Circle()).frame(width: 44, height: 44)
             }
-            .disabled(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            .disabled(empty)
             .accessibilityLabel("Send request")
         }.padding(2).background(Color.tray, in: Capsule()).font(.type(.bodyMd))
             .focused($focused)

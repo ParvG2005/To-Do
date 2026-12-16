@@ -44,7 +44,8 @@ final class DaylightUITests: XCTestCase {
         }
         XCTAssertTrue(orb.waitForExistence(timeout: 15))
         XCTAssertFalse(orb.frame.intersects(app.buttons["FirstCapture"].frame))
-        XCTAssertFalse(orb.frame.intersects(app.buttons["Start from a template"].frame))
+        // A fresh library has no templates, so the template shortcut is hidden on first launch.
+        XCTAssertFalse(app.buttons["Start from a template"].exists)
         XCTAssertFalse(orb.frame.intersects(app.buttons["Capture"].frame))
         screen("Assistant orb")
         ask("Add Buy printer ink, add Return library books and add Pick up dry cleaning")
@@ -272,7 +273,7 @@ final class DaylightUITests: XCTestCase {
         tap(field)
         field.typeText(title)
         if tags != nil || prerequisite != nil {
-            tap(app.buttons["Details"])
+            tap(app.buttons["Details"], until: app.textFields["Tags, separated by commas"].exists)
             if let prerequisite {
                 let box = app.textViews["Prerequisites, one title per line"].exists
                     ? app.textViews["Prerequisites, one title per line"] : app.textFields["Prerequisites, one title per line"]
@@ -285,8 +286,24 @@ final class DaylightUITests: XCTestCase {
                 box.typeText(tags)
             }
         }
-        tap(app.buttons["Add"])
+        tap(app.buttons["Add"], until: !field.exists)
         XCTAssertTrue(field.waitForNonExistence(timeout: 6), "Capture sheet should close after Add")
+    }
+
+    /// `typeText` reaches the simulator as hardware-keyboard input, so the software keyboard hides and
+    /// whatever it pushed up moves back (the capture sheet drops to its short detent, an alert re-centres).
+    /// The accessibility frames keep the keyboard-up layout until the next touch, so that touch misses and
+    /// only brings the keyboard back. Tap again (by then the frames are current) until it takes effect.
+    @MainActor
+    private func tap(_ element: XCUIElement, until done: @autoclosure () -> Bool,
+                     file: StaticString = #filePath, line: UInt = #line) {
+        for _ in 0..<3 {
+            if done() { return }
+            if element.exists { element.tap() } else { tap(element, file: file, line: line) }
+            let deadline = Date().addingTimeInterval(3)
+            while !done() && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.2)) }
+        }
+        XCTAssertTrue(done(), "Tapping \(element) had no effect", file: file, line: line)
     }
 
     @MainActor
@@ -304,7 +321,7 @@ final class DaylightUITests: XCTestCase {
         let name = app.alerts.textFields.firstMatch
         tap(name)
         name.clearAndType("chores")
-        tap(app.alerts.buttons["Rename"])
+        tap(app.alerts.buttons["Rename"], until: !app.alerts.firstMatch.exists)
         XCTAssertTrue(app.staticTexts["chores"].waitForExistence(timeout: 6))
         XCTAssertFalse(app.staticTexts["errands"].exists)
 

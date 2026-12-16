@@ -201,7 +201,9 @@ private val tabs=listOf("today","inbox","lists","plan","track")
                     composable("today"){ Route(model,"today") }
                     composable("page/{page}") { Route(model,it.arguments?.getString("page").orEmpty()) }
                 }
-                if ((root || current.startsWith("list/")) && model.modal == null && model.error == null &&
+                // Hidden on Private lists: the assistant never reads them, and the orb would only cover their rows.
+                val privateList = current.startsWith("list/") && model.folder(current.substringAfter('/'))?.isPrivate == true
+                if ((root || current.startsWith("list/") && !privateList) && model.modal == null && model.error == null &&
                     model.confirmation == null && model.selection.isEmpty() && model.pro.assistantEnabled && !model.pro.hideOrb) {
                     AssistantOrb(model)
                 }

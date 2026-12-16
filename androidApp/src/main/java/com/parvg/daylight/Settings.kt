@@ -490,7 +490,9 @@ private fun Planner.recentlyDeleted():List<DeletedItem> {
     val templates=model.state.templates.sortedByDescending {it.lastUsedAt}
     var rename by remember { mutableStateOf<TemplateSummary?>(null) }
     var using by remember { mutableStateOf<TemplateSummary?>(null) }
-    if(templates.isEmpty()) TrackBox {TrackLine("No templates yet","Open a task’s menu to save it and its steps as a template.")}
+    if(templates.isEmpty()) TrackBox {TrackLine("No templates yet","Open a task’s menu to save it and its steps as a template.") {
+        TextButton({model.open("lists")}) {Text("Go to Lists")}
+    }}
     templates.forEach { item ->
         TrackBox {
             TrackLine(item.name,listOf("${item.count} "+if(item.count==1) "task" else "tasks").plus(item.sections).joinToString(" · "),
@@ -628,7 +630,7 @@ private fun Planner.recentlyDeleted():List<DeletedItem> {
                 }
             }
         }
-        RuleEditor(p.repeatRule) {p=p.copy(repeatRule=it)}
+        RuleEditor(p.repeatRule,model) {p=p.copy(repeatRule=it)}
     }
     TrackSection("Alerts")
     TrackBox {

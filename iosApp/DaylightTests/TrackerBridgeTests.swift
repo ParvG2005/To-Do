@@ -204,4 +204,93 @@ struct TrackerBridgeTests {
             #expect(model.state.tracking.logs(saved.id).first?.sourceId == first.occurrenceId + "/" + first.alertId)
         }
     }
+
+    @Test func quickIncrementIsOnlyOfferedForSmallCounts() {
+        #expect(Tracker.quickIncrement(quick: true, goalTarget: 9))
+        #expect(Tracker.quickIncrement(quick: true, goalTarget: nil))
+        #expect(Tracker.quickIncrement(quick: true, goalTarget: 99))
+        #expect(!Tracker.quickIncrement(quick: true, goalTarget: 100))
+        #expect(!Tracker.quickIncrement(quick: true, goalTarget: 8000))
+        #expect(!Tracker.quickIncrement(quick: false, goalTarget: 5))
+    }
+
+    @Test func largeCountGoalOpensTheLogSheetInsteadOfAddingOne() throws {
+        try withPlanner { model in
+            var steps = try starter("water", model)
+            steps.name = "Steps"
+            steps.goal?.target = 8000
+            let saved = try create(steps, model)
+            #expect(saved.quick)
+            #expect(!saved.quickIncrement)
+            model.trackLog(saved, quick: true)
+            #expect(model.state.tracking.logs(saved.id).isEmpty)
+            guard case .trackLog = model.modal else { Issue.record("Expected the log sheet"); return }
+            model.modal = nil
+
+            let water = try create(try starter("water", model), model)
+            #expect(water.quickIncrement)
+            model.trackLog(water, quick: true)
+            #expect(model.state.tracking.logs(water.id).count == 1)
+        }
+    }
+
+    @Test func ringLabelsUseCompactDurations() {
+        let duration = TrackField(name: "Duration", type: "duration", unit: "min", displayUnit: "min")
+        #expect(Tracker.ringLabel(348, field: duration) == "5h48")
+        #expect(Tracker.ringLabel(378, field: duration) == "6h18")
+        #expect(Tracker.ringLabel(365, field: duration) == "6h05")
+        #expect(Tracker.ringLabel(420, field: duration) == "7h")
+        #expect(Tracker.ringLabel(45, field: duration) == "45m")
+        let water = TrackField(name: "Amount", type: "number", unit: "ml", displayUnit: "ml")
+        #expect(Tracker.ringLabel(250, field: water) == "250")
+        #expect(Tracker.ringLabel(3, field: nil) == "3")
+    }
+
+    @Test func weekDotsSeparateLoggedFromGoalMet() {
+        let daily = TrackGoal(period: "day", target: 9)
+        #expect(TrackDayMark.day(total: 9, logged: true, goal: daily, ended: false) == .met)
+        #expect(TrackDayMark.day(total: 3, logged: true, goal: daily, ended: true) == .logged)
+        #expect(TrackDayMark.day(total: 0, logged: false, goal: daily, ended: true) == .empty)
+        let limit = TrackGoal(period: "day", target: 2, atMost: true)
+        #expect(TrackDayMark.day(total: 1, logged: true, goal: limit, ended: false) == .logged)
+        #expect(TrackDayMark.day(total: 1, logged: true, goal: limit, ended: true) == .met)
+        #expect(TrackDayMark.day(total: 3, logged: true, goal: limit, ended: true) == .logged)
+    }
+
+    @Test func weekDotsPreferTheSharedWeekField() throws {
+        let tracker = Tracker(id: "w", name: "Water", fields: [], starterKind: "water", icon: "drop", color: "blue", isPrivate: false,
+                              checkIn: "auto", goal: TrackGoal(period: "day", target: 9), repeatRule: nil, alerts: [],
+                              healthRead: false, healthWrite: false, archived: false, order: 0, deletedAt: nil)
+        func progress(_ week: String) throws -> TrackProgress {
+            let json = #"{"trackerId":"w","due":true,"todayCount":0,"total":0,"met":false,"streak":0,"best":0,"missed":0,"completed":0,"doses":[],"scheduled":0,"taken":0"# + week + "}"
+            return try JSONDecoder().decode(TrackProgress.self, from: Data(json.utf8))
+        }
+        let days = ["2026-12-14", "2026-12-15", "2026-12-16", "2026-12-17"]
+        let week = #","week":[{"day":"2026-12-14","logged":true,"met":true,"excused":false},{"day":"2026-12-15","logged":true,"met":false,"excused":false},{"day":"2026-12-16","logged":false,"met":null,"excused":true},{"day":"2026-12-17","logged":false,"met":false,"excused":false}]"#
+        let book = TrackData(trackers: [tracker], progress: [try progress(week)])
+        #expect(book.weekMarks(tracker, days: days, today: "2026-12-17") == [.met, .logged, .excused, .empty])
+        // Weekly goals send met = null: a logged day is a ring, not a filled dot.
+        let weekly = #","week":[{"day":"2026-12-14","logged":true,"met":null,"excused":false}]"#
+        #expect(TrackData(trackers: [tracker], progress: [try progress(weekly)]).weekMarks(tracker, days: ["2026-12-14"], today: "2026-12-17") == [.logged])
+        // Older payloads without the field fall back to the local computation (no entries → grey).
+        let legacy = TrackData(trackers: [tracker], progress: [try progress("")])
+        #expect(legacy.stats("w")?.week == nil)
+        #expect(legacy.weekMarks(tracker, days: days, today: "2026-12-17") == [.empty, .empty, .empty, .empty])
+    }
+
+    @Test func lockedTrackersAreNumberedWithoutRevealingNames() {
+        func locked(_ id: String, order: Int) -> Tracker {
+            Tracker(id: id, name: "Private", fields: [], starterKind: nil, icon: "lock", color: "slate", isPrivate: true,
+                    checkIn: "auto", goal: nil, repeatRule: nil, alerts: [], healthRead: false, healthWrite: false,
+                    archived: false, order: order, deletedAt: nil)
+        }
+        var open = locked("open", order: 0)
+        open.name = "Walking"
+        open.isPrivate = false
+        let book = TrackData(trackers: [open, locked("a", order: 1), locked("b", order: 2)])
+        #expect(book.displayName(book.trackers[0]) == "Walking")
+        #expect(book.displayName(book.trackers[1]) == "Private 1")
+        #expect(book.displayName(book.trackers[2]) == "Private 2")
+        #expect(TrackData(trackers: [locked("a", order: 0)]).displayName(locked("a", order: 0)) == "Private")
+    }
 }

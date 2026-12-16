@@ -80,6 +80,24 @@ struct Tracker: Codable, Identifiable {
         return required.count == 1 && ["yesNo","count"].contains(required[0].type)
     }
     var targetField: TrackField? { fields.first { $0.id == goal?.fieldId } }
+    /// One-tap "+1" only makes sense for small counts (glasses of water, yes/no).
+    /// Large daily goals such as 8,000 steps open the log sheet instead.
+    static func quickIncrement(quick:Bool, goalTarget:Double?) -> Bool {
+        quick && (goalTarget ?? 0) < 100
+    }
+    var quickIncrement: Bool { Self.quickIncrement(quick:quick,goalTarget:goal?.target) }
+    /// Compact text for the small progress ring: durations as "5h48", large numbers as "8.2K".
+    static func ringLabel(_ total:Double, field:TrackField?) -> String {
+        if let field, field.type == "duration" || field.formula == "elapsed" {
+            let minutes = max(0,Int(total.rounded()))
+            if minutes < 60 { return "\(minutes)m" }
+            let rest = minutes % 60
+            return "\(minutes/60)h" + (rest == 0 ? "" : String(format:"%02d",rest))
+        }
+        let shown = field?.convert(total) ?? total
+        if abs(shown) >= 1000 { return shown.formatted(.number.notation(.compactName).precision(.fractionLength(0...1))) }
+        return shown.formatted(.number.precision(.fractionLength(0...1)))
+    }
     func amount(_ n:Double) -> String { targetField?.formatted(n) ?? n.formatted(.number.precision(.fractionLength(0...2))) }
     func summary(_ values:[TrackValue]) -> String {
         fields.compactMap { f -> String? in
@@ -90,6 +108,26 @@ struct Tracker: Codable, Identifiable {
             if let number = Double(v.value), f.type != "text" { return (f.displayUnit.isEmpty ? f.name + " " : "") + f.formatted(number) }
             return v.value
         }.joined(separator:" · ")
+    }
+}
+/// A day in the "This week" strip: nothing logged, logged without meeting the goal, or goal met.
+enum TrackDayMark: Equatable {
+    case empty, excused, logged, met
+    var spoken: String {
+        switch self {
+        case .empty: return "nothing logged"
+        case .excused: return "excused"
+        case .logged: return "logged, goal not met"
+        case .met: return "goal met"
+        }
+    }
+    /// Mirrors the shared GoalHistory rules: a day sums the goal field (or counts entries);
+    /// an "at most" goal is only met once the day has ended.
+    static func day(total:Double, logged:Bool, goal:TrackGoal?, ended:Bool) -> TrackDayMark {
+        guard logged else { return .empty }
+        guard let goal else { return .logged }
+        let met = goal.atMost ? ended && total <= goal.target : total >= goal.target
+        return met ? .met : .logged
     }
 }
 struct TrackProgress: Decodable, Identifiable {
@@ -110,6 +148,10 @@ struct TrackProgress: Decodable, Identifiable {
     let cycle:Cycle?
     let doses:[Dose]
     let scheduled,taken:Int
+    /// Seven days from the configured first weekday. `met` is nil when the goal isn't daily;
+    /// locked Private trackers get an empty list. Optional so older payloads still decode.
+    struct WeekDay: Decodable { let day:String; let logged:Bool; let met:Bool?; let excused:Bool? }
+    let week:[WeekDay]?
 }
 struct TrackExcuse: Decodable, Identifiable {
     let id,start,end,note:String
@@ -122,6 +164,36 @@ struct TrackData: Decodable {
     func item(_ id:String) -> Tracker? { trackers.first { $0.id == id } }
     func stats(_ id:String) -> TrackProgress? { progress.first { $0.trackerId == id } }
     func logs(_ id:String) -> [TrackEntry] { entries.filter { $0.trackerId == id && $0.deletedAt == nil }.sorted { $0.at > $1.at } }
+    /// Locked trackers are redacted to the same name; number them in display order so they can be told apart.
+    func displayName(_ t:Tracker) -> String {
+        guard t.locked else { return t.name }
+        let locked = active.filter(\.locked)
+        guard locked.count > 1, let index = locked.firstIndex(where:{ $0.id == t.id }) else { return t.name }
+        return t.name + " " + String(index + 1)
+    }
+    /// Day marks for `days` (yyyy-MM-dd). Daily goals are judged per day; longer periods use the
+    /// current period's result, so a logged day only fills once the period's goal is met.
+    func weekMarks(_ t:Tracker, days:[String], today:String) -> [TrackDayMark] {
+        let shared = Dictionary((stats(t.id)?.week ?? []).map { ($0.day,$0) },uniquingKeysWith:{ a,_ in a })
+        let grouped = Dictionary(grouping:logs(t.id),by:\.day)
+        let periodMet = stats(t.id)?.met == true
+        let breaks = excuses.filter { $0.trackerId == nil || $0.trackerId == t.id }
+        return days.map { day in
+            // Prefer the shared core's per-day result; compute locally only for older payloads.
+            if let item = shared[day] {
+                if item.met == true { return .met }
+                if item.logged { return .logged }
+                return item.excused == true ? .excused : .empty
+            }
+            let items = grouped[day] ?? []
+            if items.isEmpty && breaks.contains(where:{ $0.start <= day && $0.end >= day }) { return .excused }
+            guard let goal = t.goal, goal.period == "day" else {
+                return items.isEmpty ? .empty : (periodMet ? .met : .logged)
+            }
+            let total = goal.fieldId.map { id in items.reduce(0) { $0 + (Double($1.value(id) ?? "") ?? 0) } } ?? Double(items.count)
+            return TrackDayMark.day(total:total,logged:!items.isEmpty,goal:goal,ended:day < today)
+        }
+    }
 }
 struct LogContext {
     var tracker:Tracker
@@ -150,7 +222,7 @@ extension Planner {
     }
     func trackLog(_ t:Tracker, quick:Bool = false) {
         if t.locked { Task { if await unlock(), let item = state.tracking.item(t.id) { trackLog(item) } } }
-        else if quick && t.quick { send("logEntry",["trackerId":t.id,"quick":true],toast:"Entry logged") }
+        else if quick && t.quickIncrement { send("logEntry",["trackerId":t.id,"quick":true],toast:"Entry logged") }
         else { modal = .trackLog(LogContext(tracker:t)) }
     }
 }

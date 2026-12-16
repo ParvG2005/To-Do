@@ -3,6 +3,7 @@ package com.parvg.daylight
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import android.app.UiModeManager
 import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.test.platform.app.InstrumentationRegistry
@@ -14,11 +15,24 @@ import androidx.lifecycle.viewModelScope
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.ExternalResource
+import org.junit.rules.RuleChain
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class AssistantFlowTest {
-    @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
+    val ui = createAndroidComposeRule<ComponentActivity>()
+
+    // AppShell's SyncAppearance applies the store's appearance as the app-wide night mode. The fresh
+    // test store says "system", but an earlier test (PlannerFlowTest's theme pass) or real use can leave
+    // Light or Dark applied. Switching it then recreates this bare host activity, which drops the content
+    // ui.setContent installed, so apply the same mode before the activity launches.
+    @get:Rule val rules: RuleChain = RuleChain.outerRule(object : ExternalResource() {
+        override fun before() {
+            InstrumentationRegistry.getInstrumentation().targetContext.getSystemService(UiModeManager::class.java)
+                .setApplicationNightMode(UiModeManager.MODE_NIGHT_AUTO)
+        }
+    }).around(ui)
 
     private fun capture(name: String) {
         if (InstrumentationRegistry.getArguments().getString("screenshots") != "true") return
@@ -35,6 +49,7 @@ class AssistantFlowTest {
     @Test fun previewDoesNotWriteUntilConfirmAndUndoRevertsTheBatch() {
         val app = ui.activity.application
         val m = ui.runOnUiThread { Planner(app, openTestStore(app, Environment())) }
+        assertEquals("system", m.state.settings.appearance) // matches MODE_NIGHT_AUTO applied above
         val appearance = InstrumentationRegistry.getArguments().getString("appearance", "light")
         ui.setContent { DaylightTheme(appearance) { AppShell(m) } }
         val first = "Pack ribbons"
@@ -63,14 +78,16 @@ class AssistantFlowTest {
             ui.waitUntil(10_000) { m.route == "today" }
             capture("orb")
             val orb = ui.onNodeWithTag("assistant-orb").fetchSemanticsNode().boundsInRoot
-            for (action in listOf("Capture your first task", "Start from template", "Capture…")) {
+            for (action in listOf("Capture your first task", "Capture…")) {
                 assertFalse(orb.overlaps(ui.onNodeWithText(action).fetchSemanticsNode().boundsInRoot))
             }
             ui.onNodeWithTag("assistant-orb").performClick()
             fun submit(request: String) {
                 ui.onNodeWithTag("assistant-request").performTextReplacement(request)
+                ui.awaitKeyboardSettled("assistant-window") // the keyboard rises for the focused field
                 ui.onNodeWithContentDescription("Send request").performClick()
                 ui.waitUntil(10_000) { m.assistant.pending != null && !m.assistant.busy }
+                ui.awaitKeyboardSettled("assistant-window") // and falls again once the request is sent
             }
             submit("Add $first and add $second")
             ui.onNodeWithText("Confirm 2 changes").assertExists()

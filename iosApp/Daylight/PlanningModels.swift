@@ -62,20 +62,60 @@ struct PlanEvent: Decodable, Identifiable {
     let status: String
     /// Locked Private work: taskId is "private"; draw untitled, never open detail (Kotlin always encodes this key).
     var locked = false
+    /// Timed blocks only: this day's part of the block, epoch ms [start, end). `start`/`block` keep the whole block,
+    /// so a block crossing midnight appears on both days with its full time range.
+    var segmentStart: Int64?
+    var segmentEnd: Int64?
     var id: String { [taskId,occurrenceId ?? "",kind,block?.id ?? "",start.date,start.time ?? "",locked ? "\(minutes)/\(block?.durationMin ?? 0)" : ""].joined(separator:"/") }
 }
 struct PlanDay: Decodable, Identifiable {
     let date: String
     let minutes, capacity, recurringMinutes, commitments, deadlines, completed, privateCount: Int
     let events: [PlanEvent]
+    /// Shared definition of "due": every deadline (timed or not) plus date-only occurrences. Optional for older cores.
+    var due: Int?
+    /// Shared flag: capacity for this weekday is exactly 0.
+    var closed: Bool?
     var id: String { date }
-    var load: String { minutes > capacity ? "Over by " + (minutes-capacity).durationLabel : minutes.durationLabel }
+    /// A capacity of 0 marks a closed day (DESIGN capacity): work placed on it is noted, not flagged as overload.
+    var isClosed: Bool { closed ?? (capacity == 0) }
+    var over: Bool { !isClosed && minutes > capacity }
+    var load: String {
+        if isClosed { return minutes > 0 ? "Closed · " + minutes.durationLabel : "Closed" }
+        return over ? "Over by " + (minutes-capacity).durationLabel : minutes.durationLabel
+    }
 }
 struct PlanReport: Decodable {
     var days = [PlanDay]()
     var minutes = 0, capacity = 0, recurringMinutes = 0, commitments = 0, deadlines = 0, completed = 0, taskCount = 0
     var unscheduled = [String]()
     var overdue = [PlanEvent]()
+    var due: Int?
+}
+extension PlanEvent {
+    /// End of the whole timed block (start + duration), when this event is a timed work block.
+    var blockEnd: Date? {
+        guard kind == "block", let block, block.time != nil else { return nil }
+        return start.localDate.addingTimeInterval(Double(block.durationMin)*60)
+    }
+    /// This day's part starts on a later day than the block itself (it continues past midnight).
+    func continues(calendar:Calendar = .current) -> Bool {
+        guard let segmentStart else { return false }
+        let segment = Date(timeIntervalSince1970:Double(segmentStart)/1000)
+        return !calendar.isDate(segment,inSameDayAs:start.localDate)
+    }
+    /// The block's own time range, never the day's slice: "22:30–01:30", with "↳ Tue" in front on the
+    /// day it continues into. Deadlines show their due time.
+    func timeRange(_ format:String, calendar:Calendar = .current) -> String {
+        let from = start.localDate
+        guard kind != "deadline" else { return Dates.clock(from,format) }
+        if let end = blockEnd {
+            let range = Dates.clock(from,format) + "–" + Dates.clock(end,format)
+            return continues(calendar:calendar) ? "↳ " + from.label("EEE") + " " + range : range
+        }
+        guard minutes > 0 else { return Dates.clock(from,format) }
+        return Dates.clock(from,format) + "–" + Dates.clock(from.addingTimeInterval(Double(minutes)*60),format)
+    }
 }
 extension Int {
     var durationLabel: String {

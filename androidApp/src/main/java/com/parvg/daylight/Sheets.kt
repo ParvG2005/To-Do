@@ -52,7 +52,7 @@ import kotlinx.coroutines.withContext
     ModalBottomSheet(onDismissRequest={if(requestClose())model.dismiss()},sheetState=state,
         sheetMaxWidth=600.dp,containerColor=colors.surface,contentColor=colors.onSurface,
         shape=RoundedCornerShape(topStart=12.dp,topEnd=12.dp)){
-        Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(start=20.dp,end=20.dp,bottom=22.dp),
+        Column(Modifier.fillMaxWidth().imePadding().testTag("sheet-content").verticalScroll(rememberScrollState()).padding(start=20.dp,end=20.dp,bottom=22.dp),
             verticalArrangement=Arrangement.spacedBy(10.dp)) {
             when {
                 capture -> CaptureForm(model,kind,task,title,{title=it}){if(requestClose())model.dismiss()}
@@ -215,7 +215,7 @@ private fun titleAtEnd(text:String)=TextFieldValue(text, TextRange(text.length))
             }}
         }
         "Priority"->Strip {listOf("none","low","medium","high").forEach{p->Chip(p.replaceFirstChar{it.uppercase()},priority==p){priority=p;menu=""}}}
-        "Repeat"->RuleDialog(manualRule?:parsed.repeatRule?:preset?.repeatRule,{menu=""}){r->
+        "Repeat"->RuleDialog(manualRule?:parsed.repeatRule?:preset?.repeatRule,{menu=""},model){r->
             removeRule=r==null;ruleText=r?.let{codec.encodeToString(RepeatRule.serializer(),it)};menu=""
         }
         "Alert"->Strip {

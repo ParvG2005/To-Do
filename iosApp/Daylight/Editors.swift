@@ -39,7 +39,7 @@ struct DeadlineControls: View {
             }))
             if current.time != nil {
                 DatePicker("Time",selection:Binding(get:{ current.localDate },set:{ due = Dates.due($0,timed:true) }),displayedComponents:.hourAndMinute)
-                    .environment(\.locale,model.state.settings.timeFormat == "system" ? .current : Locale(identifier:model.state.settings.timeFormat == "24" ? "en_GB":"en_US"))
+                    .clockFormat(model.state.settings.timeFormat)
             }
         }
     }
@@ -83,16 +83,24 @@ struct CaptureSheet: View {
     @State private var previousList: String?
     @State private var manualPlan = false
     @State private var parsed = CaptureResult(title:"",deadline:nil,suggestions:[])
+    /// The title and list `parsed` was computed for. Parsing runs in the shared core on the main thread
+    /// (parser, saved-preset query, suggestion ranking), so it is coalesced while typing instead of
+    /// blocking every keystroke; save and apply re-parse synchronously when it is stale.
+    @State private var parsedInput = ParseInput(text:"",list:nil)
+    struct ParseInput: Equatable { var text: String; var list: String? }
     @State private var detent = PresentationDetent.height(320)
     let parent: String?
     let mic: Bool
     init(list:String?,parent:String?,mic:Bool) {
         _list = State(initialValue:list)
+        _parsedInput = State(initialValue:ParseInput(text:"",list:list))
         self.parent = parent
         self.mic = mic
     }
     var due: Due? { ignoreDate ? manual : parsed.deadline ?? manual }
     var actualTitle: String { ignoreDate && !manualPlan && parsed.block == nil && parsed.repeatRule == nil ? title.clean : parsed.title.clean }
+    /// While a parse is pending, the raw text decides; save() re-parses before it reads the title.
+    var canAdd: Bool { parsedInput.text == title ? !actualTitle.isEmpty : !title.clean.isEmpty }
     var planBlock:WorkBlock? { manualPlan ? block : parsed.block }
     var planRule:RepeatRule? { manualPlan ? rule : parsed.repeatRule }
     func editPlan() { if !manualPlan { block = parsed.block; rule = parsed.repeatRule; manualPlan = true } }
@@ -103,9 +111,9 @@ struct CaptureSheet: View {
                 Spacer()
                 Text(parent == nil ? "New task" : "New step").font(.bodyText(18,bold:true))
                 Spacer()
-                Button("Add") { save() }.disabled(actualTitle.isEmpty || submitting)
+                Button("Add") { save() }.disabled(!canAdd || submitting)
                     .foregroundStyle(.white).padding(.horizontal,17).frame(minHeight:40)
-                    .background(Color.action.opacity(actualTitle.isEmpty ? 0.5 : 1),in:Capsule())
+                    .background(Color.action.opacity(canAdd ? 1 : 0.5),in:Capsule())
             }
             ScrollView {
                 VStack(alignment:.leading,spacing:14) {
@@ -113,7 +121,6 @@ struct CaptureSheet: View {
                         TextField("What needs doing?",text:$title,axis:.vertical).lineLimit(1...4).font(.bodyText(19))
                             .focused($focused).accessibilityIdentifier("TaskTitle")
                             .onChange(of:title) {
-                                parsed = model.parse(title,list:list)
                                 if !matched { customAlerts = nil }
                                 if !matched && manual == nil { ignoreDate = false }
                             }
@@ -194,7 +201,11 @@ struct CaptureSheet: View {
                 focused = false
             }
         }
-        .onChange(of:list) { parsed = model.parse(title,list:list) }
+        .task(id:ParseInput(text:title,list:list)) {
+            guard ParseInput(text:title,list:list) != parsedInput else { return }
+            try? await Task.sleep(for:.milliseconds(90))
+            if !Task.isCancelled { reparse() }
+        }
         .onDisappear { model.speech.stop() }
         .sheet(isPresented:$showingRepeat) {
             RepeatEditor(title:actualTitle,initial:rule,anchor:planBlock?.start.localDate ?? due?.localDate ?? model.now) { value in rule = value; return true }
@@ -227,6 +238,13 @@ struct CaptureSheet: View {
             Text("Tap to fill every field. You can still edit before adding.").font(.bodyText(13)).foregroundStyle(Color.muted)
         }
     }
+    /// Brings `parsed` up to date with the current title and list.
+    func reparse() {
+        let input = ParseInput(text:title,list:list)
+        guard input != parsedInput else { return }
+        parsed = model.parse(title,list:list)
+        parsedInput = input
+    }
     func expand() {
         focused = false
         detent = .large
@@ -238,6 +256,7 @@ struct CaptureSheet: View {
         Task { await model.speech.start { text in title = prefix.isEmpty ? text : prefix + " " + text } }
     }
     func apply(_ preset: Suggestion) {
+        reparse()
         previousTitle = title; previousList = list
         matched = true
         suggestionId = preset.id
@@ -262,6 +281,7 @@ struct CaptureSheet: View {
     }
     func save() {
         // The sheet stays tappable during its dismissal transition.
+        reparse()
         guard !submitting, !actualTitle.isEmpty else { return }
         submitting = true
         var fields: [String:Any] = ["title":actualTitle,"tags":tags.wordsByComma,"priority":priority,"steps":steps.nonemptyLines,"notes":notes.clean,"links":links.nonemptyLines]

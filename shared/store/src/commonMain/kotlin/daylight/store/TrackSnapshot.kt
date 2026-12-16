@@ -66,7 +66,7 @@ internal fun State.trackerDeliveries(now: Instant, zone: TimeZone, systemFirstWe
                 if (fire < cutoff - DAY) continue
                 if (reached != null && occ.start.localDate(zone) in reached.start..reached.end) continue
                 series.add(Delivery(t.id, occ.id, alert.id, fire, if (t.isPrivate) "Daylight reminder" else t.name, t.isPrivate,
-                    if (t.quickField != null && !t.isPrivate) "quickLog" else "log", silent = preferences.alertDefaults.isQuiet(fire, zone)))
+                    if (t.oneTapLog && !t.isPrivate) "quickLog" else "log", silent = preferences.alertDefaults.isQuiet(fire, zone)))
             }
         }
         output += series.filter { it.fireAt <= cutoff }

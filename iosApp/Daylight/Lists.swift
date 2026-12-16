@@ -9,6 +9,11 @@ extension LibraryState {
     }
 }
 
+extension Array where Element == Item {
+    /// Open tasks first, completed ones grouped after them; each group keeps its manual order.
+    var openFirst: [Item] { filter { !$0.done } + filter(\.done) }
+}
+
 struct FoldersScreen: View {
     @Environment(Planner.self) var model
     var body: some View {
@@ -155,7 +160,7 @@ struct FolderContent: View {
     var folder: TaskFolder
     @State private var ready = false
     var body: some View {
-        let roots = model.state.roots(folder.id)
+        let roots = model.state.roots(folder.id).openFirst
         let count = roots.reduce(0) { $0 + $1.total }
         let done = roots.reduce(0) { $0 + $1.completed }
         ScrollView {
@@ -205,18 +210,27 @@ struct FolderContent: View {
     }
 }
 struct Branch: View {
+    static let chevron: CGFloat = 36
+    /// Leading inset for a nesting depth; strictly increasing up to six levels.
+    static func indent(_ depth: Int) -> CGFloat { CGFloat(min(depth,6)) * 18 }
     @Environment(Planner.self) var model
     let item: Item
     let depth: Int
+    /// False only for a flat list (no row has steps): then no chevron column is needed at all.
+    var outline = true
     @State private var expanded = true
     @State private var target = false
     var body: some View {
-        let children = model.state.children(item.id)
+        let children = model.state.children(item.id).openFirst
         VStack(spacing:0) {
             HStack(spacing:0) {
-                if !children.isEmpty {
-                    Button { expanded.toggle() } label: { Image(systemName:expanded ? "chevron.down":"chevron.right").font(.caption).frame(width:38,height:44) }
-                        .accessibilityLabel(expanded ? "Collapse":"Expand")
+                // The chevron column is always reserved, so a row's text indent depends only on its depth:
+                // a child never sits left of a parent that happens to have a disclosure chevron.
+                Group {
+                    if !children.isEmpty {
+                        Button { expanded.toggle() } label: { Image(systemName:expanded ? "chevron.down":"chevron.right").font(.caption).frame(width:Self.chevron,height:44) }
+                            .accessibilityLabel(expanded ? "Collapse":"Expand")
+                    } else if outline { Color.clear.frame(width:Self.chevron,height:1).accessibilityHidden(true) }
                 }
                 TaskLine(item:item)
                 if !model.isArchived && !model.selecting {
@@ -224,13 +238,13 @@ struct Branch: View {
                         .frame(width:36,height:44).draggable(item.id).accessibilityLabel("Move \(item.title)")
                 }
             }
-            .padding(.leading,CGFloat(min(depth,4))*12)
+            .padding(.leading,Self.indent(depth))
             .background(target ? Color.wash : Color.clear)
             .dropDestination(for:String.self) { values, location in
                 guard !model.isArchived, let id = values.first, id != item.id, let source = model.state.item(id) else { return false }
                 var fields: [String:Any] = ["ids":[id]]
                 fields["listId"] = item.listId
-                if location.x > 92 && location.y > 13 && location.y < 45 {
+                if location.x > Self.indent(depth) + (outline ? Self.chevron : 0) + 50 && location.y > 13 && location.y < 45 {
                     fields["parentId"] = item.id
                     expanded = true
                 } else {

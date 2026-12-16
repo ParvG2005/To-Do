@@ -95,4 +95,94 @@ class PlanningTest {
             assertEquals(2160, result.minutes)
         }
     }
+
+    // Walkthrough #22: days are half-open, so a block ending exactly at midnight never reaches the next day.
+    @Test fun blockEndingAtMidnightStaysOnItsDay() {
+        val zone = env.zone()
+        val bake = WorkBlock("a", day.toString(), "22:30", durationMin = 90).resolved(zone)
+        val task = Task("one", "Morning bake", blocks = listOf(bake))
+        val engine = PlanningEngine(mapOf(task.id to task), emptyMap(), emptyList(), emptyMap(), env, Preferences())
+        val plan = engine.plan(day, day.shift(1), null, null, true)
+        val event = plan.days[0].events.single()
+        assertEquals(90, event.minutes)
+        assertEquals(bake.epochMillis, event.segmentStart)
+        assertEquals(day.shift(1).atStartOfDayIn(zone).toEpochMilliseconds(), event.segmentEnd)
+        assertTrue(plan.days[1].events.isEmpty())
+        assertEquals(0, plan.days[1].minutes)
+        assertTrue(engine.plan(day.shift(1), day.shift(1), null, null, true).days.single().events.isEmpty())
+    }
+
+    // A block that genuinely crosses midnight is split: each day gets its own segment and minutes.
+    @Test fun blockCrossingMidnightSplitsIntoSegments() {
+        val zone = env.zone()
+        val late = WorkBlock("a", day.toString(), "23:00", durationMin = 120).resolved(zone)
+        val task = Task("one", "Night shift", blocks = listOf(late))
+        val engine = PlanningEngine(mapOf(task.id to task), emptyMap(), emptyList(), emptyMap(), env, Preferences())
+        val plan = engine.plan(day, day.shift(1), null, null, true)
+        val midnight = day.shift(1).atStartOfDayIn(zone).toEpochMilliseconds()
+        val (first, second) = plan.days.map { it.events.single() }
+        assertEquals(listOf(60, 60), listOf(first.minutes, second.minutes))
+        assertEquals(late.epochMillis to midnight, first.segmentStart to first.segmentEnd)
+        assertEquals(midnight to midnight + 3600000, second.segmentStart to second.segmentEnd)
+        // The event keeps the whole block, so a label can say 23:00–01:00 on both days.
+        assertEquals(late, second.block)
+        assertEquals(late.start(), second.start)
+        // A block from another zone (Sydney 04:00 = 22:30 IST the evening before) is split in the viewer's zone.
+        val sydney = WorkBlock("b", day.shift(1).toString(), "04:00", zone = "Australia/Sydney", durationMin = 180).resolved(zone)
+        val bake = Task("two", "Morning bake", blocks = listOf(sydney))
+        val other = PlanningEngine(mapOf(bake.id to bake), emptyMap(), emptyList(), emptyMap(), env, Preferences())
+            .plan(day, day.shift(1), null, null, true)
+        assertEquals(listOf(90, 90), other.days.map { it.minutes })
+        assertEquals("22:30", Instant.fromEpochMilliseconds(other.days[0].events.single().segmentStart!!).toLocalDateTime(zone).time.toString())
+        // All-day blocks have no segment.
+        val allDay = Task("three", "Holiday", blocks = listOf(WorkBlock("c", day.toString(), days = 2)))
+        val days = PlanningEngine(mapOf(allDay.id to allDay), emptyMap(), emptyList(), emptyMap(), env, Preferences())
+            .plan(day, day.shift(2), null, null, true).days
+        assertEquals(listOf(1, 1, 0), days.map { it.events.size })
+        assertNull(days[0].events.single().segmentStart)
+    }
+
+    // Walkthrough #9 and #30: "due" also counts date-only occurrences; capacity 0 marks a closed day.
+    @Test fun dueCountAndClosedDays() {
+        val zone = env.zone()
+        val tasks = listOf(
+            Task("plants", "Water balcony plants", repeatRule = RepeatRule("daily", day.toString())),
+            Task("starter", "Feed the starter", repeatRule = RepeatRule("daily", day.toString(), times = listOf("18:00"))),
+            Task("reply", "Reply to Sana", deadline = Deadline(day.toString())),
+            Task("call", "Call Riverbend", deadline = Deadline(day.toString(), "18:00").resolved(zone)),
+        ).associateBy { it.id }
+        val monday = LocalDate(2026, 12, 14)
+        val closedMondays = Preferences(capacity = listOf(240, 0, 480, 480, 480, 540, 600))
+        val plan = PlanningEngine(tasks, emptyMap(), emptyList(), emptyMap(), env, closedMondays).plan(monday, day, null, null, true)
+        val today = plan.days[1]
+        assertEquals(2, today.deadlines)
+        assertEquals(3, today.due)
+        // The timed deadline is due today too, though it sits on the timeline rather than in the all-day strip.
+        assertEquals(2, today.events.count { it.start.time == null })
+        assertEquals(plan.days.sumOf { it.due }, plan.due)
+        assertEquals(listOf(true, false), plan.days.map { it.closed })
+        assertEquals(0, plan.days[0].capacity)
+    }
+
+    // Walkthrough #24: a series' Overdue row shows its latest miss and keeps the miss count.
+    @Test fun overdueSeriesShowsLatestMiss() {
+        val zone = env.zone()
+        val start = day.shift(-5)
+        val task = Task("dairy", "Dairy order", repeatRule = RepeatRule("daily", start.toString()),
+            deadline = Deadline(start.toString(), "15:00").resolved(zone))
+        val engine = PlanningEngine(mapOf(task.id to task), emptyMap(), emptyList(), emptyMap(), env, Preferences())
+        val row = engine.plan(day, day, null, null, true).overdue.single()
+        assertEquals("dairy@" + day.shift(-1), row.occurrenceId)
+        assertEquals(day.shift(-1).toString(), row.start.date)
+        assertEquals(5, row.missed)
+        // The task projection still resolves misses oldest first.
+        assertEquals("dairy@$start", engine.project(task).nextOccurrenceId)
+        assertEquals(5, engine.project(task).missed)
+        // Resolving the latest miss leaves the next most recent one on the row.
+        val done = SeriesEngine(env, emptyMap()).find(task, "dairy@" + day.shift(-1)).copy(status = "done")
+        val after = PlanningEngine(mapOf(task.id to task), emptyMap(), emptyList(), mapOf(done.id to done), env, Preferences())
+            .plan(day, day, null, null, true).overdue.single()
+        assertEquals("dairy@" + day.shift(-2), after.occurrenceId)
+        assertEquals(4, after.missed)
+    }
 }

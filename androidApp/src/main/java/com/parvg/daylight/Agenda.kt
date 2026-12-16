@@ -41,30 +41,41 @@ import kotlinx.coroutines.withContext
         if(provided!=null){value=provided;return@produceState}
         value=withContext(Dispatchers.Default){model.schedule(date)}
     }
-    // Same summary as iOS and the Plan › Day header: "3h 40m planned · 2 due".
-    val summary=plan?.let{" · ${duration(it.minutes)} planned · ${it.deadlines} due"}.orEmpty()
+    // Same summary as iOS and the Plan › Day header: "3h 40m planned · 2 due". Plan.due is the shared
+    // definition: every deadline plus date-only occurrences, so it matches the All day list.
+    val summary=plan?.let{" · ${duration(it.minutes)} planned · ${it.due} due"}.orEmpty()
     Column {
         Box(Modifier.keepClearOfOrb(model)) {
             Header("Today",subtitle=date.format(DateTimeFormatter.ofPattern("EEE d MMM"))+summary) {
                 Action(Icons.Rounded.Settings,"Settings"){model.open("settings")}
-                Menu(options=listOf<Pair<String,()->Unit>>("Search" to {model.open("search")},"Start from template" to {model.open("templates")})+model.history())
+                Menu(options=listOf<Pair<String,()->Unit>>("Search" to {model.open("search")})+
+                    (if(model.state.templates.isNotEmpty())listOf<Pair<String,()->Unit>>("Start from template" to {model.open("templates")}) else emptyList())+model.history())
             }
         }
         plan?.let { DayAgenda(model,date,it,true) }
     }
 }
 
+/** A saved choice wins. Otherwise a short overdue list is shown and a long one (more than 3) starts collapsed. */
+internal fun overdueExpanded(saved:Boolean?,count:Int)=saved ?: (count<=3)
+
 @Composable fun DayAgenda(model:Planner,date:LocalDate,plan:Plan,today:Boolean=false) {
     val day=plan.days.firstOrNull{it.date==date.toString()}?:return
     val all=day.events.filter { !it.locked && (it.start.time==null || it.kind=="deadline") }
-    var expanded by rememberSaveable(date.toString()){mutableStateOf(true)}
+    // Overdue starts collapsed once it would push today's items down; the user's own choice sticks.
+    val prefs=remember(model){model.app.getSharedPreferences("today",0)}
+    var overdueChoice by remember{mutableStateOf(if(prefs.contains("overdueExpanded"))prefs.getBoolean("overdueExpanded",true) else null)}
+    val expanded=overdueExpanded(overdueChoice,plan.overdue.size)
     // While locked, only Private work blocks are drawn (untitled); locked deadlines count only in Month density (DESIGN).
     val timed=day.events.filter { it.start.time!=null && !(it.locked && it.kind=="deadline") }
     val unscheduled=plan.unscheduled.mapNotNull(model::item)
     LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(start=20.dp,end=20.dp,bottom=16.dp+orbClearance(model))){
         if(today && plan.overdue.isNotEmpty()){
             item {
-                Row(Modifier.fillMaxWidth().heightIn(min=48.dp).clickable {expanded=!expanded},verticalAlignment=Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().heightIn(min=48.dp).clickable {
+                    overdueChoice=!expanded
+                    prefs.edit().putBoolean("overdueExpanded",!expanded).apply()
+                },verticalAlignment=Alignment.CenterVertically) {
                     Text("OVERDUE · ",style=type.labelMedium,color=colors.secondary)
                     Text(plan.overdue.size.toString(),style=type.labelMedium,color=colors.error)
                     Spacer(Modifier.weight(1f))
@@ -166,7 +177,8 @@ import kotlinx.coroutines.withContext
                 Text(if(first)"Capture anything. It stays on this device — no account, no sign-up." else
                     "Choose something from Unscheduled to plan your day.",style=type.bodyLarge,color=colors.secondary,textAlign=TextAlign.Center)
                 Primary(if(first)"Capture your first task" else "New task"){model.sheet("capture")}
-                TextButton({model.open("templates")}){Text("Start from template")}
+                // Only offered once a template exists, so first launch never opens an empty list.
+                if(model.state.templates.isNotEmpty())TextButton({model.open("templates")}){Text("Start from template")}
             }
         }
     }
@@ -185,8 +197,15 @@ private fun Planner.visit(event:PlanEvent) {
         val channel=if(a.anchor=="deadline" && model.state.settings.alertDefaults.urgent)"urgent" else "task"
         channel in delivery.blocked || a.id in delivery.beyond[t.id].orEmpty()
     }==true)
+    val span=blockSpan(e)?.let { s->
+        val from=Instant.ofEpochMilli(s.from).atZone(model.now.zone)
+        val to=Instant.ofEpochMilli(s.to).atZone(model.now.zone)
+        (if(s.continued)"Continues from "+from.format(DateTimeFormatter.ofPattern("EEE"))+" · " else "")+
+            model.time(from.toLocalTime().toString())+"–"+model.time(to.toLocalTime().toString())
+    }
     val detail=when{
         late->listOfNotNull(model.folder(t?.listId)?.name,"due "+model.due(e.start),if(e.missed>0)e.missed.toString()+" missed" else null).joinToString(" · ")
+        span!=null->listOfNotNull(span,if(e.overlap)"Overlap" else null).joinToString(" · ")
         e.overlap->listOfNotNull(e.start.time?.let{model.time(localStart(e,model,LocalDate.MIN).toString())},"Overlap").joinToString(" · ")
         off && !t?.alerts.isNullOrEmpty()->"Alerts off"
         e.blockedBy.isNotEmpty()->"Blocked"
@@ -229,8 +248,20 @@ private fun Planner.visit(event:PlanEvent) {
     }
     }
 }
+/** A timed block that crosses midnight: its whole range, and whether this day's part continues it from an earlier day. */
+internal data class BlockSpan(val from:Long,val to:Long,val continued:Boolean)
+internal fun blockSpan(e:PlanEvent):BlockSpan? {
+    val block=e.block?.takeIf{it.time!=null}?:return null
+    val part=e.segmentStart?:return null
+    val partEnd=e.segmentEnd?:return null
+    val from=e.start.epochMillis?:return null
+    val to=from+block.durationMin*60000L
+    if(part<=from && partEnd>=to) return null
+    return BlockSpan(from,to,part>from)
+}
 private fun localStart(e:PlanEvent,model:Planner,date:LocalDate):LocalTime {
-    val local=e.start.epochMillis?.let{Instant.ofEpochMilli(it).atZone(model.now.zone)}
+    // A timed block that crosses midnight is drawn from this day's segment, not from the block's start.
+    val local=(e.segmentStart?:e.start.epochMillis)?.let{Instant.ofEpochMilli(it).atZone(model.now.zone)}
     return if(local!=null && local.toLocalDate()<date) LocalTime.MIDNIGHT else local?.toLocalTime()?:LocalTime.parse(e.start.time!!)
 }
 

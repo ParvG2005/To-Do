@@ -46,12 +46,11 @@ struct TrackScreen: View {
                                         }
                                         Spacer()
                                         let first = model.calendar.dateInterval(of:.weekOfYear,for:model.now)?.start ?? model.now
-                                        let days = Set(book.logs(t.id).map(\.day))
-                                        HStack(spacing:3) {
-                                            ForEach(0..<7,id:\.self) { i in
-                                                Circle().fill(days.contains(Dates.day(first.daysLater(i))) ? t.tint : Color.line).frame(width:8,height:8)
-                                            }
-                                        }
+                                        let days = (0..<7).map { Dates.day(first.daysLater($0)) }
+                                        let marks = book.weekMarks(t,days:days,today:Dates.day(model.now))
+                                        WeekDots(marks:marks,tint:t.tint)
+                                            .accessibilityElement(children:.ignore)
+                                            .accessibilityLabel(weekSummary(marks,days:days))
                                     }.padding(14).contentShape(Rectangle())
                                 }.buttonStyle(.plain)
                                 if t.id != goals.last?.id { Divider() }
@@ -66,6 +65,28 @@ struct TrackScreen: View {
             }.padding(20)
         }.background(Color.paper)
     }
+    private func weekSummary(_ marks:[TrackDayMark],days:[String]) -> String {
+        let met = marks.filter { $0 == .met }.count
+        let logged = marks.filter { $0 == .met || $0 == .logged }.count
+        return "This week: goal met on \(met) of \(days.count) days, logged on \(logged)"
+    }
+}
+
+/// Filled = goal met, tinted ring = logged but goal not met, dashed = excused, grey = nothing logged.
+private struct WeekDots: View {
+    let marks:[TrackDayMark], tint:Color
+    var body: some View {
+        HStack(spacing:3) {
+            ForEach(Array(marks.enumerated()),id:\.offset) { _, mark in
+                switch mark {
+                case .met: Circle().fill(tint).frame(width:8,height:8)
+                case .logged: Circle().strokeBorder(tint,lineWidth:1.5).frame(width:8,height:8)
+                case .excused: Circle().strokeBorder(Color.muted,style:StrokeStyle(lineWidth:1,dash:[2,1.5])).frame(width:8,height:8)
+                case .empty: Circle().fill(Color.line).frame(width:8,height:8)
+                }
+            }
+        }
+    }
 }
 
 private struct TrackRing: View {
@@ -77,7 +98,7 @@ private struct TrackRing: View {
                 Circle().trim(from:0,to:min(1,max(0,p.total/max(0.001,goal.target)))).stroke(t.tint,style:StrokeStyle(lineWidth:4,lineCap:.round))
                     .rotationEffect(.degrees(-90)).animation(.easeInOut(duration:0.25),value:p.total)
                 if p.met { Image(systemName:"checkmark").foregroundStyle(t.tint) }
-                else { Text(p.total.formatted(.number.precision(.fractionLength(0...1)))).font(.bodyText(12,bold:true)).minimumScaleFactor(0.7).lineLimit(1).padding(4) }
+                else { Text(Tracker.ringLabel(p.total,field:t.targetField)).font(.bodyText(12,bold:true)).minimumScaleFactor(0.6).lineLimit(1).padding(4) }
             }.frame(width:38,height:38).accessibilityLabel(t.amount(p.total) + " of " + t.amount(goal.target))
         } else { Image(systemName:t.icon).foregroundStyle(t.tint).frame(width:32,height:32) }
     }
@@ -93,7 +114,7 @@ private struct TrackerTile: View {
                 Spacer()
                 if !t.locked {
                     Button { model.trackLog(t,quick:true) } label: {
-                        Text(t.quick ? "+1" : "+ Log").chip(active:true).frame(minHeight:44)
+                        Text(t.quickIncrement ? "+1" : "+ Log").chip(active:true).frame(minHeight:44)
                     }.accessibilityLabel("Log " + t.name)
                 }
             }
@@ -105,10 +126,10 @@ private struct TrackerTile: View {
                 HStack(spacing:10) {
                     if t.goal != nil { TrackRing(t:t,p:p) }
                     VStack(alignment:.leading,spacing:4) {
-                        Text(t.name).font(.bodyText(17,bold:true))
+                        Text(model.state.tracking.displayName(t)).font(.bodyText(17,bold:true)).lineLimit(1).minimumScaleFactor(0.75)
                         if !t.locked {
-                            if let g = t.goal { Text(t.amount(p.total) + " / " + t.amount(g.target)).font(.bodyText(13)).foregroundStyle(Color.muted) }
-                            else { Text("\(p.todayCount) today").font(.bodyText(14)).foregroundStyle(Color.muted) }
+                            if let g = t.goal { Text(t.amount(p.total) + " / " + t.amount(g.target)).font(.bodyText(13)).foregroundStyle(Color.muted).lineLimit(1).minimumScaleFactor(0.7) }
+                            else { Text("\(p.todayCount) today").font(.bodyText(14)).foregroundStyle(Color.muted).lineLimit(1).minimumScaleFactor(0.7) }
                         }
                     }
                 }.frame(maxWidth:.infinity,minHeight:50,alignment:.leading).contentShape(Rectangle())
@@ -134,7 +155,7 @@ struct TrackerCheckIns: View {
                                 HStack(spacing:12) {
                                     TrackRing(t:t,p:p)
                                     VStack(alignment:.leading) {
-                                        Text(t.name).font(.bodyText(15,bold:true))
+                                        Text(book.displayName(t)).font(.bodyText(15,bold:true)).lineLimit(1)
                                         if !t.locked { Text(t.goal == nil ? "\(p.todayCount) today" : t.amount(p.total) + " / " + t.amount(t.goal?.target ?? 0)).font(.bodyText(13)).foregroundStyle(Color.muted) }
                                     }
                                 }.padding(12).frame(minWidth:sizeClass == .regular ? 225 : nil,alignment:.leading).surface().contentShape(Rectangle())

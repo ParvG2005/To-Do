@@ -47,6 +47,40 @@ internal val dark @Composable get() = palette.background.luminance() < .4
 internal val Tracker.active get() = deletedAt == null && !archived
 internal val Tracker.locked get() = isPrivate && fields.isEmpty()
 internal val TrackData.activeItems get() = trackers.filter { it.active }
+/**
+ * One tap logs one unit. A count goal of 100 or more (8,000 steps) makes "+1" meaningless,
+ * so those trackers open the log sheet instead.
+ */
+internal val Tracker.quickIncrement get() = quickField != null &&
+    !(quickField?.type == "count" && (goal?.target ?: 0.0) >= 100)
+
+/** A day in the Track tab's week row: nothing logged, excused, logged without a met daily goal, or goal met. */
+internal enum class WeekDot { None, Excused, Logged, Met }
+
+/** The shared per-day status (TrackProgress.week): met follows the streak's goal rules and is null without a daily goal. */
+internal fun TrackDay.dot():WeekDot = when {
+    met == true -> WeekDot.Met
+    logged -> WeekDot.Logged
+    excused -> WeekDot.Excused
+    else -> WeekDot.None
+}
+
+/**
+ * Fallback for progress without week data: a daily goal is judged from that day's logs; any other
+ * logged day (no goal, or a weekly or monthly goal) is only "logged", as in the shared rules.
+ */
+internal fun Tracker.weekDot(logs:List<TrackEntry>):WeekDot {
+    if (logs.isEmpty()) return WeekDot.None
+    val g = goal?.takeIf { it.period == "day" } ?: return WeekDot.Logged
+    val amount = g.fieldId?.let { id -> logs.sumOf { it.value(id)?.toDoubleOrNull() ?: 0.0 } } ?: logs.size.toDouble()
+    return if (if (g.atMost) amount <= g.target else amount >= g.target) WeekDot.Met else WeekDot.Logged
+}
+
+/** Seven dots from the first weekday: the shared week when present, else computed from local entries. */
+internal fun Tracker.weekDots(p:TrackProgress,start:java.time.LocalDate,byDay:Map<String,List<TrackEntry>>):List<WeekDot> =
+    if (p.week.size == 7) p.week.map { it.dot() }
+    else List(7) { i -> weekDot(byDay[start.plusDays(i.toLong()).toString()].orEmpty()) }
+
 internal fun TrackData.stats(id:String) = progress.firstOrNull { it.trackerId == id } ?: TrackProgress(id)
 internal fun Tracker.field(id:String?) = fields.firstOrNull { it.id == id }
 internal fun Planner.weekStart() = state.settings.firstWeekday.takeIf { it in 1..7 }?.let {
