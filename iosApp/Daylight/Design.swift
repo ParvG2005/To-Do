@@ -179,3 +179,15 @@ struct NoTasks: View {
         }.frame(maxWidth:.infinity).padding(24)
     }
 }
+
+/// The app hides the system navigation bar and draws its own back button (BackBar), which also turns off
+/// the edge-swipe back gesture. Re-enable it whenever there is a screen to go back to.
+extension UINavigationController: @retroactive UIGestureRecognizerDelegate {
+    override open func viewDidLoad() {
+        super.viewDidLoad()
+        interactivePopGestureRecognizer?.delegate = self
+    }
+    public func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        viewControllers.count > 1
+    }
+}

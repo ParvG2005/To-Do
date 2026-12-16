@@ -66,7 +66,8 @@ internal fun Double.duration():String {
 }
 internal fun TrackField.shown(amount:Double) = TrackMath.convert(amount,unit,displayUnit)
 internal fun TrackField.pretty(amount:Double) = if (unit == "min") amount.duration()
-    else (shown(amount).short(if (displayUnit == "ml") 0 else 1) + " " + displayUnit).trim()
+    else (shown(amount).short(if (displayUnit == "ml") 0 else 1) + " " +
+        (if (displayUnit == "glasses" && shown(amount) == 1.0) "glass" else displayUnit)).trim()
 internal fun Tracker.amount(amount:Double) = field(goal?.fieldId)?.pretty(amount) ?: amount.short()
 internal fun Tracker.ratio(p:TrackProgress):String {
     val goal = goal ?: return "${p.todayCount} today"

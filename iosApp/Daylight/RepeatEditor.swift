@@ -24,7 +24,7 @@ struct RepeatEditor: View {
     @State private var rule:RepeatRule
     @State private var scope = false
     @State private var remove = false
-    @State private var time = Date()
+    @State private var time = Calendar.current.date(bySettingHour:9,minute:0,second:0,of:Date()) ?? Date()
     init(title:String,initial:RepeatRule?,anchor:Date,occurrence:String? = nil,save:@escaping (RepeatRule?,String)->Bool) {
         self.title = title; self.initial = initial; self.occurrence = occurrence; self.save = save
         _rule = State(initialValue:initial ?? RepeatRule(startDate:Dates.day(anchor)))
@@ -34,7 +34,7 @@ struct RepeatEditor: View {
     }
     var start:Date { rule.startDate.planDate ?? model.now }
     var today:String { Dates.day(model.now) }
-    var paused:Bool { rule.pauses.contains { $0.start <= today && ($0.end ?? "9999-12-31") >= today } }
+    var paused:Bool { rule.paused(on:today) }
     var preview:String {
         guard let encoded = try? JSONEncoder().encode(rule),
               let days = try? JSONDecoder().decode([String].self,from:Data(model.store.preview(rule:String(decoding:encoded,as:UTF8.self)).utf8)) else { return "" }
@@ -58,7 +58,7 @@ struct RepeatEditor: View {
                 }
                 Section("Times of day") {
                     ForEach(rule.times,id:\.self) { t in
-                        HStack { Text(t); Spacer(); Button("Remove") { rule.times.removeAll { $0 == t } } }
+                        HStack { Text(t.reminderTime); Spacer(); Button("Remove") { rule.times.removeAll { $0 == t } } }
                     }
                     HStack {
                         DatePicker("Time",selection:$time,displayedComponents:.hourAndMinute).labelsHidden()

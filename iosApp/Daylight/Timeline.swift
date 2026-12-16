@@ -10,7 +10,8 @@ struct DayContent: View {
         // Date-only items sit in the all-day strip; timed deadlines are pins on the timeline (DESIGN Deadline pin).
         // Locked Private items have no title, so they appear only as timeline segments and the "N private tasks" row.
         let strip = day.events.filter { $0.start.time == nil && !$0.locked }
-        let timed = day.events.filter { $0.start.time != nil }
+        // While locked, only Private work blocks are drawn (untitled); locked deadlines count only in Month density (DESIGN).
+        let timed = day.events.filter { $0.start.time != nil && !($0.locked && $0.kind == "deadline") }
             .filter { !(today && !$0.done && $0.kind == "deadline" && $0.start.overdue(at:model.now)) }
         let wide = today && sizeClass == .regular
         let rows = wide ? overdue.filter { !$0.locked } + strip : strip
@@ -32,7 +33,7 @@ struct DayContent: View {
         }
         if day.privateCount > 0 {
             Button { Task { await model.unlock() } } label: {
-                Label("\(day.privateCount) private tasks",systemImage:"lock")
+                Label(day.privateCount == 1 ? "1 private task" : "\(day.privateCount) private tasks",systemImage:"lock")
                     .frame(maxWidth:.infinity,alignment:.leading).padding().surface()
             }.foregroundStyle(Color.muted)
         }

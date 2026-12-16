@@ -31,7 +31,13 @@ struct DetailScreen: View {
                         }
                     }
                     HStack(alignment:.top) {
-                        Button { model.toggle([id],complete:!item.done) } label: {
+                        Button {
+                            // A repeating task completes its next occurrence (as on Android); the series stays open.
+                            if item.repeatRule != nil, let next = item.nextOccurrenceId {
+                                model.toggle([id],complete:true,occurrence:next)
+                                if model.error == nil && model.blockedAction == nil && model.toConfirm.isEmpty { model.toast = "Occurrence completed" }
+                            } else { model.toggle([id],complete:!item.done) }
+                        } label: {
                             Image(systemName:item.done ? "checkmark.circle.fill":"circle").font(.title).foregroundStyle(item.done ? Color.moss:Color.blueInk).frame(width:44,height:44)
                         }.accessibilityLabel(item.done ? "Reopen":"Complete").disabled(model.isArchived)
                             .background { TaskKeyResponder { model.keyboardComplete() } }
@@ -146,7 +152,7 @@ struct ActionSheetContent: View {
                 EditorForm(title:"Use template",enabled:true,save:{
                     var fields:[String:Any] = ["id":recipe.id,"anchor":Dates.day(anchor ?? model.now)]
                     fields["listId"] = list
-                    if model.send("applyTemplate",fields,toast:"Checklist created") {
+                    if model.send("applyTemplate",fields,toast:"Template applied") {
                         if let list { model.tab = .lists; model.path = [.folder(list)] }
                         else { model.tab = .inbox; model.path = [] }
                         return true

@@ -412,7 +412,7 @@ private fun Planner.recentlyDeleted():List<DeletedItem> {
         return
     }
     Row(verticalAlignment=Alignment.CenterVertically) {
-        Hint("${records.size} items · Kept for 30 days",Modifier.weight(1f))
+        Hint("${records.size} ${if(records.size==1)"item" else "items"} · Kept for 30 days",Modifier.weight(1f))
         TextButton({if(choosing) finish() else choosing=true}) {Text(if(choosing) "Done" else "Select")}
     }
     if(choosing) Row(horizontalArrangement=Arrangement.spacedBy(10.dp)) {

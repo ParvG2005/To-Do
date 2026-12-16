@@ -68,7 +68,7 @@ struct NotificationSummary: View {
                 Label {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(service.report.coverageLabel ?? "Alert coverage").font(.bodyText(16, bold: true))
-                        Text("\(service.report.scheduled + service.report.reserved) of 64 slots used · refills when you open Daylight")
+                        Text("\(service.report.scheduled + service.report.reserved) of 60 used · 4 kept free · refills when you open Daylight")
                             .font(.bodyText(14)).foregroundStyle(Color.muted)
                     }
                 } icon: { Image(systemName: "clock").foregroundStyle(Color.muted) }

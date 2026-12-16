@@ -85,6 +85,7 @@ struct TrackEdit: View {
     @Environment(\.dismiss) var dismiss
     @State private var t:Tracker
     @State private var deleting = false
+    @State private var healthFailure:String?
     @State private var repeatEditor = false
     let nested:Bool
     init(original:Tracker,nested:Bool = false) { _t = State(initialValue:original); self.nested = nested }
@@ -129,7 +130,7 @@ struct TrackEdit: View {
                             Button { t.icon = icon } label: {
                                 Image(systemName:icon).frame(width:42,height:42).background(t.icon == icon ? Color.wash : Color.tray,in:RoundedRectangle(cornerRadius:9))
                                     .foregroundStyle(t.icon == icon ? Color.blueInk : Color.ink)
-                            }.buttonStyle(.plain).accessibilityLabel(icon)
+                            }.buttonStyle(.plain).accessibilityLabel(icon.split(separator:".").first.map(String.init) ?? icon)
                         }
                     }
                 }.scrollIndicators(.hidden)
@@ -185,6 +186,15 @@ struct TrackEdit: View {
                     ForEach(["auto","pinned","hidden"],id:\.self) { Text($0.capitalized) }
                 }
             }
+            if ["fitness","sleep","water","period"].contains(t.starterKind ?? ""), TrackHealth.available {
+                // Optional health platform access in the tracker form (06 New tracker), as on Android.
+                Section("Apple Health") {
+                    Toggle("Read from Apple Health",isOn:$t.healthRead)
+                    Toggle("Write new manual entries",isOn:$t.healthWrite)
+                    Text(healthFailure ?? "Reading imports up to 90 days of matching samples. Turning it off keeps existing entries.")
+                        .font(.bodyText(14)).foregroundStyle(healthFailure == nil ? Color.muted : Color.signal)
+                }
+            }
             Section("Privacy") {
                 Toggle("Private",isOn:$t.isPrivate).disabled(!model.lock.canUsePrivate)
                 Text(model.lock.canUsePrivate ? "Hide values in widgets, search and notifications. Unlock with Face ID, Touch ID or your passcode." : "Set a device passcode to use Private.").font(.bodyText(14)).foregroundStyle(Color.muted)
@@ -229,8 +239,16 @@ struct TrackEdit: View {
     func save() {
         Task {
             if t.isPrivate, !model.state.unlocked, !(await model.unlock()) { return }
+            let linked = (t.healthRead || t.healthWrite) && !t.archived
+            if linked {
+                do { try await model.health.authorize(t) } catch {
+                    healthFailure = "Allow access in Apple Health, or turn these off to save without sharing."
+                    return
+                }
+            }
             if model.send("saveTracker",["tracker":t.payload],toast:t.archived ? "Tracker archived" : "Tracker saved") {
                 if t.archived { closeDetail() } else { model.modal = nil }
+                if t.healthRead && !t.archived { await model.health.refresh(model) }
             }
         }
     }

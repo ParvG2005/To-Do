@@ -8,7 +8,7 @@ struct TemplatesScreen: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
-                PageHeader(back: model.tab.rawValue, title: "Templates")
+                PageHeader(back: model.backTitle, title: "Templates")
                     .overlay(alignment: .topTrailing) {
                         Button { model.modal = .pickTemplate } label: {
                             Label("New from task", systemImage: "plus")

@@ -31,11 +31,13 @@ struct RepeatRule: Codable, Equatable {
     var zone: String?
     var skipWeekends = false
     var pauses = [Pause]()
+    /// True while a pause covers `day` (yyyy-MM-dd); Task detail then shows "Paused", as on Android.
+    func paused(on day:String) -> Bool { pauses.contains { $0.start <= day && ($0.end ?? "9999-12-31") >= day } }
     var description: String {
         let unit = ["daily":"day","weekly":"week","monthly":"month","yearly":"year"][frequency] ?? "day"
         var text = interval == 1 ? "Every \(unit)" : "Every \(interval) \(unit)s"
         if !weekdays.isEmpty { text += " · " + weekdays.filter { (1...7).contains($0) }.map { Calendar.current.shortWeekdaySymbols[$0-1] }.joined(separator:", ") }
-        if let monthDay { text += " · \(monthDay)" }
+        if let monthDay { text += " · day \(monthDay)" }
         return text
     }
 }

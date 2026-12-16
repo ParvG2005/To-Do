@@ -106,7 +106,10 @@ internal fun widgetScheme(dark: Boolean) = if (dark) darkColorScheme(
 internal fun WidgetContent(context: Context, kind: WidgetKind, data: WidgetData, platformId: Int) {
     val night = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
     val dark = widgetDark(data.appearance, night)
-    GlanceTheme(colors = ColorProviders(widgetScheme(dark))) {
+    // Following the system: day/night providers let the launcher switch colours at once, without a widget update.
+    val colors = if (data.appearance == "light" || data.appearance == "dark") ColorProviders(widgetScheme(dark))
+        else ColorProviders(light = widgetScheme(false), dark = widgetScheme(true))
+    GlanceTheme(colors = colors) {
         when (kind) {
             WidgetKind.TODAY -> TodayContent(context, data.today, LocalSize.current.height >= 230.dp)
             WidgetKind.CAPTURE -> CaptureContent(context)

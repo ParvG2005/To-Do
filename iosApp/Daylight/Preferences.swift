@@ -176,7 +176,7 @@ struct TrashScreen: View {
     var body: some View {
         let entries = records
         VStack(spacing: 0) {
-            PageHeader(back: "Settings", title: "Recently Deleted")
+            PageHeader(back: model.backTitle, title: "Recently Deleted")
                 .overlay(alignment: .topTrailing) {
                     if !entries.isEmpty {
                         Button(selecting ? "Done" : "Select") {

@@ -129,6 +129,11 @@ open class MainActivity:FragmentActivity() {
         SurfaceServices.onForeground(this)
         DaylightAlerts.refresh(this)
     }
+    override fun onResume(){
+        super.onResume()
+        // A screen lock set from the shade or Settings while Daylight was only paused enables Private at once.
+        model.secure=getSystemService(android.app.KeyguardManager::class.java).isDeviceSecure
+    }
     override fun onStop(){
         if(!isChangingConfigurations && model.state.unlocked){
             val timeout=model.state.settings.lockDelay*1000L
@@ -169,8 +174,10 @@ private val tabs=listOf("today","inbox","lists","plan","track")
     LaunchedEffect(current){model.route=current;model.selection=emptySet()}
     LaunchedEffect(nav) {
         for(route in model.destinations) when(route){
-            "back"->nav.popBackStack()
-            "today"->nav.popBackStack("today",false)
+            // Never pop the Today start destination (a double-tapped back arrow did), or the
+            // Today tab has nothing to return to and system Back leaves the app from a tab.
+            "back"->if(nav.previousBackStackEntry!=null)nav.popBackStack()
+            "today"->if(!nav.popBackStack("today",false))nav.navigate("today"){popUpTo(nav.graph.id){inclusive=true};launchSingleTop=true}
             else-> nav.navigate("page/"+Uri.encode(route)) {
                 if(route in tabs)popUpTo("today")
                 // All pushed screens share the page/{page} destination. Single-top

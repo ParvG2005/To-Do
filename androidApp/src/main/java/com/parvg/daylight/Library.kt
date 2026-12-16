@@ -581,7 +581,7 @@ fun SearchScreen(model: Planner) {
         if (model.selection.isNotEmpty()) SelectionHeading(model, filtered.map { it.id })
         val groups = filtered.groupBy { it.listId }
         LazyColumn(Modifier.fillMaxSize()) {
-            item { Text("${filtered.size} results in ${groups.size} lists", Modifier.padding(vertical = 8.dp),
+            item { Text("${filtered.size} ${if (filtered.size == 1) "result" else "results"} in ${groups.size} ${if (groups.size == 1) "list" else "lists"}", Modifier.padding(vertical = 8.dp),
                 style = type.bodySmall, color = colors.secondary) }
             groups.forEach { (key, matches) ->
                 item { Section(model.folder(key)?.name ?: "Inbox") }

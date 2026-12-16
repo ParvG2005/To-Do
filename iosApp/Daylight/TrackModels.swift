@@ -26,7 +26,9 @@ struct TrackField: Codable, Identifiable {
     }
     func formatted(_ value:Double) -> String {
         if type == "duration" || formula == "elapsed" { return Int(value.rounded()).durationLabel }
-        return convert(value).formatted(.number.precision(.fractionLength(0...(displayUnit == "ml" ? 0 : (displayUnit == "oz" || displayUnit == "glasses" ? 1 : 2))))) + (displayUnit.isEmpty ? "" : " " + displayUnit)
+        let shown = convert(value)
+        let unit = displayUnit == "glasses" && shown == 1 ? "glass" : displayUnit
+        return shown.formatted(.number.precision(.fractionLength(0...(displayUnit == "ml" ? 0 : (displayUnit == "oz" || displayUnit == "glasses" ? 1 : 2))))) + (unit.isEmpty ? "" : " " + unit)
     }
 }
 struct TrackGoal: Codable {

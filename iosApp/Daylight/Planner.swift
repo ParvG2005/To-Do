@@ -144,6 +144,9 @@ enum SectionTab: String, CaseIterable { case today = "Today", inbox = "Inbox", l
     var state = LibraryState()
     var tab: SectionTab = .today
     var path = [Page]()
+    /// Back label for screens opened from more than one place (Archived, Recently Deleted, Templates):
+    /// the screen underneath, Settings when it sits on the stack, otherwise the current tab.
+    var backTitle: String { path.dropLast().last == .settings ? "Settings" : tab.rawValue }
     var modal: Modal?
     var error: String?
     var toast: String?

@@ -97,7 +97,7 @@ struct ArchiveScreen: View {
         let folders = model.state.lists.filter { $0.archived && $0.deletedAt == nil }
         ScrollView {
             VStack(alignment:.leading,spacing:20) {
-                PageHeader(back:"Lists",title:"Archived")
+                PageHeader(back:model.backTitle,title:"Archived")
                 TrackerArchive()
                 if folders.isEmpty { Text("No archived lists.").foregroundStyle(Color.muted) }
                 VStack(spacing:0) {

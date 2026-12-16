@@ -185,7 +185,7 @@ struct BackupScreen: View {
             model.syncPrivacy()
             model.reminders.requestRefresh()
             model.updateSurfaces()
-            result = "Your data is restored. Future reminders will be scheduled when notifications are allowed."
+            result = model.reminders.unavailable ? "Your data is restored. Future reminders will be scheduled when notifications are allowed." : "Your data is restored. Future reminders are scheduled again."
         } catch { model.error = error.localizedDescription }
     }
 }

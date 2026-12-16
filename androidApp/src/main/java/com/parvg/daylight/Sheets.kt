@@ -141,7 +141,8 @@ private val hashTag=Regex("""(?<!\S)#([\p{L}\p{N}_-]+)""")
         Text(if(parent==null)"New task" else "Add step",style=type.titleLarge)
         Button(onClick=::add,enabled=input.isNotBlank(),colors=ButtonDefaults.buttonColors(containerColor=fillBlue,contentColor=Color.White)){Text("Add")}
     }
-    androidx.compose.foundation.text.BasicTextField(title,{change(it);ignore=false;removeRule=false;dropDue=false;dropBlock=false;droppedAlerts=emptyList()},Modifier.fillMaxWidth().testTag("capture-title").focusRequester(focus).padding(vertical=8.dp),
+    androidx.compose.foundation.text.BasicTextField(title,{ if('\n' in it && '\n' !in title){if(input.isNotBlank())add();return@BasicTextField} // hardware Enter submits, like the IME Done key
+        change(it);ignore=false;removeRule=false;dropDue=false;dropBlock=false;droppedAlerts=emptyList()},Modifier.fillMaxWidth().testTag("capture-title").focusRequester(focus).padding(vertical=8.dp),
         textStyle=type.titleLarge.copy(color=colors.onSurface),maxLines=4,
         keyboardOptions=KeyboardOptions(imeAction=ImeAction.Done),keyboardActions=KeyboardActions(onDone={if(input.isNotBlank())add()}),
         cursorBrush=androidx.compose.ui.graphics.SolidColor(colors.primary),decorationBox={inner->
@@ -234,7 +235,7 @@ private fun captureRule(rule:RepeatRule):String {
     var text=if(rule.interval==1)"Every $unit" else "Every ${rule.interval} ${unit}s"
     val days=rule.weekdays.filter{it in 1..7}.map{DayOfWeek.of(if(it==1)7 else it-1).getDisplayName(java.time.format.TextStyle.SHORT,Locale.getDefault())}
     if(days.isNotEmpty())text+=" · "+days.joinToString(", ")
-    rule.monthDay?.let{text+=" · $it"}
+    rule.monthDay?.let{text+=" · day $it"}
     return text
 }
 private fun interval(min:Int)=if(min%60==0)(if(min==60)"1 hour" else "${min/60} hours") else "$min min"

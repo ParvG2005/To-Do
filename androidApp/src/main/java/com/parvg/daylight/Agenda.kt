@@ -6,6 +6,7 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.*
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -54,7 +55,8 @@ import kotlinx.coroutines.withContext
     val day=plan.days.firstOrNull{it.date==date.toString()}?:return
     val all=day.events.filter { !it.locked && (it.start.time==null || it.kind=="deadline") }
     var expanded by rememberSaveable(date.toString()){mutableStateOf(true)}
-    val timed=day.events.filter { it.start.time!=null }
+    // While locked, only Private work blocks are drawn (untitled); locked deadlines count only in Month density (DESIGN).
+    val timed=day.events.filter { it.start.time!=null && !(it.locked && it.kind=="deadline") }
     val unscheduled=plan.unscheduled.mapNotNull(model::item)
     LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(start=20.dp,end=20.dp,bottom=16.dp)){
         if(today && plan.overdue.isNotEmpty()){
@@ -103,14 +105,16 @@ import kotlinx.coroutines.withContext
 }
 @Composable private fun ClearDay(model:Planner,first:Boolean){
     val rail=Brush.verticalGradient(listOf(Color(0xff8295ff).copy(.28f),plum.copy(.18f)))
+    val labelWidth=(44*LocalDensity.current.fontScale.coerceIn(1f,1.7f)).dp
     Box(Modifier.padding(top=16.dp,bottom=10.dp).fillMaxWidth(),contentAlignment=Alignment.Center){
         Column(Modifier.fillMaxWidth()){
             for(hour in 8..18)Row(Modifier.height(43.dp),verticalAlignment=Alignment.Top){
-                Text(model.time(LocalTime.of(hour,0).toString()),Modifier.width(44.dp),style=type.labelMedium,color=colors.secondary,textAlign=TextAlign.End)
+                Text(model.time(LocalTime.of(hour,0).toString()),Modifier.width(labelWidth),style=type.labelMedium,color=colors.secondary,textAlign=TextAlign.End,
+                    maxLines=1,softWrap=false,autoSize=TextAutoSize.StepBased(minFontSize=6.sp,maxFontSize=type.labelMedium.fontSize))
                 HorizontalDivider(Modifier.padding(start=21.dp,top=7.dp),color=colors.outlineVariant)
             }
         }
-        Box(Modifier.matchParentSize().padding(start=49.dp,top=7.dp,bottom=22.dp)){
+        Box(Modifier.matchParentSize().padding(start=labelWidth+5.dp,top=7.dp,bottom=22.dp)){
             Spacer(Modifier.fillMaxHeight().width(7.dp).clip(CircleShape).background(rail))
         }
         if(model.now.hour in 8..18) Row(Modifier.align(Alignment.TopStart)
@@ -199,8 +203,10 @@ private fun localStart(e:PlanEvent,model:Planner,date:LocalDate):LocalTime {
     val byHour=events.sortedBy(::clock).groupBy{clock(it).hour}
     val first=minOf(8,byHour.keys.minOrNull()?:8,now?.hour?:8)
     val last=maxOf(17,byHour.keys.maxOrNull()?:17,now?.hour?:17)
+    // Hour labels widen with the font scale so "10 AM" stays on one line at large text sizes.
+    val labelWidth=(44*LocalDensity.current.fontScale.coerceIn(1f,1.7f)).dp
     Box(Modifier.padding(vertical=14.dp)){
-        Box(Modifier.matchParentSize().padding(start=48.dp)){
+        Box(Modifier.matchParentSize().padding(start=labelWidth+4.dp)){
             Spacer(Modifier.width(7.dp).fillMaxHeight().clip(CircleShape).background(Brush.verticalGradient(
                 listOf(Color(0xff8194ff).copy(.30f),Color(0xff7388f6).copy(.16f),plum.copy(.23f)))))
         }
@@ -209,7 +215,8 @@ private fun localStart(e:PlanEvent,model:Planner,date:LocalDate):LocalTime {
                 val hourTime=LocalTime.of(hour,0)
                 Box(Modifier.fillMaxWidth()){
                 Row(Modifier.fillMaxWidth().heightIn(min=54.dp)){
-                    Text(model.time(hourTime.toString()),Modifier.width(44.dp),textAlign=TextAlign.End,style=type.labelMedium,color=colors.secondary)
+                    Text(model.time(hourTime.toString()),Modifier.width(labelWidth),textAlign=TextAlign.End,style=type.labelMedium,color=colors.secondary,
+                        maxLines=1,softWrap=false,autoSize=TextAutoSize.StepBased(minFontSize=6.sp,maxFontSize=type.labelMedium.fontSize))
                     Spacer(Modifier.width(20.dp))
                     Column(Modifier.weight(1f).heightIn(min=54.dp).combinedClickable(onClick={
                         model.selectedDate=date;model.selectedTime=hourTime.toString();model.sheet("captureDate")

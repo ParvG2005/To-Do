@@ -104,14 +104,14 @@ struct TaskPlanning: View {
             Button { model.modal = .schedule([item.id]) } label: { Label("Add work block",systemImage:"plus").frame(maxWidth:.infinity,minHeight:48,alignment:.leading) }
             Divider()
             Button { model.modal = .repeatTask(item.id) } label: {
-                HStack { Label("Repeat",systemImage:"repeat"); Spacer(); Text(item.repeatRule?.description ?? "Never"); Image(systemName:"chevron.right") }.frame(minHeight:48)
+                HStack { Label("Repeat",systemImage:"repeat"); Spacer(); Text(item.repeatRule.map { $0.paused(on:Dates.day(model.now)) ? "Paused" : $0.description } ?? "Never"); Image(systemName:"chevron.right") }.frame(minHeight:48)
             }
             if let key = item.nextOccurrenceId {
                 let date = String(key.split(separator:"@").last?.prefix(10) ?? "")
                 let event = PlanEvent(taskId:item.id,kind:"occurrence",occurrenceId:key,start:Due(date:date,time:key.contains("T") ? String(key.suffix(5)) : nil),minutes:0,missed:item.missed,overlap:false,done:false,blockedBy:item.blockedBy,status:"open")
                 Divider()
                 HStack {
-                    Text("Next · \(date)").font(.bodyText(14)); Spacer()
+                    Text("Next · " + (date.planDate?.label("EEE d MMM") ?? date)).font(.bodyText(14)); Spacer()
                     Menu {
                         Button("Skip this occurrence") { model.changeOccurrence(event,status:"skipped") }
                         Button("Postpone") { model.modal = .postpone(event) }
