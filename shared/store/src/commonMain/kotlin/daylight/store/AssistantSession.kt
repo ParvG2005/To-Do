@@ -94,7 +94,7 @@ internal class AssistantSession(private val store: DaylightStore) {
                 if (redundant.all { it }) continue
                 require(redundant.none { it })
             }
-            val card = working.assistantCard(command, env)
+            var card = working.assistantCard(command, env)
             require(!card.destructive || confirmation)
             val after = if (command == Undo || command == Redo) {
                 require(!bodyStarted)
@@ -109,7 +109,7 @@ internal class AssistantSession(private val store: DaylightStore) {
                         val value = if (redo) change.after else change.before
                         if (value == null) remove(change.key) else put(change.key, value)
                     }
-                }
+                }.also { card = card.copy(meta = historySummary(redo, journal.changes.map { it.key }, working, State(it))) }
             } else {
                 bodyStarted = true
                 val editor = Editor(working, env, false)

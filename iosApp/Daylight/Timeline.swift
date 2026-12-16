@@ -97,6 +97,7 @@ struct EventRow: View {
                     if wide {
                         HStack {
                             Text(task.title).font(.bodyText(17)).foregroundStyle(event.done ? Color.muted : Color.ink).strikethrough(event.done)
+                                .multilineTextAlignment(.leading)
                             if !event.blockedBy.isEmpty { Image(systemName:"link").foregroundStyle(Color.muted) }
                             Spacer()
                             if !event.done && event.start.overdue(at:model.now) {
@@ -111,6 +112,7 @@ struct EventRow: View {
                     } else {
                         VStack(alignment:.leading,spacing:2) {
                             Text(task.title).font(.bodyText(compact ? 14 : 16,bold:compact)).foregroundStyle(Color.ink).strikethrough(event.done).lineLimit(compact ? 1 : 3)
+                                .multilineTextAlignment(.leading)
                             HStack(spacing:4) {
                                 if event.kind == "deadline" { Image(systemName:"flag") }
                                 if event.occurrenceId != nil { Image(systemName:"repeat").foregroundStyle(Color.plum) }

@@ -306,7 +306,7 @@ fun LibraryScreen(model: Planner, id: String?) {
                 if (ready) "Show all" else "Capture your first task") { if (ready) ready = false else model.sheet("capture") }
             return@Column
         }
-        LazyColumn(Modifier.fillMaxSize(), state = scroll, contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+        LazyColumn(Modifier.fillMaxSize(), state = scroll, contentPadding = PaddingValues(start = 20.dp, top = 10.dp, end = 20.dp, bottom = 10.dp + orbClearance(model)),
             verticalArrangement = Arrangement.spacedBy(2.dp)) {
             itemsIndexed(rows, key = { _, row -> row.task.id }) { index, row ->
                 val task = row.task

@@ -199,6 +199,7 @@ struct FolderContent: View {
                         return model.send("moveTasks",["ids":[first],"listId":folder.id],toast:"Task moved")
                     }
                 }
+                OrbClearance()
             }.padding(20)
         }.background(Color.paper)
     }

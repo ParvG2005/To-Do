@@ -70,7 +70,7 @@ struct BackupScreen: View {
                     HStack {
                         Text("Last export")
                         Spacer()
-                        Text(lastExport == 0 ? "Never" : Date(timeIntervalSince1970:lastExport).formatted(.dateTime.day().month(.abbreviated).hour().minute()))
+                        Text(lastExport == 0 ? "Never" : Date(timeIntervalSince1970:lastExport).label("d MMM") + " at " + Dates.clock(Date(timeIntervalSince1970:lastExport), model.state.settings.timeFormat))
                             .font(.bodyText(14,bold:true)).foregroundStyle(Color.muted)
                     }.padding(16)
                 }

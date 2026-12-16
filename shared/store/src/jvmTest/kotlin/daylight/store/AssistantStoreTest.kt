@@ -274,7 +274,15 @@ class AssistantStoreTest {
         assertTrue(store.assistantPreview("Complete Collect bag").preview().cards.isEmpty())
         run(SaveTracker(Tracker(name = "Water", fields = listOf(TrackField("amount", "Amount", "count", unit = "glasses")))))
         val two = store.assistantPreview("Log 2 glasses of water")
+        assertEquals("2 glasses", two.preview().cards.single().meta)
         assertTrue(apply(two), two)
         assertEquals("2", snapshot().tracking!!.entries.single().value("amount"))
+    }
+
+    @Test fun undoCardNamesWhatItReverts() = scenario {
+        run(CreateTask("Call landlord"))
+        val undo = store.assistantPreview("Undo").preview().cards.single()
+        assertEquals("Undo", undo.title)
+        assertEquals("Revert · Call landlord", undo.meta)
     }
 }

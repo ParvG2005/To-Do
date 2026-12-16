@@ -166,7 +166,7 @@ struct LinkEditor: View {
             List(model.state.visible.filter { $0.id != id && (query.isEmpty || $0.title.localizedStandardContains(query)) }) { task in
                 Button {
                     if model.send("addDependency",["from":prerequisites ? task.id : id,"to":prerequisites ? id : task.id],toast:"Link added") { dismiss() }
-                } label: { VStack(alignment:.leading) { Text(task.title); Text(model.state.folder(task.listId)?.name ?? "Inbox").foregroundStyle(Color.muted).font(.bodyText(13)) } }
+                } label: { VStack(alignment:.leading) { Text(task.title); Text(model.state.folder(task.listId)?.name ?? "Inbox").foregroundStyle(Color.muted).font(.bodyText(13)) }.multilineTextAlignment(.leading) }
             }.navigationTitle(prerequisites ? "Blocked by" : "Blocks").searchable(text:$query)
                 .toolbar { Button("Cancel") { dismiss() } }
         }

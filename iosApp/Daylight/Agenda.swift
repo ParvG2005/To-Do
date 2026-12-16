@@ -53,6 +53,7 @@ struct TodayScreen: View {
                         }.anchorPreference(key: AssistantAvoidance.self, value: .bounds) { $0 }
                     }.padding(24).surface().frame(maxWidth:400).frame(maxWidth:.infinity).padding(.top,48)
                 }
+                OrbClearance()
             }.padding(20)
         }.background(Color.paper)
     }

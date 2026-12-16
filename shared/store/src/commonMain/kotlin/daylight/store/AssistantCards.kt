@@ -112,7 +112,8 @@ internal fun State.assistantCard(command: Command, env: Environment): AssistantC
         is DismissSuggestion -> AssistantCard("Dismiss · ${label(c.id)}", "Smart suggestions")
         is SaveTracker -> AssistantCard("Save tracker · ${c.tracker.name}", c.tracker.fields.joinToString { it.name }, "tracker")
         is DeleteTracker -> deleted("Tracker", label(c.id))
-        is LogEntry -> AssistantCard("Log · ${label(c.trackerId)}", if (c.quick) "Quick log" else c.values.joinToString { it.value }, "tracker")
+        is LogEntry -> AssistantCard("Log · ${label(c.trackerId)}",
+            if (c.quick) "Quick log" else trackers[c.trackerId].entrySummary(c.values), "tracker")
         is DeleteEntry -> deleted("Entry", label(c.id))
         is LinkTracker -> AssistantCard("Tracker · ${label(c.taskId)}", c.trackerId?.let(::label) ?: "Unlink", "tracker", c.trackerId == null)
         is ExcuseDays -> AssistantCard("Excuse days", "${c.start} – ${c.end}", "tracker")
@@ -124,4 +125,47 @@ internal fun State.assistantCard(command: Command, env: Environment): AssistantC
         Redo -> AssistantCard("Redo", "Previous change", "redo")
         is DeleteAll, is DeleteNow, is ImportHealth, is ForgetAll, is ForgetMemory -> error("Unavailable command")
     }
+}
+
+/** Plain-words entry values with units, e.g. "2 glasses" or "Weight 70 kg · Mood Good". */
+internal fun Tracker?.entrySummary(values: List<TrackValue>): String = values.joinToString(" · ") { v ->
+    val field = this?.fields?.find { it.id == v.fieldId }
+    val text = when {
+        field == null -> v.value
+        field.type in setOf("single", "multi") -> v.choices.mapNotNull { id -> field.options.find { it.id == id }?.name }
+            .ifEmpty { listOf(v.value) }.joinToString()
+        field.unit.isNotBlank() -> v.value + " " + if (field.unit == "glasses" && v.value == "1") "glass" else field.unit
+        else -> v.value
+    }
+    if (values.size > 1 && field != null) "${field.name} $text" else text
+}
+
+/** Names what an undo or redo puts back, from the records its journal touches. */
+internal fun historySummary(redo: Boolean, keys: List<String>, vararg states: State): String {
+    fun name(s: State, kind: String, id: String): String? = when (kind) {
+        "task" -> s.tasks[id]?.title
+        "list" -> s.lists[id]?.name
+        "tracker" -> s.trackers[id]?.name
+        "entry" -> s.trackEntries[id]?.let { s.trackers[it.trackerId]?.name?.let { n -> "$n entry" } }
+        "template" -> s.templates[id]?.name
+        "preset" -> s.presets[id]?.name
+        "range" -> s.ranges[id]?.name
+        "memory" -> s.memory[id]?.value?.name
+        "edge" -> s.edges[id]?.let { s.tasks[it.from]?.title }
+        "occurrence" -> s.tasks[id.substringBefore('@')]?.title
+        "trackLink" -> s.tasks[id]?.title
+        "settings" -> "Settings"
+        else -> null
+    }
+    val names = keys.mapNotNull { key ->
+        val kind = key.substringBefore(':')
+        val id = key.substringAfter(':', "")
+        states.firstNotNullOfOrNull { name(it, kind, id) }
+    }.distinct()
+    val what = when (names.size) {
+        0 -> return "Previous change"
+        1 -> names.single()
+        else -> "${names.first()} + ${names.size - 1} more"
+    }
+    return (if (redo) "Reapply · " else "Revert · ") + what
 }

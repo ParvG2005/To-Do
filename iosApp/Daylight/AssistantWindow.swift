@@ -109,6 +109,16 @@ struct AssistantAvoidance: PreferenceKey {
     }
 }
 
+/// Room at the end of a scrolling page: the capture pill is not part of the scroll inset,
+/// so the last rows (and "Add task") need this much space to scroll clear of it and of the orb.
+struct OrbClearance: View {
+    @Environment(Planner.self) private var model
+    @AppStorage("assistant.orb.hidden") private var hidden = false
+    var body: some View {
+        Color.clear.frame(height: model.pro.available && !hidden ? 136 : 72).accessibilityHidden(true)
+    }
+}
+
 struct AssistantSurface: ViewModifier {
     @Environment(Planner.self) private var model
     @Environment(\.scenePhase) private var phase
@@ -116,7 +126,7 @@ struct AssistantSurface: ViewModifier {
     @Environment(\.dynamicTypeSize) private var typeSize
     @AppStorage("assistant.orb.hidden") private var hidden = false
     @AppStorage("assistant.orb.x") private var x = 0.96
-    @AppStorage("assistant.orb.y") private var y = 0.76
+    @AppStorage("assistant.orb.y") private var y = 1.0
     @GestureState private var delta = CGSize.zero
     @State private var open = false
     var barHeight: CGFloat
@@ -180,7 +190,7 @@ struct AssistantSurface: ViewModifier {
                                 .accessibilityIdentifier("AssistantOrb")
                                 .accessibilityAddTraits(.isButton)
                                 .accessibilityAction { open = true }
-                                .accessibilityAction(named: "Reset position") { x = 0.96; y = 0.76 }
+                                .accessibilityAction(named: "Reset position") { x = 0.96; y = 1.0 }
                                 .position(position)
                         }
                     }

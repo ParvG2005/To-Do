@@ -38,6 +38,9 @@ internal fun dragOrb(position: Offset, delta: Offset, width: Float, height: Floa
     if (height > 0) (position.y + delta.y / height).coerceIn(0f, 1f) else 0f
 )
 
+/** Extra room at the end of a scrolling page so its last rows can scroll clear of the orb. */
+internal fun orbClearance(model: Planner) = if (model.pro.assistantEnabled && !model.pro.hideOrb) 72.dp else 0.dp
+
 internal fun Modifier.keepClearOfOrb(model: Planner) = composed {
     if (!model.pro.assistantEnabled || model.pro.hideOrb) return@composed this
     val key = remember { Any() }
@@ -64,7 +67,7 @@ internal fun freeOrbPosition(preferred: Offset, width: Float, height: Float, dia
 @Composable internal fun AssistantOrb(model: Planner) {
     val prefs = remember(model) { model.app.getSharedPreferences("assistant", 0) }
     var position by remember {
-        mutableStateOf(Offset(prefs.getFloat("x", 1f), prefs.getFloat("y", .83f)))
+        mutableStateOf(Offset(prefs.getFloat("x", 1f), prefs.getFloat("y", 1f)))
     }
     var origin by remember { mutableStateOf(Offset.Zero) }
     var dragging by remember { mutableStateOf(false) }

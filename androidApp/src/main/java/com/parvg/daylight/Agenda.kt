@@ -60,7 +60,7 @@ import kotlinx.coroutines.withContext
     // While locked, only Private work blocks are drawn (untitled); locked deadlines count only in Month density (DESIGN).
     val timed=day.events.filter { it.start.time!=null && !(it.locked && it.kind=="deadline") }
     val unscheduled=plan.unscheduled.mapNotNull(model::item)
-    LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(start=20.dp,end=20.dp,bottom=16.dp)){
+    LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(start=20.dp,end=20.dp,bottom=16.dp+orbClearance(model))){
         if(today && plan.overdue.isNotEmpty()){
             item {
                 Row(Modifier.fillMaxWidth().heightIn(min=48.dp).clickable {expanded=!expanded},verticalAlignment=Alignment.CenterVertically) {
