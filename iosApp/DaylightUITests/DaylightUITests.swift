@@ -65,7 +65,8 @@ final class DaylightUITests: XCTestCase {
         app.launchArguments[1] = "-daylight-paywall-preview"
         app.launch()
         tap(app.buttons["Settings"])
-        tap(app.buttons["Daylight Pro"])
+        screen("Assistant settings")
+        tap(app.buttons["OpenDaylightPro"])
         let monthly = app.buttons["Pro.monthly"]
         XCTAssertTrue(monthly.waitForExistence(timeout: 6))
         screen("Daylight Pro")

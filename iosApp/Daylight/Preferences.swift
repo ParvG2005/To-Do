@@ -12,6 +12,7 @@ struct PreferencesScreen: View {
                     Button { model.path.append(.pro) } label: {
                         row("Daylight Pro", model.pro.available ? "Preview active" : "")
                     }
+                    .accessibilityIdentifier("OpenDaylightPro")
                 }
                 group("Notifications") { NotificationSummary() }
                 group("Appearance") {

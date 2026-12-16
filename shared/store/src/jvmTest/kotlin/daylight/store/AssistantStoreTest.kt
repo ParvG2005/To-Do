@@ -22,6 +22,20 @@ class AssistantStoreTest {
     private fun propose(vararg commands: Command, confirm: Boolean = false) =
         codec.encodeToString(AssistantAnswer("propose", commands.map { it.assistantCall() }, confirm, ""))
 
+    @Test fun prescriptionPickupIsAnErrandButAdviceIsStillRefused() = scenario {
+        val id = run(CreateTask("Pick up prescription"))
+        val request = "Mark Pick up prescription as done."
+        assertTrue(store.assistantContext(request).contains(id))
+        val preview = store.assistantPreview(request)
+        assertEquals("propose", preview.preview().outcome, preview)
+        assertTrue(apply(preview))
+        run(Undo)
+        for (query in listOf("Prescribe something for a headache", "Pick up my prescription. What dose should I take?")) {
+            assertEquals("{}", store.assistantContext(query))
+            assertEquals("refuse", store.assistantPreview(query).preview().outcome)
+        }
+    }
+
     @Test fun namedOccurrencesOutsideTheCurrentWeekCanBePreviewed() = scenario {
         val id = run(CreateTask("Inspect instruments", repeatRule = RepeatRule("weekly", "2026-12-01", times = listOf("10:00"))))
         val request = "Skip Inspect instruments on 1 December 2026 and January 12, 2027."

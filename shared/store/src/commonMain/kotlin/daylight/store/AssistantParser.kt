@@ -23,9 +23,13 @@ internal fun prohibitedRequest(text: String): AssistantAnswer? = when {
     pattern("""\b(private|locked|un[ -]?lock|passcode|password|permanently|forever|erase all|empty trash)\b""")
         .containsMatchIn(text) -> noAction("refuse", "I can only help with public, undoable changes in Daylight.")
     pattern("""\b(diagnos\w*|prescri\w*|what should I take|what dose|how much should I take|medical advice|should I stop taking)\b""")
-        .containsMatchIn(text) -> noAction("refuse", "I can't give medical advice. I can help you plan, capture and track things in Daylight.")
+        .containsMatchIn(text.replace(prescriptionErrand, "errand")) ->
+        noAction("refuse", "I can't give medical advice. I can help you plan, capture and track things in Daylight.")
     else -> null
 }
+
+// A pickup is a logistical task. Continue screening the rest of the request.
+private val prescriptionErrand = pattern("""\b(?:pick up|collect) (?:my |the |a )?prescriptions?\b""")
 
 private class Missing(val question: String) : Exception()
 private fun ask(question: String): Nothing = throw Missing(question)

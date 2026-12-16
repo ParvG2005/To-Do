@@ -21,7 +21,11 @@ enum ProPlan: String, CaseIterable {
     #endif
 
     init(defaults: UserDefaults = .standard, arguments: [String] = ProcessInfo.processInfo.arguments) {
-        self.defaults = defaults
+        if arguments.contains("-ui-testing"), let isolated = UserDefaults(suiteName: "Daylight.UI.\(UUID())") {
+            self.defaults = isolated
+        } else {
+            self.defaults = defaults
+        }
         #if DEBUG
         if arguments.contains("-daylight-assistant-preview") {
             plan = .yearly
