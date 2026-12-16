@@ -3,6 +3,7 @@ package daylight.store
 import daylight.core.*
 import daylight.db.Operation
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.*
@@ -43,16 +44,25 @@ internal class AssistantSession(private val store: DaylightStore) {
         return AssistantContext(state, env, request)
     }
 
-    private fun publicInput(scope: AssistantContext, history: List<Operation>): String {
+    // The trim level the prompt for each recent request was rendered at, so the model's answer is
+    // checked against exactly the candidates it was shown. Requests without one use level 0.
+    private val fitLevels = MutableStateFlow<Map<String, Int>>(emptyMap())
+    fun rememberFit(request: String, level: Int) = fitLevels.update { old ->
+        val rest = old - request
+        if (level == 0) rest else (rest.entries.toList().takeLast(31).associate { it.toPair() } + (request to level))
+    }
+    private fun fitLevel(request: String) = fitLevels.value[request] ?: 0
+
+    private fun publicInput(scope: AssistantContext, history: List<Operation>, level: Int = fitLevel(scope.request)): String {
         val policy = AssistantPrivacy(scope.state)
         fun available(redo: Boolean) = history.nextOperation(redo)?.journal()?.let(policy::permits) == true
-        return scope.project(scope.json(available(false), available(true)))
+        return AssistantFit.fit(scope.project(scope.json(available(false), available(true))), scope.request, level)
     }
 
-    fun context(request: String): String = try {
+    fun context(request: String, level: Int = 0): String = try {
         store.db.transactionWithResult {
             require(prohibitedRequest(request) == null)
-            publicInput(context(request, store.readRows()), operations())
+            publicInput(context(request, store.readRows()), operations(), level)
         }
     } catch (_: Exception) { "{}" }
 

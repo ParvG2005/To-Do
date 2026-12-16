@@ -109,6 +109,24 @@ class AssistantStoreTest {
         assertNull(task(last).deletedAt)
     }
 
+    @Test fun correctionWithFillerWordStillProtectsTheKeptTask() = scenario {
+        val laundry = run(CreateTask("Laundry"))
+        val repot = run(CreateTask("Repot money plant"))
+        val gifts = run(CreateTask("Diwali gifts for flatmates"))
+        val safe = propose(DeleteTasks(listOf(repot, gifts)), confirm = true)
+        val unsafe = propose(DeleteTasks(listOf(laundry, gifts, repot)), confirm = true)
+        for (correction in listOf("actually keep laundry", "Actually, keep Laundry", "wait, keep laundry",
+                                  "no leave laundry", "on second thought keep laundry")) {
+            val request = "clear out laundry, repot money plant and diwali gifts for flatmates. $correction"
+            assertEquals("propose", store.assistantModelPreview(request, safe, 4).preview().outcome, request)
+            assertTrue(store.assistantModelPreview(request, unsafe, 4).preview().cards.isEmpty(), request)
+        }
+        // A filler word alone is not an exception: "No, delete them all" still targets every task.
+        val all = propose(DeleteTasks(listOf(laundry, gifts, repot)), confirm = true)
+        assertEquals("propose", store.assistantModelPreview("Delete Laundry, Repot money plant and Diwali gifts for flatmates", all, 4).preview().outcome)
+        assertNull(task(laundry).deletedAt)
+    }
+
     @Test fun mutingASuggestionDoesNotRequireAnActiveTaskOfThatName() = scenario {
         val id = run(CreateTask("Test the soil pH"))
         val preset = run(SavePreset(id))
@@ -402,6 +420,50 @@ class AssistantStoreTest {
         assertEquals(listOf(water), trackers("Complete Water the plants and log 2 glasses of water"))
         val preview = store.assistantPreview("Complete Water the plants").preview()
         assertEquals("Complete · Water the plants", preview.cards.single().title)
+    }
+
+    @Test fun overLimitPromptDropsWeakCandidatesAndChecksAnswersAgainstWhatItShowed() = scenario {
+        run(CreateTask("Pack spare cables"))
+        repeat(11) { run(CreateTask("Pack spare box number $it")) }
+        val water = run(SaveTracker(Tracker(name = "Water", fields = listOf(TrackField("amount", "Amount", "count", unit = "glasses")))))
+        repeat(12) { run(LogEntry(water, listOf(TrackValue("amount", "2")))) }
+        fun shown(messages: String) = codec.parseToJsonElement(
+            codec.parseToJsonElement(messages).jsonArray[1].jsonObject.getValue("content").jsonPrimitive.content
+        ).jsonObject.getValue("context").jsonObject
+        fun count(key: String, messages: String) = shown(messages)[key]?.jsonArray?.size ?: 0
+        val chars: (String) -> Int = { it.length / 3 }
+
+        // A prompt that already fits is byte-identical to the untrimmed one.
+        val request = "Jot down more spare pack tape"
+        val roomy = store.assistantModelMessages(request, 192) { 1 }
+        assertEquals(AssistantPrompt.messages(store.assistantContext(request), 192) { 1 }, roomy)
+        assertEquals(12, count("tasks", roomy))
+
+        // Over the allowance, weak matches go first; the exactly named task always stays.
+        val full = chars(AssistantPrompt.messages(store.assistantContext(request), 192) { 1 })
+        val tight = store.assistantModelMessages(request, 1024 - (full * 2 / 3)) { chars(it) }
+        assertNotEquals("[]", tight)
+        val kept = shown(tight).getValue("tasks").jsonArray.map { it.jsonObject.getValue("id").jsonPrimitive.content }
+        assertTrue(kept.size < 12, kept.toString())
+        // The answer is checked against the trimmed prompt: a candidate it no longer showed is refused.
+        val dropped = store.readRows().let { State(it) }.tasks.values.first { it.title.startsWith("Pack spare box") && it.id !in kept }
+        val wrong = store.assistantModelPreview(request, propose(CompleteTasks(listOf(dropped.id), true)), 5)
+        assertEquals("clarify", wrong.preview().outcome)
+        assertEquals("propose", store.assistantModelPreview(request, propose(CreateTask("Spare pack tape")), 5).preview().outcome)
+
+        // Logging keeps the tracker and only the newest entries once the prompt is too long.
+        val log = "Log 2 glasses of water"
+        val logFull = chars(AssistantPrompt.messages(store.assistantContext(log), 192) { 1 })
+        val logTight = store.assistantModelMessages(log, 1024 - (logFull * 3 / 4)) { chars(it) }
+        assertNotEquals("[]", logTight)
+        assertEquals(1, count("trackers", logTight))
+        assertTrue(count("entries", logTight) in 1..3)
+
+        // When even the smallest input does not fit, the request stays out of inference.
+        assertEquals("[]", store.assistantModelMessages(request, 1000) { 10_000 })
+        // The public context (used for training contexts) is never trimmed.
+        assertEquals(12, codec.parseToJsonElement(store.assistantContext(request)).jsonObject
+            .getValue("context").jsonObject.getValue("tasks").jsonArray.size)
     }
 
     @Test fun undoCardNamesWhatItReverts() = scenario {

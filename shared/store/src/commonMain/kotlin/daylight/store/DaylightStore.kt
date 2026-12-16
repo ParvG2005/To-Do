@@ -43,8 +43,18 @@ class DaylightStore @JvmOverloads internal constructor(
     fun assistantContext(request: String): String = assistant.context(request)
     /** Count the fully rendered, non-thinking chat prompt, including its generation prefix.
      * An empty array means the request must stay out of inference. */
-    fun assistantModelMessages(request: String, responseTokens: Int, countPromptTokens: (String) -> Int): String =
-        AssistantPrompt.messages(assistantContext(request), responseTokens, countPromptTokens)
+    fun assistantModelMessages(request: String, responseTokens: Int, countPromptTokens: (String) -> Int): String {
+        // Rich libraries can retrieve more candidates than the input allowance holds. Trim the weakest
+        // ones until the prompt fits; the answer is later checked against the same trimmed input.
+        for (level in 0..AssistantFit.MAX_LEVEL) {
+            val input = assistant.context(request, level)
+            if (input == "{}" || "<|" in input) return "[]"
+            val messages = AssistantPrompt.messages(input, responseTokens, countPromptTokens)
+            if (messages != "[]") return messages.also { assistant.rememberFit(request, level) }
+        }
+        assistant.rememberFit(request, 0)
+        return "[]"
+    }
 
     fun assistantPreview(request: String): String = assistant.preview(request)
     fun assistantModelPreview(request: String, response: String, schemaVersion: Int): String =
