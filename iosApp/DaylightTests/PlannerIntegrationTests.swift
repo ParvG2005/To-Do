@@ -4,6 +4,24 @@ import Testing
 
 @MainActor
 struct PlannerIntegrationTests {
+    @Test func dropIndexUsesOnlyActiveListsOfTheSamePrivacy() {
+        func folder(_ id: String, locked: Bool = false, archived: Bool = false, deleted: Bool = false) -> TaskFolder {
+            TaskFolder(id: id, name: id, color: "moss", icon: "list.bullet", isPrivate: locked,
+                       archived: archived, deletedAt: deleted ? 1 : nil)
+        }
+        var state = LibraryState()
+        state.lists = [folder("p", locked: true), folder("a"), folder("old", archived: true),
+                       folder("trash", deleted: true), folder("b"), folder("q", locked: true)]
+        #expect(state.dropIndex(for: "a", onto: "b") == 1)
+        #expect(state.dropIndex(for: "b", onto: "a") == 0)
+        #expect(state.dropIndex(for: "p", onto: "q") == nil)
+        #expect(state.dropIndex(for: "old", onto: "a") == nil)
+        #expect(state.dropIndex(for: "a", onto: "trash") == nil)
+        state.unlocked = true
+        #expect(state.dropIndex(for: "q", onto: "p") == 0)
+        #expect(state.dropIndex(for: "b", onto: "q") == nil)
+    }
+
     private func database() throws -> String {
         let dir = FileManager.default.temporaryDirectory.appending(path:UUID().uuidString)
         try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)

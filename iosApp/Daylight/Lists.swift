@@ -1,5 +1,14 @@
 import SwiftUI
 
+extension LibraryState {
+    func dropIndex(for sourceID: String, onto targetID: String) -> Int? {
+        let active = folders
+        guard let source = active.first(where: { $0.id == sourceID }),
+              !source.isPrivate || unlocked else { return nil }
+        return active.filter { $0.isPrivate == source.isPrivate }.firstIndex { $0.id == targetID }
+    }
+}
+
 struct FoldersScreen: View {
     @Environment(Planner.self) var model
     var body: some View {
@@ -34,7 +43,9 @@ struct FoldersScreen: View {
                                 .draggable("folder:" + folder.id)
                                 .dropDestination(for:String.self) { values,_ in
                                     guard let raw = values.first, raw.hasPrefix("folder:") else { return false }
-                                    return model.send("editList",["id":String(raw.dropFirst(7)), "index":model.state.lists.filter { $0.deletedAt == nil }.firstIndex { $0.id == folder.id } ?? 0])
+                                    let source = String(raw.dropFirst(7))
+                                    guard let index = model.state.dropIndex(for: source, onto: folder.id) else { return false }
+                                    return model.send("editList", ["id": source, "index": index])
                                 }
                         }
                     }.surface()

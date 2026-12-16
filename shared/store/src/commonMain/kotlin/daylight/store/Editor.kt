@@ -116,10 +116,29 @@ internal class Editor(private val state: State, private val env: Environment, pr
         lists[c.id] = item.copy(name = c.name?.trim() ?: item.name, icon = c.icon ?: item.icon,
             color = c.color ?: item.color, isPrivate = c.isPrivate ?: item.isPrivate, archived = c.archived ?: item.archived)
         c.index?.let { index ->
-            val all = lists.values.filter { it.id != c.id && it.deletedAt == null }.sortedBy { it.order }.toMutableList()
-            require(index in 0..all.size)
-            all.add(index, lists.getValue(c.id))
-            all.forEachIndexed { i, l -> lists[l.id] = l.copy(order = i) }
+            val edited = lists.getValue(c.id)
+            require(!edited.archived) { "Cannot reorder an archived list" }
+            // The index counts active peers of the same privacy, even while unlocked.
+            // Rotate their existing slots so unrelated records never enter this undo.
+            val (peers, fixed) = lists.values.partition {
+                it.deletedAt == null && !it.archived && it.isPrivate == edited.isPrivate
+            }
+            val ordered = peers.sortedBy { it.order }
+            require(index in ordered.indices) { "Invalid position" }
+            val from = ordered.indexOfFirst { it.id == c.id }
+            if (from == index) return
+            val moved = ordered.toMutableList()
+            moved.add(index, moved.removeAt(from))
+            val used = fixed.mapTo(mutableSetOf()) { it.order }
+            moved.forEachIndexed { i, row ->
+                var slot = ordered[i].order
+                // Older libraries can contain tied ranks after a permanent deletion.
+                while (!used.add(slot)) {
+                    require(slot < Int.MAX_VALUE) { "Invalid list order" }
+                    slot++
+                }
+                if (slot != row.order) lists[row.id] = row.copy(order = slot)
+            }
         }
     }
 
@@ -364,8 +383,9 @@ internal class Editor(private val state: State, private val env: Environment, pr
             is SetAlertDefaults -> state.preferences = state.preferences.copy(alertDefaults = c.validated())
             Undo, Redo -> error("Handled by journal")
         }
-        val tree = Tree(tasks)
         state.updateAlertAnchors(alertBefore, c, result)
+        // Tree snapshots task values, so roll up progress only after anchors have updated the parent.
+        val tree = Tree(tasks)
         tree.recompute(tasks, now)
         for (item in tasks.values.filter { it.deletedAt == null && it.parentId != null &&
             (it.deadline != null || it.repeatRule != null || it.blocks.isNotEmpty()) }) {
