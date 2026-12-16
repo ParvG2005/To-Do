@@ -86,7 +86,7 @@ internal class AssistantSession(private val model: Planner) {
         val text = input.trim()
         if (text.isEmpty() || busy || !model.pro.assistantEnabled) return
         pending = null
-        request { model.store.assistantPreview(text) }
+        request { (model.app as? LocalPreview)?.preview(model, text) ?: model.store.assistantPreview(text) }
     }
 
     fun drop(index: Int) {
@@ -108,6 +108,12 @@ internal class AssistantSession(private val model: Planner) {
                 }
             } catch (cancel: CancellationException) {
                 throw cancel
+            } catch (e: PreviewUnavailable) {
+                problem = when {
+                    e.duringReply -> "The reply reached the preview limit. Try fewer changes at a time."
+                    e.tooLong -> "Too much context for this preview. Try a more specific request."
+                    else -> "This request isn’t available for preview."
+                }
             } catch (_: Exception) {
                 problem = "Couldn’t preview that request. Try changing the wording."
             } finally {

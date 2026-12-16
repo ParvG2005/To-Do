@@ -14,3 +14,14 @@ First pass/
 iosApp/Local.xcconfig
 .idea/
 *.iml
+
+# Checkpoint preview (external files only)
+**/ckpt1/
+*.safetensors
+*.gguf
+*.litertlm
+*.tflite
+*.npz
+
+# Ephemeral loopback credential
+preview-api.key

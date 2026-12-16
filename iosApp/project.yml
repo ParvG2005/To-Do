@@ -40,7 +40,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: "$(DAYLIGHT_ID)"
         INFOPLIST_FILE: Daylight/Info.plist
         CODE_SIGN_ENTITLEMENTS: Daylight/Daylight.entitlements
-        OTHER_LDFLAGS: "$(inherited) -framework DaylightShared -lsqlite3"
+        OTHER_LDFLAGS: "$(inherited) -framework DaylightShared -lsqlite3 $(DAYLIGHT_CHECKPOINT_LDFLAGS)"
     dependencies:
       - target: SharedModules
       - target: DaylightWidgets

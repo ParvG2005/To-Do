@@ -25,6 +25,7 @@ android {
         }
     }
     buildTypes {
+        debug { applicationIdSuffix = ".ckpt17" }
         create("benchmark") {
             initWith(getByName("release"))
             applicationIdSuffix = ".benchmark"
@@ -47,6 +48,7 @@ android {
 }
 
 dependencies {
+    debugImplementation("com.google.ai.edge.litertlm:litertlm-android:0.20.1")
     implementation(project(":shared:scheduler"))
     val bom = platform("androidx.compose:compose-bom:2026.12.00")
     implementation(bom)

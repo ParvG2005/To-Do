@@ -22,7 +22,10 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.*
 
-class DaylightApp:Application() {
+internal class PreviewUnavailable(val tooLong: Boolean, val duringReply: Boolean = false) : Exception()
+internal interface LocalPreview { fun preview(model: Planner, text: String): String }
+
+open class DaylightApp:Application() {
     override fun onCreate() {
         super.onCreate()
         DaylightAlerts.start(this)

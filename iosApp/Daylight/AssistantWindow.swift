@@ -1,4 +1,34 @@
 import SwiftUI
+#if CHECKPOINT_PREVIEW && DEBUG && targetEnvironment(simulator)
+import class DaylightShared.DaylightStore
+
+// Only the store's read-only prompt transaction crosses actors. The session's
+// proposal, cancel and apply operations remain serialized on the main actor.
+private struct CheckpointInput: @unchecked Sendable {
+    let store: DaylightStore
+
+    func response(for request: String) async throws -> String {
+        var countError: Error?
+        var tooLong = false
+        let messages = store.assistantModelMessages(request: request, responseTokens: 192) { json in
+            do {
+                let count = try CheckpointRuntime.shared.count(messages: json)
+                tooLong = count > 832
+                return .init(value: Int32(clamping: count))
+            } catch {
+                countError = error
+                return .init(value: Int32(0))
+            }
+        }
+        if let countError { throw countError }
+        guard messages != "[]" else {
+            throw BackupReceipt.Failure(message: tooLong ? "Too much context for this preview. Try a more specific request." : "This request isn’t available for preview.")
+        }
+        try _Concurrency.Task.checkCancellation()
+        return try await CheckpointRuntime.shared.generate(messages: messages)
+    }
+}
+#endif
 
 struct AssistantProposal: Decodable {
     struct Card: Decodable {
@@ -42,7 +72,17 @@ struct AssistantProposal: Decodable {
     private(set) var raw: String?
     var error: String?
 
+    #if CHECKPOINT_PREVIEW && DEBUG && targetEnvironment(simulator)
+    @ObservationIgnored private var inference: _Concurrency.Task<Void, Never>?
+    private(set) var busy = false
+    #endif
+
     func reset() {
+        #if CHECKPOINT_PREVIEW && DEBUG && targetEnvironment(simulator)
+        inference?.cancel()
+        inference = nil
+        busy = false
+        #endif
         proposal = nil
         raw = nil
         error = nil
@@ -61,6 +101,31 @@ struct AssistantProposal: Decodable {
         let request = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard model.pro.available, !request.isEmpty else { return }
         reset()
+        #if CHECKPOINT_PREVIEW && DEBUG && targetEnvironment(simulator)
+        if model.usesCheckpoint {
+            model.store.assistantCancel()
+            busy = true
+            let input = CheckpointInput(store: model.store)
+            inference = _Concurrency.Task { [weak self, weak model] in
+                defer {
+                    if !_Concurrency.Task.isCancelled {
+                        self?.busy = false
+                        self?.inference = nil
+                    }
+                }
+                do {
+                    let output = try await input.response(for: request)
+                    try _Concurrency.Task.checkCancellation()
+                    guard let self, let model, model.pro.available else { return }
+                    self.present(model.store.assistantModelPreview(request: request, response: output, schemaVersion: 5))
+                } catch {
+                    guard !_Concurrency.Task.isCancelled else { return }
+                    self?.error = error.localizedDescription
+                }
+            }
+            return
+        }
+        #endif
         present(model.store.assistantPreview(request: request))
     }
 
@@ -133,6 +198,9 @@ struct AssistantSurface: ViewModifier {
     @AppStorage("assistant.orb.y") private var y = 1.0
     @GestureState private var delta = CGSize.zero
     @State private var open = false
+    #if CHECKPOINT_PREVIEW && DEBUG && targetEnvironment(simulator)
+    @State private var startedDemo = false
+    #endif
     var barHeight: CGFloat
     /// The capture pill's frame in the bottom bar (nil while the bar shows no pill).
     var dock: CGRect? = nil
@@ -227,6 +295,13 @@ struct AssistantSurface: ViewModifier {
                                 .accessibilityAction { open = true }
                                 .accessibilityAction(named: "Reset position") { x = 1.0; y = 1.0 }
                                 .position(position)
+                                #if CHECKPOINT_PREVIEW && DEBUG && targetEnvironment(simulator)
+                                .task(id: phase) {
+                                    guard phase == .active, !startedDemo, model.usesCheckpoint, CheckpointDemo.pending else { return }
+                                    startedDemo = true
+                                    open = true
+                                }
+                                #endif
                         }
                     }
                 }
@@ -243,6 +318,9 @@ struct AssistantSurface: ViewModifier {
 private struct AssistantWindow: View {
     @Environment(Planner.self) private var model
     @State private var session = AssistantSession()
+    #if CHECKPOINT_PREVIEW && DEBUG && targetEnvironment(simulator)
+    @State private var runningDemo = false
+    #endif
     @State private var input = ""
     @State private var reviewHeight: CGFloat?
     @FocusState private var focused: Bool
@@ -277,8 +355,15 @@ private struct AssistantWindow: View {
                     } else if let error = session.error {
                         Text(error).font(.type(.bodyMd))
                     } else {
-                        Text("What would you like to change?").font(.head(24))
-                        suggestions
+                        #if CHECKPOINT_PREVIEW && DEBUG && targetEnvironment(simulator)
+                        if session.busy {
+                            ProgressView("Preparing preview…").accessibilityIdentifier("CheckpointBusy")
+                        } else {
+                            welcome
+                        }
+                        #else
+                        welcome
+                        #endif
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
                     .onGeometryChange(for: CGFloat.self) { ceil($0.size.height) } action: { reviewHeight = $0 }
@@ -300,17 +385,38 @@ private struct AssistantWindow: View {
             }
             if let message = model.speech.message { Text(message).font(.type(.bodySm)).foregroundStyle(Color.muted) }
             composer
+                #if CHECKPOINT_PREVIEW && DEBUG && targetEnvironment(simulator)
+                .disabled(session.busy)
+                #endif
         }
         .padding(.horizontal, 20).padding(.bottom, 10)
         .background { UnevenRoundedRectangle(topLeadingRadius: 14, topTrailingRadius: 14).fill(Color.sheet).ignoresSafeArea(edges: .bottom) }
         .foregroundStyle(Color.ink).tint(.blueInk)
         .accessibilityAddTraits(.isModal)
         .accessibilityAction(.escape, close)
+        #if CHECKPOINT_PREVIEW && DEBUG && targetEnvironment(simulator)
+        .onChange(of: session.busy) { _, busy in
+            if model.usesCheckpoint && !busy && session.error == nil { input = "" }
+        }
+        .disabled(runningDemo)
+        .task {
+            guard model.usesCheckpoint, CheckpointDemo.pending else { return }
+            CheckpointDemo.started = true
+            runningDemo = true
+            defer { runningDemo = false }
+            await runCheckpointDemo()
+        }
+        #endif
         .onDisappear {
             model.speech.stop()
             model.store.assistantCancel()
             session.reset()
         }
+    }
+
+    @ViewBuilder private var welcome: some View {
+        Text("What would you like to change?").font(.head(24))
+        suggestions
     }
 
     private func changes(_ proposal: AssistantProposal) -> some View {
@@ -395,7 +501,63 @@ private struct AssistantWindow: View {
     private func submit(_ text: String) {
         model.speech.stop()
         focused = false
+        #if CHECKPOINT_PREVIEW && DEBUG && targetEnvironment(simulator)
+        input = model.usesCheckpoint ? text : ""
+        #else
         input = ""
+        #endif
         session.ask(text, model: model)
     }
 }
+
+#if CHECKPOINT_PREVIEW && DEBUG && targetEnvironment(simulator)
+private extension AssistantWindow {
+    func runCheckpointDemo() async {
+        defer {
+            model.store.assistantCancel()
+            session.reset()
+        }
+        do {
+            let requests = try CheckpointDemo.prompts()
+            for (index, request) in requests.enumerated() {
+                try _Concurrency.Task.checkCancellation()
+                guard model.usesCheckpoint, model.pro.available else {
+                    CheckpointDemo.stream("Stopped · Preview unavailable")
+                    return
+                }
+                CheckpointDemo.stream("\(index + 1)/\(requests.count) \(request)")
+                submit(request)
+                let deadline = ContinuousClock.now.advanced(by: .seconds(120))
+                while session.busy {
+                    guard ContinuousClock.now < deadline else {
+                        CheckpointDemo.stream("Preview timed out")
+                        return
+                    }
+                    try await _Concurrency.Task.sleep(for: .milliseconds(50))
+                }
+                if let preview = session.proposal {
+                    var parts = [preview.outcome]
+                    if !preview.message.isEmpty { parts.append(preview.message) }
+                    for card in preview.cards {
+                        var detail = card.title
+                        if !card.meta.isEmpty { detail += " (\(card.meta))" }
+                        if !card.items.isEmpty { detail += " [\(card.items.joined(separator: ", "))]" }
+                        parts.append(detail)
+                    }
+                    if preview.needsReview { parts.append(preview.actionLabel) }
+                    CheckpointDemo.stream(parts.joined(separator: " · "))
+                } else {
+                    CheckpointDemo.stream(session.error ?? "No preview")
+                }
+                // Keep the review visible briefly and discard it without applying any changes.
+                try await _Concurrency.Task.sleep(for: .milliseconds(500))
+                model.store.assistantCancel()
+                session.reset()
+            }
+            CheckpointDemo.stream("Finished \(requests.count) requests")
+        } catch {
+            CheckpointDemo.stream("Stopped · \(error.localizedDescription)")
+        }
+    }
+}
+#endif

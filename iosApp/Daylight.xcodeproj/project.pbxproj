@@ -92,6 +92,7 @@
 		EA7D7F21D24D63AD8378A9D0 /* Agenda.swift in Sources */ = {isa = PBXBuildFile; fileRef = F610E65930150072EA901678 /* Agenda.swift */; };
 		EB7CEA649D40746A50A1B91E /* SharePayload.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1706E63D34F1851484F74F5E /* SharePayload.swift */; };
 		EE09C973FFF91E58A9618293 /* AssistantWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC2B934101B8372E6B8CF0D8 /* AssistantWindow.swift */; };
+		ADBA87567B79C1332F011112 /* CheckpointRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC8587567B79C1332F011112 /* CheckpointRuntime.swift */; };
 		F9F80C0A7CB794C2E7279FF2 /* PlanScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = B955354DB4A9745FEED0A20E /* PlanScreen.swift */; };
 		FD0BC2CE21FF729012878D2F /* Lists.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82A382627C1D9159D88C4FFE /* Lists.swift */; };
 /* End PBXBuildFile section */
@@ -220,6 +221,7 @@
 		D7DC5181B18265874A63315F /* TrackerBridgeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrackerBridgeTests.swift; sourceTree = "<group>"; };
 		DB4A5ACAA0729689F64EA233 /* Track.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Track.swift; sourceTree = "<group>"; };
 		DC2B934101B8372E6B8CF0D8 /* AssistantWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssistantWindow.swift; sourceTree = "<group>"; };
+		CC8587567B79C1332F011112 /* CheckpointRuntime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CheckpointRuntime.swift; sourceTree = "<group>"; };
 		E38D828FE4D1F56919064A3E /* Timeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Timeline.swift; sourceTree = "<group>"; };
 		E81878BD38358ABA7E8E62E0 /* DaylightWidgets.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = DaylightWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		F610E65930150072EA901678 /* Agenda.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Agenda.swift; sourceTree = "<group>"; };
@@ -248,6 +250,7 @@
 				8F5BC3E17CE49300E33FEDE5 /* Services */,
 				F610E65930150072EA901678 /* Agenda.swift */,
 				DC2B934101B8372E6B8CF0D8 /* AssistantWindow.swift */,
+				CC8587567B79C1332F011112 /* CheckpointRuntime.swift */,
 				393D933148375CAE03C5D95D /* BackupScreen.swift */,
 				C1DCDE6FC1381B288D4C7894 /* DaylightApp.swift */,
 				17F3684577F39369F1D689B0 /* DaylightPro.swift */,
@@ -609,6 +612,7 @@
 			files = (
 				EA7D7F21D24D63AD8378A9D0 /* Agenda.swift in Sources */,
 				EE09C973FFF91E58A9618293 /* AssistantWindow.swift in Sources */,
+				ADBA87567B79C1332F011112 /* CheckpointRuntime.swift in Sources */,
 				B43F2968A22CFFDA5847424D /* BackupScreen.swift in Sources */,
 				773AB34D9FB39F8ACBE8B9B4 /* CaptureSpeech.swift in Sources */,
 				4F8A3B6B3881CEF959B45BE4 /* DaylightApp.swift in Sources */,
@@ -771,7 +775,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				OTHER_LDFLAGS = "$(inherited) -framework DaylightShared -lsqlite3";
+				OTHER_LDFLAGS = "$(inherited) -framework DaylightShared -lsqlite3 $(DAYLIGHT_CHECKPOINT_LDFLAGS)";
 				PRODUCT_BUNDLE_IDENTIFIER = "$(DAYLIGHT_ID)";
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
