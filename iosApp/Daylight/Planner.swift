@@ -140,6 +140,9 @@ enum SectionTab: String, CaseIterable { case today = "Today", inbox = "Inbox", l
     var publishesSystemData = false
     let reminders = ReminderService()
     let pro: DaylightPro
+    #if CHECKPOINT_PREVIEW && DEBUG && targetEnvironment(simulator)
+    var usesCheckpoint = false
+    #endif
     private let clock: () -> Date
     var now: Date
     var state = LibraryState()

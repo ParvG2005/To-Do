@@ -5,6 +5,53 @@ import SwiftUI
     @State private var model: Planner
     init() {
         let files = FileManager.default
+        #if CHECKPOINT_PREVIEW && DEBUG && targetEnvironment(simulator)
+        if CheckpointDemo.requested {
+            // Every preview gets a fresh store outside the App Group, even after a failed import.
+            let run = "\(CheckpointDemo.slug ?? "invalid")-\(UUID().uuidString)"
+            let path = URL.applicationSupportDirectory.appending(path: "checkpoint-\(run).sqlite").path
+            try? files.createDirectory(at: URL.applicationSupportDirectory, withIntermediateDirectories: true)
+            let defaults = UserDefaults(suiteName: "Daylight.CheckpointPreview.\(run)")!
+            let planner = Planner(path: path, pro: DaylightPro(defaults: defaults))
+            _model = State(initialValue: planner)
+            do {
+                guard let slug = CheckpointDemo.slug else {
+                    throw BackupReceipt.Failure(message: "Unknown checkpoint persona.")
+                }
+                guard CheckpointDemo.hasModel else {
+                    throw BackupReceipt.Failure(message: "No checkpoint or local API key is installed.")
+                }
+                guard planner.error == nil, planner.state.tasks.isEmpty,
+                      planner.state.lists.isEmpty, planner.state.tracking.trackers.isEmpty else {
+                    throw BackupReceipt.Failure(message: "The demo needs an empty store.")
+                }
+                if slug != "empty" {
+                    let world = URL.documentsDirectory.appending(path: "\(slug)-public.daylight")
+                    let data = try Data(contentsOf: world).base64EncodedString()
+                    let info = try BackupReceipt.read(planner.store.inspectBackup(data: data))
+                    guard info.includesPrivate == false else {
+                        throw BackupReceipt.Failure(message: "The checkpoint preview needs a public world.")
+                    }
+                    _ = try BackupReceipt.read(planner.store.restoreBackup(data: data, confirmed: true))
+                    planner.reload()
+                    guard planner.error == nil, !planner.state.tasks.isEmpty,
+                          !planner.state.lists.contains(where: \.isPrivate),
+                          !planner.state.tracking.trackers.contains(where: \.isPrivate) else {
+                        throw BackupReceipt.Failure(message: "The public checkpoint world is unavailable.")
+                    }
+                }
+                planner.usesCheckpoint = true
+                planner.pro.activate(.monthly)
+                UserDefaults.standard.set(false, forKey: "assistant.orb.hidden")
+                CheckpointDemo.stream("Loaded \(slug)")
+            } catch {
+                planner.error = error.localizedDescription
+                CheckpointDemo.stream("Stopped · \(error.localizedDescription)")
+            }
+            // Fixture alerts, Spotlight results and widgets stay disconnected.
+            return
+        }
+        #endif
         let group = Bundle.main.object(forInfoDictionaryKey: "DaylightGroup") as? String
         let folder = group.flatMap { files.containerURL(forSecurityApplicationGroupIdentifier:$0) } ??
             files.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0]
@@ -251,3 +298,41 @@ struct BottomBar: View {
         }
     }
 }
+
+#if CHECKPOINT_PREVIEW && DEBUG && targetEnvironment(simulator)
+@MainActor enum CheckpointDemo {
+    private static let arguments = ProcessInfo.processInfo.arguments
+    static let slug: String? = {
+        guard let flag = arguments.firstIndex(of: "-persona") else { return "grad-student" }
+        let allowed = ["empty", "bakery-owner", "college-student", "freelance-designer",
+                       "grad-student", "retiree", "working-parent"]
+        guard let value = arguments.dropFirst(flag + 1).first, allowed.contains(value) else { return nil }
+        return value
+    }()
+    static let hasModel = FileManager.default.isReadableFile(
+        atPath: URL.documentsDirectory.appending(path: "model.gguf").path) || FileManager.default.fileExists(
+        atPath: URL.documentsDirectory.appending(path: "preview-api.key").path)
+    static let requested = arguments.contains("-persona") || arguments.contains("-daylight-checkpoint-demo")
+        || (hasModel && FileManager.default.isReadableFile(
+            atPath: URL.documentsDirectory.appending(path: "grad-student-public.daylight").path))
+    static var started = false
+    static var pending: Bool {
+        guard #available(iOS 27.3, *) else { return false }
+        return !started && arguments.contains("-ui-testing") && arguments.contains("-daylight-checkpoint-demo")
+    }
+
+    static func stream(_ message: String) {
+        FileHandle.standardOutput.write(Data("[CheckpointDemo] \(message)\n".utf8))
+    }
+
+    static func prompts() throws -> [String] {
+        guard let slug else { throw BackupReceipt.Failure(message: "Unknown checkpoint persona.") }
+        let source = URL.documentsDirectory.appending(path: "\(slug)-prompts.json")
+        let prompts = try JSONDecoder().decode([String].self, from: Data(contentsOf: source))
+        guard !prompts.isEmpty, prompts.allSatisfy({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else {
+            throw BackupReceipt.Failure(message: "Expected nonempty checkpoint prompts.")
+        }
+        return prompts
+    }
+}
+#endif
