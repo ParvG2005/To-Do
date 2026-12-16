@@ -387,6 +387,23 @@ class AssistantStoreTest {
         assertEquals("2", snapshot().tracking!!.entries.single().value("amount"))
     }
 
+    @Test fun exactTaskTitleDoesNotPullInTrackerWithSameWord() = scenario {
+        val plants = run(CreateTask("Water the plants"))
+        val water = run(SaveTracker(Tracker(name = "Water", fields = listOf(TrackField("amount", "Amount", "count", unit = "glasses")))))
+        repeat(12) { run(LogEntry(water, listOf(TrackValue("amount", "2")))) }
+        fun trackers(text: String) = codec.parseToJsonElement(store.assistantContext(text)).jsonObject
+            .getValue("context").jsonObject["trackers"]?.jsonArray.orEmpty()
+            .map { it.jsonObject.getValue("id").jsonPrimitive.content }
+        val task = store.assistantContext("Complete Water the plants")
+        assertContains(task, plants)
+        assertFalse(water in task, "a task request must not include the Water tracker or its entries")
+        assertFalse("\"entries\"" in task)
+        assertEquals(listOf(water), trackers("Log 2 glasses of water"))
+        assertEquals(listOf(water), trackers("Complete Water the plants and log 2 glasses of water"))
+        val preview = store.assistantPreview("Complete Water the plants").preview()
+        assertEquals("Complete · Water the plants", preview.cards.single().title)
+    }
+
     @Test fun undoCardNamesWhatItReverts() = scenario {
         run(CreateTask("Call landlord"))
         val undo = store.assistantPreview("Undo").preview().cards.single()

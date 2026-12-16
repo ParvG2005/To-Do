@@ -31,13 +31,14 @@ internal class AssistantContext(val state: State, val env: Environment, val requ
     private val alertDefaultsRelevant =
         Regex("\\b(due|deadline|remind|alert|alerts|reminder|reminders|notification|notifications|notify|repeat|every|block|schedule|reschedule)\\b")
             .containsMatchIn(query)
-    private fun score(name: String): Int {
+    private fun score(name: String, text: String = query, textWords: Set<String> = queryWords): Int {
         val key = words(name)
-        if (key.isNotEmpty() && " $query ".contains(" $key ")) return 1000 + key.length
-        return normalizedWords(name).count { it in queryWords }
+        if (key.isNotEmpty() && " $text ".contains(" $key ")) return 1000 + key.length
+        return normalizedWords(name).count { it in textWords }
     }
-    private fun <T> ranked(source: Collection<T>, name: (T) -> String): List<T> =
-        source.map { it to score(name(it)) }.filter { it.second > 0 }
+    private fun <T> ranked(source: Collection<T>, text: String = query, textWords: Set<String> = queryWords,
+                           name: (T) -> String): List<T> =
+        source.map { it to score(name(it), text, textWords) }.filter { it.second > 0 }
             .sortedByDescending { it.second }.take(MAX_MATCHES).map { it.first }
 
     private fun visible(id: String?) = id == null || state.lists[id]?.isPrivate == false
@@ -75,9 +76,13 @@ internal class AssistantContext(val state: State, val env: Environment, val requ
     val lists = (namedLists + publicLists.filter { l -> selected.any { it.listId == l.id } } + listOrder)
         .distinctBy { it.id }.take(MAX_MATCHES * 2).associateBy { it.id }
     private val privacy = AssistantPrivacy(state)
+    // Trackers match only the words outside exactly named task titles. "Complete Water the plants" names a
+    // task; its first word must not also pull in a tracker called Water with its recent entries, which can
+    // fill the prompt on their own. "Log 2 glasses of water" and "... and log water" still match.
+    private val besideTasks = exact.fold(" $query ") { text, t -> text.replace(" ${words(t.title)} ", " ") }.trim()
     val trackers = ranked(state.trackers.values.filter {
         !it.isPrivate && (it.deletedAt == null || restoring)
-    }) { it.name }.associateBy { it.id }
+    }, besideTasks, normalizedWords(besideTasks).toSet()) { it.name }.associateBy { it.id }
     val templates = ranked(state.templates.values.filter {
         it.privateListId == null && it.tasks.all { t -> visible(t.listId) } && privacy.permits(listOf("template:${it.id}"))
     }) { it.name }.associateBy { it.id }
