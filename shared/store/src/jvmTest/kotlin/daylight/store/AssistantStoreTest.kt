@@ -436,24 +436,26 @@ class AssistantStoreTest {
         // A prompt that already fits is byte-identical to the untrimmed one.
         val request = "Jot down more spare pack tape"
         val roomy = store.assistantModelMessages(request, 192) { 1 }
-        assertEquals(AssistantPrompt.messages(store.assistantContext(request), 192) { 1 }, roomy)
+        assertEquals(AssistantPrompt.messages(AssistantIds.of(store.assistantContext(request)).prompt, 192) { 1 }, roomy)
         assertEquals(12, count("tasks", roomy))
 
         // Over the allowance, weak matches go first; the exactly named task always stays.
-        val full = chars(AssistantPrompt.messages(store.assistantContext(request), 192) { 1 })
+        val full = chars(AssistantPrompt.messages(AssistantIds.of(store.assistantContext(request)).prompt, 192) { 1 })
         val tight = store.assistantModelMessages(request, 1024 - (full * 2 / 3)) { chars(it) }
         assertNotEquals("[]", tight)
         val kept = shown(tight).getValue("tasks").jsonArray.map { it.jsonObject.getValue("id").jsonPrimitive.content }
         assertTrue(kept.size < 12, kept.toString())
         // The answer is checked against the trimmed prompt: a candidate it no longer showed is refused.
-        val dropped = store.readRows().let { State(it) }.tasks.values.first { it.title.startsWith("Pack spare box") && it.id !in kept }
+        val dropped = store.readRows().let { State(it) }.tasks.values.first {
+            it.title.startsWith("Pack spare box") && it.id.filter { c -> c != '-' }.take(10) !in kept
+        }
         val wrong = store.assistantModelPreview(request, propose(CompleteTasks(listOf(dropped.id), true)), 5)
         assertEquals("clarify", wrong.preview().outcome)
         assertEquals("propose", store.assistantModelPreview(request, propose(CreateTask("Spare pack tape")), 5).preview().outcome)
 
         // Logging keeps the tracker and only the newest entries once the prompt is too long.
         val log = "Log 2 glasses of water"
-        val logFull = chars(AssistantPrompt.messages(store.assistantContext(log), 192) { 1 })
+        val logFull = chars(AssistantPrompt.messages(AssistantIds.of(store.assistantContext(log)).prompt, 192) { 1 })
         val logTight = store.assistantModelMessages(log, 1024 - (logFull * 3 / 4)) { chars(it) }
         assertNotEquals("[]", logTight)
         assertEquals(1, count("trackers", logTight))
@@ -464,6 +466,54 @@ class AssistantStoreTest {
         // The public context (used for training contexts) is never trimmed.
         assertEquals(12, codec.parseToJsonElement(store.assistantContext(request)).jsonObject
             .getValue("context").jsonObject.getValue("tasks").jsonArray.size)
+    }
+
+    @Test fun modelSeesShortIdsAndItsRepliesAreMappedBackToRealOnes() = scenario {
+        val folder = run(CreateList("Errands"))
+        val stamps = run(CreateTask("Buy stamps", listId = folder))
+        val post = run(CreateTask("Post the parcel", listId = folder, parentId = stamps))
+        val swim = run(CreateTask("Swim class", repeatRule = RepeatRule("weekly", "2026-12-01", times = listOf("10:00"))))
+        fun prompt(request: String) = codec.parseToJsonElement(store.assistantModelMessages(request, 192) { 1 })
+            .jsonArray[1].jsonObject.getValue("content").jsonPrimitive.content
+        fun short(id: String) = id.filter { it != '-' }.take(10)
+
+        val request = "mark Buy stamps and Post the parcel done"
+        val shown = prompt(request)
+        // No UUID reaches the model; each record appears under its first 10 hex digits.
+        assertFalse(Regex("[0-9a-f]{8}-[0-9a-f]{4}-").containsMatchIn(shown), shown)
+        for (id in listOf(folder, stamps, post)) assertTrue("\"${short(id)}\"" in shown, shown)
+        // The public context keeps real IDs.
+        assertTrue(store.assistantContext(request).contains(stamps))
+
+        val reply = propose(CompleteTasks(listOf(stamps, post), true))
+            .replace(stamps, short(stamps)).replace(post, short(post))
+        val preview = store.assistantModelPreview(request, reply, 5)
+        assertEquals("propose", preview.preview().outcome, preview)
+        assertTrue(apply(preview))
+        assertTrue(task(stamps).done && task(post).done)
+
+        // Occurrence IDs keep their date suffix after the short task ID.
+        val skip = "Skip Swim class on 1 December 2026"
+        assertTrue("${short(swim)}@2026-12-01T10:00" in prompt(skip), prompt(skip))
+        // A short ID that was not in the prompt maps to nothing and is refused.
+        val stranger = propose(CompleteTasks(listOf("0123456789"), true))
+        assertEquals("clarify", store.assistantModelPreview(request, stranger, 5).preview().outcome)
+    }
+
+    @Test fun learnedSuggestionIdsAreShortInThePromptAndRestoredForTheReply() = scenario {
+        val id = run(CreateTask("Renew metro card"))
+        run(CompleteTasks(listOf(id), true))
+        val request = "dismiss the Renew metro card suggestion"
+        val shown = codec.parseToJsonElement(store.assistantModelMessages(request, 192) { 1 })
+            .jsonArray[1].jsonObject.getValue("content").jsonPrimitive.content
+        assertFalse("pattern/" in shown, shown)
+        val memory = codec.parseToJsonElement(shown).jsonObject.getValue("context").jsonObject.getValue("memory").jsonArray
+            .single().jsonObject.getValue("id").jsonPrimitive.content
+        assertTrue(Regex("m[0-9a-f]{4}").matches(memory), memory)
+        val real = codec.parseToJsonElement(store.assistantContext(request)).jsonObject.getValue("context").jsonObject
+            .getValue("memory").jsonArray.single().jsonObject.getValue("id").jsonPrimitive.content
+        val reply = propose(DismissSuggestion(real)).replace(real, memory)
+        assertEquals("propose", store.assistantModelPreview(request, reply, 5).preview().outcome)
     }
 
     @Test fun undoCardNamesWhatItReverts() = scenario {

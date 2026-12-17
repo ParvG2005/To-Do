@@ -49,7 +49,7 @@ class DaylightStore @JvmOverloads internal constructor(
         for (level in 0..AssistantFit.MAX_LEVEL) {
             val input = assistant.context(request, level)
             if (input == "{}" || "<|" in input) return "[]"
-            val messages = AssistantPrompt.messages(input, responseTokens, countPromptTokens)
+            val messages = AssistantPrompt.messages(AssistantIds.of(input).prompt, responseTokens, countPromptTokens)
             if (messages != "[]") return messages.also { assistant.rememberFit(request, level) }
         }
         assistant.rememberFit(request, 0)

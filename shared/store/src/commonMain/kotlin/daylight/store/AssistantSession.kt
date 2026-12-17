@@ -181,7 +181,8 @@ internal class AssistantSession(private val store: DaylightStore) {
                 val answer = if (response == null) AssistantParser(scope).answer() else {
                     require(response.length <= 32_768)
                     require(!AssistantPrivacy(scope.state).mentions(response))
-                    modelAnswer(response)
+                    // The model saw short IDs; map them back to the real IDs it was shown.
+                    modelAnswer(AssistantIds.of(publicInput(scope, operations())).restore(response))
                 }
                 if (answer.outcome == "propose") {
                     require(!medicalRecommendation.containsMatchIn(request))
