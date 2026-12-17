@@ -68,10 +68,19 @@ internal class AssistantContext(val state: State, val env: Environment, val requ
         }
         else -> emptyList()
     }
-    private val selected = (exact + alternatives + direct + pool.filter { t ->
+    private val related = pool.filter { t ->
         namedLists.any { it.id == t.listId } || t.parentId != null && direct.any { it.id == t.parentId } ||
             direct.any { it.parentId == t.id }
-    }).distinctBy { it.id }.take(MAX_MATCHES)
+    }
+    // "Check off everything left on X except Y" needs X's other items, which share no words with the
+    // request. Loose word matches would otherwise fill the cap first, so an exactly named task's open
+    // items rank right after the exact matches. They decide what fits, not the order tasks are shown in.
+    private val exactItems = pool.filter { t -> t.deletedAt == null && exact.any { it.id == t.parentId } }
+        .sortedWith(compareBy({ it.done }, { it.order }))
+    private val kept = (exact + exactItems + alternatives + direct + related).distinctBy { it.id }
+        .take(MAX_MATCHES).mapTo(hashSetOf()) { it.id }
+    private val selected = (exact + alternatives + direct + related + exactItems).distinctBy { it.id }
+        .filter { it.id in kept }
     val tasks = selected.associateBy { it.id }
     val lists = (namedLists + publicLists.filter { l -> selected.any { it.listId == l.id } } + listOrder)
         .distinctBy { it.id }.take(MAX_MATCHES * 2).associateBy { it.id }
@@ -94,7 +103,7 @@ internal class AssistantContext(val state: State, val env: Environment, val requ
     // A suggestion learned from a task shares the task's title. Unless the request is about the
     // suggestion itself ("dismiss the X suggestion", "pass on X this time", "default 10 minutes for X"),
     // showing both lets the model act on the memory entry when the user meant the task.
-    private val aboutMemory = Regex("""\b(sug+est\w*|memory|memories|remember\w*|forget\w*|un?pin\w*|un?mute\w*|dismiss\w*|presets?|setups?|default\w*|saved|durations?|pass on|not now for)\b""")
+    private val aboutMemory = Regex("""\b(sug+est\w*|memory|memories|remember\w*|forget\w*|(un)?pin\w*|(un)?mute\w*|dismiss\w*|presets?|setups?|default\w*|saved|durations?|pass on|not now for)\b""")
         .containsMatchIn(query)
     private val selectedTitles = selected.mapTo(hashSetOf()) { words(it.title) }
     val suggestions = ranked(publicSuggestions.filter { aboutMemory || words(it.name) !in selectedTitles }) { it.name }.ifEmpty {

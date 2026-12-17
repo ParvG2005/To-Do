@@ -196,7 +196,10 @@ internal fun AssistantContext.checkTarget(
                 for (id in c.ids) {
                     val t = working.tasks.getValue(id)
                     val inNamedList = lists[t.listId]?.let { named(positive, it.name) } == true
-                    require(named(positive, t.title) || bulk && inNamedList)
+                    // "Delete all the subtasks under X except Y" scopes the delete by a named parent.
+                    val underNamedTask = generateSequence(t.parentId) { working.tasks[it]?.parentId }.take(16)
+                        .any { parent -> tasks[parent]?.let { named(positive, it.title) } == true }
+                    require(named(positive, t.title) || bulk && (inNamedList || underNamedTask))
                 }
             }
         }

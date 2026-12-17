@@ -556,12 +556,51 @@ class AssistantStoreTest {
         assertTrue("Laundry" in memoryNames("pass on Laundry this time"))
         assertTrue("Renew metro card" in memoryNames("set the default time for Renew metro card to 9am"))
         assertTrue("Laundry" in memoryNames("drop the saved time for Laundry"))
+        assertTrue("Laundry" in memoryNames("\"Laundry\" doesn't need to be pinned anymore"))
+        assertTrue("Laundry" in memoryNames("mute Laundry"))
         // A request about the task shows only the task, so the model cannot pick the memory ID.
         for ((request, id) in listOf("metro card renewed, can you mark renew metro card done?" to card,
             "laundry's done" to laundry, "I think I forgot to tick off Laundry. mark it done" to laundry)) {
             assertEquals(emptyList(), memoryNames(request), request)
             assertTrue(store.assistantContext(request).contains(id), request)
         }
+    }
+
+    @Test fun bulkDeleteWithAnExceptionCanBeScopedByANamedParent() = scenario {
+        val parent = run(CreateTask("Fernleaf: social launch templates"))
+        val keep = run(CreateTask("Menu board update", parentId = parent))
+        val grid = run(CreateTask("Instagram post grid", parentId = parent))
+        val story = run(CreateTask("Story templates", parentId = parent))
+        val loose = run(CreateTask("Story templates for Oakhouse"))
+        val req = "delete all the subtasks under Fernleaf: social launch templates except Menu board update"
+        val safe = store.assistantModelPreview(req, propose(DeleteTasks(listOf(grid, story)), confirm = true), 5)
+        assertEquals("propose", safe.preview().outcome, safe)
+        // The kept item, the parent that would take it along, and a task outside the parent stay refused.
+        for (ids in listOf(listOf(grid, story, keep), listOf(parent), listOf(grid, loose))) {
+            assertTrue(store.assistantModelPreview(req, propose(DeleteTasks(ids), confirm = true), 5).preview().cards.isEmpty(), ids.toString())
+        }
+        // Without a bulk word the deleted tasks still have to be named.
+        val single = "delete the subtasks under Fernleaf: social launch templates except Menu board update"
+        assertTrue(store.assistantModelPreview(single, propose(DeleteTasks(listOf(grid, story)), confirm = true), 5).preview().cards.isEmpty())
+        assertTrue(apply(store.assistantModelPreview(req, propose(DeleteTasks(listOf(grid, story)), confirm = true), 5)))
+        assertNotNull(task(grid).deletedAt)
+        assertNull(task(keep).deletedAt)
+        assertNull(task(loose).deletedAt)
+    }
+
+    @Test fun exactlyNamedChecklistKeepsItsOpenItemsWhenManyTasksShareWords() = scenario {
+        val checklist = run(CreateTask("Market checklist"))
+        val items = listOf("Gazebo and weights", "Sample boards", "Rubbish bags").map { run(CreateTask(it, parentId = checklist)) }
+        val float = run(CreateTask("Float", parentId = checklist))
+        run(CompleteTasks(listOf(float), true))
+        repeat(14) { run(CreateTask("Market prep ${it + 1} left over")) }
+        val request = "check off everything left on Market checklist except Rubbish bags"
+        val ids = codec.parseToJsonElement(store.assistantContext(request)).jsonObject.getValue("context").jsonObject
+            .getValue("tasks").jsonArray.map { it.jsonObject.getValue("id").jsonPrimitive.content }
+        assertTrue(ids.containsAll(listOf(checklist) + items), ids.toString())
+        assertTrue(ids.size <= 12)
+        // Items that are already done come after open ones but still fit here.
+        assertTrue(float in ids)
     }
 
     @Test fun refusesInvalidBudgetsAndChatControlTokensBeforeInference() = scenario {
