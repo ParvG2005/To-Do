@@ -147,8 +147,8 @@ struct CaptureSheet: View {
                             var edited = captureAlerts
                             edited.remove(at: index)
                             customAlerts = edited
-                        } label: { Label(value.label, systemImage: "bell.badge").chip(active: true) }
-                        .accessibilityLabel("Remove alert, \(value.label)")
+                        } label: { Label(value.label(model.state.settings.timeFormat), systemImage: "bell.badge").chip(active: true) }
+                        .accessibilityLabel("Remove alert, \(value.label(model.state.settings.timeFormat))")
                     }
                     suggestions
                     Divider()

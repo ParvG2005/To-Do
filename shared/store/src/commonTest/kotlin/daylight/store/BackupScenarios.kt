@@ -49,7 +49,7 @@ internal fun Rig.checkBackupRoundTrip() {
     val data = archive()
     val preview = backupResult(store.inspectBackup(data))
     assertEquals(1,preview.trackers)
-    assertEquals(2,preview.entries)
+    assertEquals(1,preview.entries) // the deleted entry still travels in the file but isn't counted
     assertEquals("1.0",preview.appVersion)
     assertEquals(false,preview.includesPrivate)
     assertEquals("2026-12-15T04:30:00Z",preview.exportDate)

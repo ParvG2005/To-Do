@@ -30,10 +30,10 @@ struct NotificationPrimer: View {
                         Spacer()
                         Text("now").font(.bodyText(12))
                     }.foregroundStyle(Color.muted)
-                    Text("Water plants · 7:30 AM").font(.bodyText(17, bold: true))
+                    Text("Water plants · " + "07:30".reminderTime(model.state.settings.timeFormat)).font(.bodyText(17, bold: true))
                     Text("Starts in 10 min").font(.bodyText(14)).foregroundStyle(Color.muted)
                     HStack { Text("Complete").chip(); Text("Snooze 10 min").chip() }.padding(.top, 5)
-                }.padding(14).surface().accessibilityElement(children: .combine).accessibilityLabel("Example reminder. Water plants at 7:30 AM. Complete or snooze for ten minutes.")
+                }.padding(14).surface().accessibilityElement(children: .combine).accessibilityLabel("Example reminder. Water plants at " + "07:30".reminderTime(model.state.settings.timeFormat) + ". Complete or snooze for ten minutes.")
                 Button { model.reminders.permissionChoice(true) } label: {
                     Text("Continue").font(.bodyText(16, bold: true)).foregroundStyle(.white)
                         .frame(maxWidth: .infinity, minHeight: 50).background(Color.action, in: Capsule())

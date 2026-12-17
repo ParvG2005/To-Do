@@ -21,7 +21,7 @@ struct TaskReminders: View {
                     Button { editing = alert } label: {
                         HStack(spacing: 8) {
                             Image(systemName: "bell").foregroundStyle(Color.muted)
-                            Text(alert.label).foregroundStyle(Color.ink).multilineTextAlignment(.leading)
+                            Text(alert.label(model.state.settings.timeFormat)).foregroundStyle(Color.ink).multilineTextAlignment(.leading)
                             Spacer(minLength: 0)
                             if beyond.contains(alert.id) || model.reminders.failed.contains(where: { $0.hasSuffix("/" + alert.id) }) {
                                 Text("Not yet scheduled").font(.bodyText(12, bold: true)).foregroundStyle(Color.plum)

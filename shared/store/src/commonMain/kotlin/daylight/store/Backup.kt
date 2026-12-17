@@ -52,8 +52,12 @@ private inline fun <reified T> json(value: T) = codec.encodeToString(value).enco
 private class Backup(val manifest: BackupManifest, val state: State) {
     fun report(data: String? = null) = with(manifest) {
         BackupResult(true, data = data, appVersion = appVersion, schemaVersion = schemaVersion,
-            exportDate = exportDate, includesPrivate = includesPrivate, tasks = state.tasks.size,
-            lists = state.lists.size, trackers = state.trackers.size, entries = state.trackEntries.size)
+            exportDate = exportDate, includesPrivate = includesPrivate,
+            // Counts describe what the person will see; items in Recently Deleted travel in the file but aren't counted.
+            tasks = state.tasks.values.count { it.deletedAt == null },
+            lists = state.lists.values.count { it.deletedAt == null },
+            trackers = state.trackers.values.count { it.deletedAt == null },
+            entries = state.trackEntries.values.count { it.deletedAt == null })
     }
 
     fun encode(): String = with(state) {

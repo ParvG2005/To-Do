@@ -70,7 +70,8 @@ struct FoldersScreen: View {
                     }.surface()
                 }
                 Button { model.path.append(.archive) } label: {
-                    HStack { Text("Archived · \(model.state.lists.filter { $0.archived && $0.deletedAt == nil }.count) lists"); Spacer(); Image(systemName:"chevron.right") }
+                    let archived = model.state.lists.filter { $0.archived && $0.deletedAt == nil }.count
+                    HStack { Text(archived == 1 ? "Archived · 1 list" : "Archived · \(archived) lists"); Spacer(); Image(systemName:"chevron.right") }
                         .foregroundStyle(Color.muted).frame(minHeight:44)
                 }
             }.padding(20)

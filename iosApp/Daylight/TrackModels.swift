@@ -99,12 +99,12 @@ struct Tracker: Codable, Identifiable {
         return shown.formatted(.number.precision(.fractionLength(0...1)))
     }
     func amount(_ n:Double) -> String { targetField?.formatted(n) ?? n.formatted(.number.precision(.fractionLength(0...2))) }
-    func summary(_ values:[TrackValue]) -> String {
+    func summary(_ values:[TrackValue], _ timeFormat:String) -> String {
         fields.compactMap { f -> String? in
             guard let v = values.first(where:{ $0.fieldId == f.id }) else { return nil }
             if !v.choices.isEmpty { return f.options.filter { v.choices.contains($0.id) }.map(\.name).joined(separator:", ") }
             if f.type == "yesNo" { return f.role == "medicationTaken" ? (v.value == "true" ? "Taken" : "Skipped") : (v.value == "true" ? f.name : "No") }
-            if f.type == "time" { return v.value.reminderTime }
+            if f.type == "time" { return v.value.reminderTime(timeFormat) }
             if let number = Double(v.value), f.type != "text" { return (f.displayUnit.isEmpty ? f.name + " " : "") + f.formatted(number) }
             return v.value
         }.joined(separator:" · ")

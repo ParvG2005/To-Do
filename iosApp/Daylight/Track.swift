@@ -183,7 +183,7 @@ struct DoseRows: View {
         VStack(spacing:0) {
             ForEach(model.state.tracking.stats(t.id)?.doses ?? []) { dose in
                 HStack {
-                    VStack(alignment:.leading) { Text(t.name); Text(dose.time.reminderTime).foregroundStyle(Color.muted) }
+                    VStack(alignment:.leading) { Text(t.name); Text(dose.time.reminderTime(model.state.settings.timeFormat)).foregroundStyle(Color.muted) }
                     Spacer()
                     if let taken = dose.taken { Text(taken ? "Taken" : "Skipped").chip(active:taken) }
                     else {

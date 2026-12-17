@@ -173,12 +173,12 @@ struct TrackEdit: View {
             }
             Section("Reminders") {
                 Button { repeatEditor = true } label: {
-                    Label(t.repeatRule.map { $0.description + " · " + $0.times.map(\.reminderTime).joined(separator:", ") } ?? "Add reminder",systemImage:"bell")
+                    Label(t.repeatRule.map { $0.description + " · " + $0.times.map { $0.reminderTime(model.state.settings.timeFormat) }.joined(separator:", ") } ?? "Add reminder",systemImage:"bell")
                 }
                 if t.repeatRule != nil {
                     ForEach(t.alerts) { alert in
                         HStack {
-                            Text(alert.label)
+                            Text(alert.label(model.state.settings.timeFormat))
                             Spacer()
                             Button { t.alerts.removeAll { $0.id == alert.id } } label: { Image(systemName:"minus.circle") }
                                 .buttonStyle(.borderless).accessibilityLabel("Remove alert")

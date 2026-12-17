@@ -52,8 +52,8 @@ struct TrackDetail:View {
                                             if t.starterKind == "sleep", let duration = entry.value("duration").flatMap(Int.init) {
                                                 Text(duration.durationLabel).font(.bodyText(16,bold:true))
                                                 let details = entry.values.filter { $0.fieldId != "duration" }
-                                                Text(t.summary(details)).font(.bodyText(14)).foregroundStyle(Color.muted).multilineTextAlignment(.leading)
-                                            } else { Text(t.summary(entry.values)).font(.bodyText(16,bold:true)).multilineTextAlignment(.leading) }
+                                                Text(t.summary(details,model.state.settings.timeFormat)).font(.bodyText(14)).foregroundStyle(Color.muted).multilineTextAlignment(.leading)
+                                            } else { Text(t.summary(entry.values,model.state.settings.timeFormat)).font(.bodyText(16,bold:true)).multilineTextAlignment(.leading) }
                                             if entry.source == "task" {
                                                 let title = entry.sourceId.flatMap { model.state.item(String($0.prefix(while:{ $0 != "@" })))?.title }
                                                 Label(title.map { "Logged from “" + $0 + "”" } ?? "Logged from task",systemImage:"link").font(.bodyText(13)).foregroundStyle(Color.muted)
@@ -71,7 +71,7 @@ struct TrackDetail:View {
                     VStack(spacing:0) {
                         Button { model.path.append(.trackExcuses(id)) } label: { option("Excused days","calendar.badge.minus","") }
                         Divider()
-                        Button { model.modal = .trackEdit(t) } label: { option("Reminder","bell",t.repeatRule.map { $0.description + " " + $0.times.map(\.reminderTime).joined(separator:", ") } ?? "Off") }
+                        Button { model.modal = .trackEdit(t) } label: { option("Reminder","bell",t.repeatRule.map { $0.description + " " + $0.times.map { $0.reminderTime(model.state.settings.timeFormat) }.joined(separator:", ") } ?? "Off") }
                         if ["period","water","fitness","sleep"].contains(t.starterKind ?? "") {
                             Divider()
                             Button { healthSheet = true } label: { option("Apple Health","heart",t.healthRead || t.healthWrite ? "On" : "Off") }
@@ -232,7 +232,7 @@ private struct TrackChart:View {
     private func formatted(_ v:Double) -> String {
         if field?.type == "time" {
             let minutes = Int(v.rounded()) % 1440
-            return String(format:"%02d:%02d",minutes/60,minutes%60).reminderTime
+            return String(format:"%02d:%02d",minutes/60,minutes%60).reminderTime(model.state.settings.timeFormat)
         }
         if field?.type == "duration" || field?.formula == "elapsed" { return Int(v.rounded()).durationLabel }
         let unit = field?.displayUnit ?? ""
@@ -458,7 +458,7 @@ private struct TrackCycle:View {
                 ForEach(matches) { entry in
                     Button { model.modal = .trackLog(LogContext(tracker:t,entry:entry)) } label: {
                         HStack {
-                            Text(t.summary(entry.values)).foregroundStyle(Color.ink).multilineTextAlignment(.leading)
+                            Text(t.summary(entry.values,model.state.settings.timeFormat)).foregroundStyle(Color.ink).multilineTextAlignment(.leading)
                             Spacer()
                             Image(systemName:"pencil")
                         }.padding(14)

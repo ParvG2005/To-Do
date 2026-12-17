@@ -12,6 +12,16 @@ struct ReminderIntegrationTests {
         return Planner(path:root.appending(path:"Daylight.sqlite").path)
     }
 
+    @Test func alertLabelsFollowTimeFormat() {
+        let onTheDay = TaskReminder(id:"a", time:"09:30")
+        #expect(onTheDay.label("24") == "On the day · 09:30")
+        #expect(onTheDay.label("12") == "On the day · 9:30 AM")
+        let dayBefore = TaskReminder(id:"b", daysBefore:1, time:"18:00")
+        #expect(dayBefore.label("24") == "1 day before · 18:00")
+        #expect(dayBefore.label("12") == "1 day before · 6 PM")
+        #expect("07:05".reminderTime("24") == "07:05")
+    }
+
     @Test func authorizationAndReconciliation() throws {
         let model = try planner()
         let day = Dates.day(model.now.daysLater(2))

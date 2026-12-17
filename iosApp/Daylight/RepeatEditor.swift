@@ -58,7 +58,7 @@ struct RepeatEditor: View {
                 }
                 Section("Times of day") {
                     ForEach(rule.times,id:\.self) { t in
-                        HStack { Text(t.reminderTime); Spacer(); Button("Remove") { rule.times.removeAll { $0 == t } } }
+                        HStack { Text(t.reminderTime(model.state.settings.timeFormat)); Spacer(); Button("Remove") { rule.times.removeAll { $0 == t } } }
                     }
                     HStack {
                         DatePicker("Time",selection:$time,displayedComponents:.hourAndMinute).labelsHidden()

@@ -126,6 +126,16 @@ private struct DeletedRecord: Identifiable {
     let deleted: Date
     var trackerKind: String?
 
+    var icon: String {
+        if locked { return "lock" }
+        if isList { return "list.bullet" }
+        switch trackerKind {
+        case "Tracker": return "chart.line.uptrend.xyaxis"
+        case "Entry": return "square.and.pencil"
+        default: return "checkmark.circle"
+        }
+    }
+
     func daysLeft(now: Date) -> Int {
         max(0, min(30, Int(ceil(30 - now.timeIntervalSince(deleted) / 86_400))))
     }
@@ -174,7 +184,7 @@ struct TrashScreen: View {
         }
         let logs = state.tracking.entries.compactMap { e -> DeletedRecord? in
             guard let at = e.deletedAt, let t = state.tracking.item(e.trackerId),t.deletedAt == nil else { return nil }
-            return DeletedRecord(id:e.id,name:t.name + " · " + t.summary(e.values),isList:false,locked:t.locked,count:0,deleted:Date(timeIntervalSince1970:Double(at)/1000),trackerKind:"Entry")
+            return DeletedRecord(id:e.id,name:t.name + " · " + t.summary(e.values,state.settings.timeFormat),isList:false,locked:t.locked,count:0,deleted:Date(timeIntervalSince1970:Double(at)/1000),trackerKind:"Entry")
         }
         return (lists + items + trackers + logs).sorted { $0.deleted > $1.deleted }
     }
@@ -230,7 +240,7 @@ struct TrashScreen: View {
                 }
             } header: {
                 VStack(alignment: .leading, spacing: 28) {
-                    Label("Items are removed after 30 days. Swipe to restore or delete now.", systemImage: "clock")
+                    Label("Items are removed after 30 days. Tap an item, or swipe it left, to restore or delete it now.", systemImage: "clock")
                         .font(.bodyText(14))
                     Text(entries.count == 1 ? "1 ITEM" : "\(entries.count) ITEMS")
                         .font(.bodyText(12, bold: true)).tracking(0.5)
@@ -282,7 +292,7 @@ struct TrashScreen: View {
                 Image(systemName: selection.contains(entry.id) ? "checkmark.circle.fill" : "circle")
                     .foregroundStyle(Color.blueInk)
             }
-            Image(systemName: entry.locked ? "lock" : (entry.isList ? "list.bullet" : "checkmark.circle"))
+            Image(systemName: entry.icon)
                 .font(.system(size: 17)).frame(width: 36, height: 36)
                 .background(Color.tray, in: RoundedRectangle(cornerRadius: 8))
                 .accessibilityHidden(true)

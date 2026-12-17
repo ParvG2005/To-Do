@@ -12,7 +12,7 @@ extension Suggestion {
             }
         }
         if let repeatRule { parts.append(repeatRule.description) }
-        if let alert = alerts.first { parts.append(alert.label) }
+        if let alert = alerts.first { parts.append(alert.label(state.settings.timeFormat)) }
         return parts.joined(separator:" · ")
     }
 }
@@ -115,7 +115,7 @@ struct MemoryEditor: View {
             }
             Section("Alerts") {
                 ForEach(Array(alerts.enumerated()), id: \.offset) { index, alert in
-                    Button(role: .destructive) { alerts.remove(at: index) } label: { Label(alert.label, systemImage: "minus.circle") }
+                    Button(role: .destructive) { alerts.remove(at: index) } label: { Label(alert.label(model.state.settings.timeFormat), systemImage: "minus.circle") }
                 }
                 Menu("Add alert") {
                     ForEach([0, 5, 10, 15, 30, 60], id: \.self) { n in

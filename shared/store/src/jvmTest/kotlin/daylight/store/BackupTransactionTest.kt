@@ -16,6 +16,20 @@ class BackupTransactionTest {
         }
     }
 
+    @Test fun receiptCountsOnlyLiveItems() = withDatabase { _, source ->
+        source.run(CreateTask("Keep"))
+        val gone = source.run(CreateTask("In Recently Deleted"))
+        val list = source.run(CreateList("Old list"))
+        source.run(DeleteTasks(listOf(gone)))
+        source.run(DeleteList(list))
+        val data = requireNotNull(backupResult(source.store.exportBackup(false,"1.0")).data)
+        val receipt = backupResult(source.store.inspectBackup(data))
+        // Trashed rows still travel in the file, so a restore keeps Recently Deleted intact.
+        assertEquals(1, receipt.tasks)
+        assertEquals(0, receipt.lists)
+        assertTrue(data.isNotEmpty())
+    }
+
     @Test fun independentLibraryAndFailedWriteRollback() = withDatabase { _, source ->
         val folder = source.run(CreateList("Restored list"))
         val task = source.run(CreateTask("Imported", folder, tags = listOf("a","b"),

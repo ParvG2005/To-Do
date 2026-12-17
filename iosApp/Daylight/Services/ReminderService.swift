@@ -12,17 +12,18 @@ struct TaskReminder: Codable, Identifiable, Equatable {
     var zone: String?
     var kind = "normal"
 
-    var label: String {
+    /// `format` is the person's Time format setting: "12", "24" or "system".
+    func label(_ format: String) -> String {
         if kind == "ready-to-start" { return "Ready to start" }
         if let epochMillis {
             let date = Date(timeIntervalSince1970: Double(epochMillis) / 1000)
-            return date.formatted(.dateTime.day().month(.abbreviated)) + " " + Dates.clock(date)
+            return date.formatted(.dateTime.day().month(.abbreviated)) + " " + Dates.clock(date, format)
         }
         if daysBefore != 0 {
             let days = daysBefore == 1 ? "1 day before" : "\(daysBefore) days before"
-            return days + (time.map { " · " + $0.reminderTime } ?? "")
+            return days + (time.map { " · " + $0.reminderTime(format) } ?? "")
         }
-        if let time { return "On the day · " + time.reminderTime }
+        if let time { return "On the day · " + time.reminderTime(format) }
         let target = anchor == "deadline" ? "deadline" : anchor == "block" ? "block start" : "occurrence start"
         if offsetMin == 0 { return "At " + target }
         return "\(abs(offsetMin).reminderInterval) \(offsetMin < 0 ? "before" : "after") " + target
@@ -32,9 +33,10 @@ extension Int {
     var reminderInterval: String { self % 60 == 0 ? (self == 60 ? "1 hour" : "\(self / 60) hours") : "\(self) min" }
 }
 extension String {
-    var reminderTime: String {
+    /// An "HH:mm" string shown in the person's Time format setting.
+    func reminderTime(_ format: String) -> String {
         guard let date = Dates.format("HH:mm").date(from: self) else { return self }
-        return Dates.clock(date)
+        return Dates.clock(date, format)
     }
 }
 struct DefaultReminders: Codable {
