@@ -22,6 +22,17 @@ class AssistantStoreTest {
     private fun propose(vararg commands: Command, confirm: Boolean = false) =
         codec.encodeToString(AssistantAnswer("propose", commands.map { it.assistantCall() }, confirm, ""))
 
+    @Test fun calendarListsTheLocalWeekAheadWithWeekdayNames() = scenario {
+        now = kotlinx.datetime.Instant.parse("2026-12-17T20:00:00Z") // 01:30 Friday 18 December in Kolkata
+        val context = codec.parseToJsonElement(store.assistantContext("move it to Saturday")).jsonObject
+        assertEquals("2026-12-18T01:30:00", context.getValue("clock").jsonPrimitive.content)
+        val calendar = context.getValue("calendar").jsonArray.map { it.jsonPrimitive.content }
+        assertEquals(8, calendar.size)
+        assertEquals("Fri 2026-12-18", calendar.first())
+        assertEquals("Sat 2026-12-19", calendar[1])
+        assertEquals("Fri 2026-12-25", calendar.last())
+    }
+
     @Test fun prescriptionPickupIsAnErrandButAdviceIsStillRefused() = scenario {
         val id = run(CreateTask("Pick up prescription"))
         val request = "Mark Pick up prescription as done."

@@ -183,6 +183,13 @@ internal class AssistantContext(val state: State, val env: Environment, val requ
             put("request", request)
             val now = env.now().toLocalDateTime(zone)
             put("clock", "${now.date}T${now.time.toString().take(5)}:${now.second.toString().padStart(2, '0')}")
+            // Today and the next 7 days with weekday names, so "Saturday" or "next Fri" is a lookup, not date arithmetic.
+            putJsonArray("calendar") {
+                for (i in 0..7) {
+                    val day = now.date.plus(i, DateTimeUnit.DAY)
+                    add("${day.dayOfWeek.name.take(3).lowercase().replaceFirstChar { it.uppercase() }} $day")
+                }
+            }
             put("timeZone", zone.id)
             putJsonObject("context") {
                 putJsonArray("lists") {
