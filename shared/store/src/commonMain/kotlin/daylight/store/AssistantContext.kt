@@ -6,7 +6,12 @@ import kotlinx.serialization.json.*
 
 private const val MAX_MATCHES = 12
 private val word = Regex("[\\p{L}\\p{N}]+")
-internal fun words(text: String) = word.findAll(text.lowercase()).map { it.value }.joinToString(" ")
+/** Informal and Hinglish ways of saying a task is finished; matched on [words] output, so on whole lowercase words. */
+internal val completionPhrase = Regex(
+    "\\b(completed|finished|finish|ticked|tick|checked off|check it off|hogaya|hogya|ho (gaya|gya|gayi|gyi)|" +
+        "(kar|kr) (liya|li|diya|di)|nipat (gaya|gya|gayi|diya)|nipta (diya|liya)|khatam)\\b"
+)
+internal fun words(text: String) =word.findAll(text.lowercase()).map { it.value }.joinToString(" ")
 internal fun named(request: String, name: String): Boolean {
     val key = words(name)
     return key.isNotBlank() && " ${words(request)} ".contains(" $key ")
@@ -26,8 +31,8 @@ internal class AssistantContext(val state: State, val env: Environment, val requ
     private val ordering = Regex("\\b(first|last|front|back|end|start|top|bottom|reorder|position|rank|ahead|above|below|before|after|earlier|later|second|third|fourth|fifth|move up|move down)\\b").containsMatchIn(query)
     private val occurrenceRequested =
         !Regex("\\b(pause|resume|unpause|suspend)\\b").containsMatchIn(query) &&
-        Regex("\\b(skip|skipped|postpone|needs to move|clashes|move the occurrence|occurrences?|instance|next|cancel|this time|reopen|complete|done|check off|tick off|missed|reschedule|mark)\\b")
-            .containsMatchIn(query)
+        (Regex("\\b(skip|skipped|postpone|needs to move|clashes|move the occurrence|occurrences?|instance|next|cancel|this time|reopen|complete|done|check off|tick off|missed|reschedule|mark)\\b")
+            .containsMatchIn(query) || completionPhrase.containsMatchIn(query))
     private val alertDefaultsRelevant =
         Regex("\\b(due|deadline|remind|alert|alerts|reminder|reminders|notification|notifications|notify|repeat|every|block|schedule|reschedule)\\b")
             .containsMatchIn(query)

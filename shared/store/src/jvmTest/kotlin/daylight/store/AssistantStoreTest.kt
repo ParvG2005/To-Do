@@ -378,6 +378,20 @@ class AssistantStoreTest {
             .getValue("context").jsonObject.getValue("history").jsonObject.getValue("canUndo").jsonPrimitive.boolean)
     }
 
+    @Test fun informalAndHinglishCompletionShowsOccurrences() = scenario {
+        val list = run(CreateList("Home"))
+        run(CreateTask("Yoga", listId = list, repeatRule = RepeatRule("daily", "2026-12-15", times = listOf("10:00"))))
+        fun occurrences(text: String) = codec.parseToJsonElement(store.assistantContext(text)).jsonObject
+            .getValue("context").jsonObject["occurrences"]
+        for (text in listOf(
+            "Yoga completed", "finished Yoga", "tick Yoga", "ticked Yoga", "Yoga checked off",
+            "Yoga ho gaya", "yoga hogaya yaar", "Yoga ho gyi", "aaj Yoga kar liya", "Yoga kr li",
+            "Yoga nipat gaya", "Yoga khatam",
+        )) assertTrue(occurrences(text) != null, text)
+        for (text in listOf("Rename Yoga to Morning yoga", "Yoga kya ho raha hai", "Yoga ko high priority kar do"))
+            assertNull(occurrences(text), text)
+    }
+
     @Test fun defaultsOrderingAndRecurringStatusAreVisibleWithoutLeakingHiddenSiblings() = scenario {
         run(CreateList("First"))
         unlock(true)
