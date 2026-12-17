@@ -56,6 +56,14 @@ class DaylightStore @JvmOverloads internal constructor(
         return "[]"
     }
 
+    /** The constrained-decoding grammar for [messages] from [assistantModelMessages]: "gbnf" for llama.cpp,
+     * "regex" for llguidance. It allows only the trained reply shape and the IDs those messages showed. */
+    fun assistantModelGrammar(messages: String, format: String): String {
+        require(format == "gbnf" || format == "regex") { "Unknown grammar format" }
+        val grammar = AssistantGrammar.of(messages)
+        return if (format == "gbnf") grammar.gbnf else grammar.regex
+    }
+
     fun assistantPreview(request: String): String = assistant.preview(request)
     fun assistantModelPreview(request: String, response: String, schemaVersion: Int): String =
         assistant.preview(request, response, schemaVersion)

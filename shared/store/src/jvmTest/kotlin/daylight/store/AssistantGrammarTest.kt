@@ -1,0 +1,87 @@
+package daylight.store
+
+import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
+import daylight.core.*
+import daylight.db.DaylightDatabase
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.json.*
+import kotlin.test.*
+
+class AssistantGrammarTest {
+    private fun scenario(test: Rig.() -> Unit) {
+        val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
+        try {
+            DaylightDatabase.Schema.create(driver)
+            Rig(DaylightDatabase(driver)).test()
+        } finally { driver.close() }
+    }
+
+    private fun short(id: String) = id.filter { it != '-' }.take(10)
+
+    @Test fun repliesMatchOnlyTheTrainedShapeAndTheShownIds() = scenario {
+        val folder = run(CreateList("Errands"))
+        val stamps = run(CreateTask("Buy stamps", listId = folder))
+        val request = "mark Buy stamps done"
+        val messages = store.assistantModelMessages(request, 192) { 1 }
+        val regex = Regex(store.assistantModelGrammar(messages, "regex"))
+        val s = short(stamps)
+        fun propose(commands: String, confirm: Boolean = false) =
+            """{"commands":[$commands],"message":"","outcome":"propose","requiresConfirmation":$confirm}"""
+        val complete = """{"arguments":{"done":true,"ids":["$s"]},"tool":"completeTasks"}"""
+
+        assertTrue(regex.matches(propose(complete)))
+        assertTrue(regex.matches(propose("""{"arguments":{"title":"Post the parcel"},"tool":"createTask"},""" +
+            """{"arguments":{"from":"$s","to":"$1"},"tool":"addDependency"}""")))
+        assertTrue(regex.matches(propose("""{"arguments":{"id":"$s","tags":[]},"tool":"editTask"}""")))
+        assertTrue(regex.matches("""{"commands":[],"message":"Which list?","outcome":"clarify","requiresConfirmation":false}"""))
+        // The reply a store accepts is one the grammar allows.
+        assertEquals("propose", codec.decodeFromString<AssistantPreview>(
+            store.assistantModelPreview(request, propose(complete), 5)).outcome)
+
+        val refused = listOf(
+            propose(complete.replace(s, "0123456789")),                       // an ID the prompt never showed
+            propose(complete.replace("\"done\":true,\"ids\"", "\"ids\":[\"$s\"],\"done\"")), // keys out of order
+            propose("""{"arguments":{"ids":["$s"]},"tool":"completeTasks"}"""),  // a required argument missing
+            propose("""{"arguments":{"id":"$s"},"tool":"deleteNow"}"""),        // a tool the model never gets
+            propose("""{"arguments":{"isPrivate":true,"name":"Secret"},"tool":"createList"}"""),
+            propose(complete).replace("\"message\":\"\"", "\"message\":\"Done\""),
+            """{"commands":[$complete],"message":"Done","outcome":"unchanged","requiresConfirmation":false}""",
+            """{"commands":[],"message":"","outcome":"clarify","requiresConfirmation":false}""",
+            propose(complete).replace(":true,", ": true,"),
+            propose(""),
+            propose(List(17) { complete }.joinToString(",")),
+        )
+        for (reply in refused) assertFalse(regex.matches(reply), reply)
+    }
+
+    @Test fun gbnfDefinesEveryRuleItUsesExactlyOnce() = scenario {
+        run(CreateTask("Buy stamps"))
+        val gbnf = store.assistantModelGrammar(store.assistantModelMessages("mark Buy stamps done", 192) { 1 }, "gbnf")
+        val defined = gbnf.lines().filter { it.isNotBlank() }.map { it.substringBefore(" ::= ") }
+        assertEquals(defined.size, defined.toSet().size)
+        assertEquals("root", defined.first())
+        // Rule references are the bare names outside quotes and character classes.
+        val used = gbnf.lines().flatMap { line ->
+            line.substringAfter(" ::= ").replace(Regex(""""(?:[^"\\]|\\.)*"|\[(?:[^\]\\]|\\.)*]"""), " ")
+                .split(Regex("[^a-zA-Z0-9-]+")).filter { it.isNotEmpty() && it[0].isLetter() }
+        }.toSet()
+        assertEquals(emptySet(), used - defined.toSet())
+        assertFailsWith<IllegalArgumentException> { store.assistantModelGrammar("[]", "lark") }
+    }
+
+    @OptIn(ExperimentalSerializationApi::class)
+    @Test fun grammarToolsUseTheCommandCodecsNames() {
+        val commands = Command.serializer().descriptor.getElementDescriptor(1)
+        val codecFields = (0 until commands.elementsCount).associate { i ->
+            val d = commands.getElementDescriptor(i)
+            commands.getElementName(i) to (0 until d.elementsCount).map(d::getElementName).toSet()
+        }
+        for ((tool, fields) in AssistantGrammar.toolFields) {
+            val known = assertNotNull(codecFields[tool], tool)
+            assertEquals(emptySet(), fields - known, tool)
+            assertFalse("confirmed" in fields || "isPrivate" in fields, tool)
+        }
+        assertEquals(emptySet(), AssistantGrammar.toolFields.keys intersect
+            setOf("deleteNow", "deleteAll", "forgetAll", "forgetMemory", "importHealth"))
+    }
+}
