@@ -530,7 +530,7 @@ class AssistantStoreTest {
         val preset = run(SavePreset(id))
         run(EditMemory(preset, pinned = true, durationMin = 40))
         run(SaveRange("Spring review", rollingDays = 18))
-        val input = store.assistantContext("Review Outline chapter, Spring review, dark theme and pause learning")
+        val input = store.assistantContext("Review the Outline chapter preset, Spring review, dark theme and pause learning")
         val root = codec.parseToJsonElement(input).jsonObject
         val settings = root.getValue("observations").jsonObject.getValue("settings").jsonObject
         assertEquals(setOf("appearance", "pauseLearning"), settings.keys)
@@ -544,6 +544,24 @@ class AssistantStoreTest {
         assertEquals(40, memory.getValue("durationMin").jsonPrimitive.int)
         assertEquals(18, ctx.getValue("ranges").jsonArray.single().jsonObject.getValue("rollingDays").jsonPrimitive.int)
         assertFalse("lockDelay" in input || "samples" in input)
+    }
+
+    @Test fun suggestionsNamedLikeATaskStayOutUnlessTheRequestIsAboutThem() = scenario {
+        val card = run(CreateTask("Renew metro card"))
+        val laundry = run(CreateTask("Laundry"))
+        fun memoryNames(request: String) = codec.parseToJsonElement(store.assistantContext(request)).jsonObject
+            .getValue("context").jsonObject["memory"]?.jsonArray?.map { it.jsonObject.getValue("name").jsonPrimitive.content }.orEmpty()
+        // The learned suggestion exists and is offered when the user talks about it.
+        assertEquals(listOf("Renew metro card"), memoryNames("dismiss the Renew metro card suggestion"))
+        assertTrue("Laundry" in memoryNames("pass on Laundry this time"))
+        assertTrue("Renew metro card" in memoryNames("set the default time for Renew metro card to 9am"))
+        assertTrue("Laundry" in memoryNames("drop the saved time for Laundry"))
+        // A request about the task shows only the task, so the model cannot pick the memory ID.
+        for ((request, id) in listOf("metro card renewed, can you mark renew metro card done?" to card,
+            "laundry's done" to laundry, "I think I forgot to tick off Laundry. mark it done" to laundry)) {
+            assertEquals(emptyList(), memoryNames(request), request)
+            assertTrue(store.assistantContext(request).contains(id), request)
+        }
     }
 
     @Test fun refusesInvalidBudgetsAndChatControlTokensBeforeInference() = scenario {

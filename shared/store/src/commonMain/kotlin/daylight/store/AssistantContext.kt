@@ -91,7 +91,13 @@ internal class AssistantContext(val state: State, val env: Environment, val requ
         visible(it.listId) && privacy.permits(listOf("memory:${it.id}", "preset:${it.id}")) &&
             it.trackerLink?.let { link -> state.trackers[link.trackerId]?.isPrivate != false } != true
     }
-    val suggestions = ranked(publicSuggestions) { it.name }.ifEmpty {
+    // A suggestion learned from a task shares the task's title. Unless the request is about the
+    // suggestion itself ("dismiss the X suggestion", "pass on X this time", "default 10 minutes for X"),
+    // showing both lets the model act on the memory entry when the user meant the task.
+    private val aboutMemory = Regex("""\b(sug+est\w*|memory|memories|remember\w*|forget\w*|un?pin\w*|un?mute\w*|dismiss\w*|presets?|setups?|default\w*|saved|durations?|pass on|not now for)\b""")
+        .containsMatchIn(query)
+    private val selectedTitles = selected.mapTo(hashSetOf()) { words(it.title) }
+    val suggestions = ranked(publicSuggestions.filter { aboutMemory || words(it.name) !in selectedTitles }) { it.name }.ifEmpty {
         if (Regex("""\bsuggestions?\b""").containsMatchIn(query))
             publicSuggestions.filter { it.source == "user" }.take(4)
         else emptyList()
