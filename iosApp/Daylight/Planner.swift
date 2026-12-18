@@ -1,11 +1,12 @@
 import SwiftUI
 import DaylightShared
 
-/// The shared assistant request limit (300 characters, counted as Unicode code points).
+/// The assistant request limit, counted as Unicode code points. It follows the hosted model the store is set to
+/// (300 characters for the small model, 1,000 for the large one).
 enum AssistantRequestLimit {
-    static let max = Int(AssistantLimitKt.ASSISTANT_REQUEST_LIMIT)
+    static func max(_ store: DaylightStore) -> Int { Int(store.assistantModel.requestLimit) }
     static func length(_ text: String) -> Int { Int(AssistantLimitKt.assistantRequestLength(text: text)) }
-    static func clamp(_ text: String) -> String { AssistantLimitKt.assistantClampRequest(text: text) }
+    static func clamp(_ text: String, limit: Int) -> String { AssistantLimitKt.assistantClampRequest(text: text, limit: Int32(limit)) }
 }
 
 struct TaskFolder: Decodable, Identifiable {

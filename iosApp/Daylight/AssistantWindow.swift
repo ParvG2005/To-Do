@@ -312,11 +312,11 @@ private struct AssistantWindow: View {
             if let message = model.speech.message { Text(message).font(.type(.bodySm)).foregroundStyle(Color.muted) }
             composer
             let used = AssistantRequestLimit.length(input)
-            if used >= Self.requestLimit - 50 {
-                Text("\(used)/\(Self.requestLimit)").font(.type(.bodySm)).monospacedDigit()
-                    .foregroundStyle(used >= Self.requestLimit ? Color.signal : Color.muted)
+            if used >= requestLimit - 50 {
+                Text("\(used)/\(requestLimit)").font(.type(.bodySm)).monospacedDigit()
+                    .foregroundStyle(used >= requestLimit ? Color.signal : Color.muted)
                     .frame(maxWidth: .infinity, alignment: .trailing).padding(.trailing, 16)
-                    .accessibilityLabel("\(used) of \(Self.requestLimit) characters")
+                    .accessibilityLabel("\(used) of \(requestLimit) characters")
             }
         }
         .padding(.horizontal, 20).padding(.bottom, 10)
@@ -386,22 +386,22 @@ private struct AssistantWindow: View {
         }.foregroundStyle(Color.ink)
     }
 
-    private static let requestLimit = AssistantRequestLimit.max
+    private var requestLimit: Int { AssistantRequestLimit.max(model.store) }
 
     private var composer: some View {
         HStack(spacing: 0) {
-            RequestField(text: $input, focused: $focused, placeholder: "Ask Daylight…", limit: Self.requestLimit)
+            RequestField(text: $input, focused: $focused, placeholder: "Ask Daylight…", limit: requestLimit)
                 .padding(.leading, 16)
             if model.speech.isAvailable {
                 Button {
                     if model.speech.isListening { model.speech.stop() }
-                    else { _Concurrency.Task { await model.speech.start { input = AssistantRequestLimit.clamp($0) } } }
+                    else { _Concurrency.Task { await model.speech.start { input = AssistantRequestLimit.clamp($0, limit: requestLimit) } } }
                 } label: {
                     Image(systemName: model.speech.isListening ? "stop.fill" : "mic").frame(width: 44, height: 44)
                 }.foregroundStyle(Color.muted).accessibilityLabel(model.speech.isListening ? "Stop listening" : "Dictate request")
             }
             let blocked = input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                || AssistantRequestLimit.length(input) > Self.requestLimit
+                || AssistantRequestLimit.length(input) > requestLimit
             Button { submit(input) } label: {
                 Image(systemName: "arrow.up").font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(blocked ? Color.muted : .white).frame(width: 36, height: 36)

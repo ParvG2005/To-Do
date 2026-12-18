@@ -40,6 +40,10 @@ class DaylightStore @JvmOverloads internal constructor(
         block()
     }
 
+    /** The hosted model this app talks to. Set it from the server's channel before the first request; it decides
+     * the request limit, prompt window and reply reserve. Until then the app plans for the small model. */
+    @kotlin.concurrent.Volatile var assistantModel: AssistantModel = AssistantModel.SMALL
+
     fun assistantContext(request: String): String = assistant.context(request)
     /** Count the fully rendered, non-thinking chat prompt, including its generation prefix.
      * An empty array means the request must stay out of inference. */
@@ -49,7 +53,8 @@ class DaylightStore @JvmOverloads internal constructor(
         for (level in 0..AssistantFit.MAX_LEVEL) {
             val input = assistant.context(request, level)
             if (input == "{}" || "<|" in input) return "[]"
-            val messages = AssistantPrompt.messages(AssistantIds.of(input).prompt, responseTokens, countPromptTokens)
+            val messages = AssistantPrompt.messages(AssistantIds.of(input).prompt, responseTokens, assistantModel.window,
+                countPromptTokens)
             if (messages != "[]") return messages.also { assistant.rememberFit(request, level) }
         }
         assistant.rememberFit(request, 0)

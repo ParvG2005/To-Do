@@ -158,7 +158,8 @@ internal class AssistantContext(val state: State, val env: Environment, val requ
     private val focusIds = focus.mapTo(hashSetOf()) { it.id }
 
     // A review question ("how was my week", "kitna kiya") gets counts the app computes, so the model explains
-    // numbers instead of counting history. Weeks start on Monday; this week runs up to now. A repeating task's
+    // numbers instead of counting history. Weeks start on the user's first weekday (Monday by default, as in
+    // tracker goals); this week runs up to now. A repeating task's
     // occurrence counts once its day has passed or it is done, so today's open shift is not yet "missed".
     private val reviewing = Regex("""\b(review|summary|summari[sz]e|recap|progress|how (am|was|did|is|has|have) (i|my)|this week|last week|my week|kaisa|kaisi|kitna|kitne|stats|patterns?|habits?|consisten\w*|productive|keep (pushing|delaying|missing|skipping|postponing))\b""")
     fun review(): JsonObject? {
@@ -166,7 +167,8 @@ internal class AssistantContext(val state: State, val env: Environment, val requ
         val zone = env.zone()
         val today = env.today()
         val now = env.now()
-        val monday = today.minus(today.dayOfWeek.ordinal, DateTimeUnit.DAY)
+        val first = state.preferences.firstWeekday.takeIf { it > 0 } ?: 2
+        val monday = today.minus((today.dayOfWeek.isoDayNumber % 7 + 1 - first + 7) % 7, DateTimeUnit.DAY)
         fun start(day: LocalDate) = day.atStartOfDayIn(zone).toEpochMilliseconds()
         val live = pool.filter { it.deletedAt == null }
         val oneOff = live.filter { it.repeatRule == null }

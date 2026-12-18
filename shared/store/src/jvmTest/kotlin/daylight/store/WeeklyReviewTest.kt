@@ -66,6 +66,27 @@ class WeeklyReviewTest {
         assertNull(week("move Quarterly report to Friday"))
     }
 
+    @Test fun weeksFollowTheFirstWeekdaySetting() = scenario {
+        run(Settings(firstWeekday = 1)) // Sunday
+        assertEquals("2026-12-13", week("how was my week")!!["thisWeek"]!!.jsonObject["from"]!!.jsonPrimitive.content)
+    }
+
+    @Test fun theLargeModelReadsLongerRequests() = scenario {
+        run(CreateTask("Water the plants"))
+        val long = "Mark Water the plants done " + "and honestly it has been a long week ".repeat(15)
+        assertTrue(assistantRequestLength(long) in 301..1000)
+        assertEquals(AssistantModel.SMALL.tooLong, store.assistantPreview(long).let {
+            Json.parseToJsonElement(it).jsonObject.getValue("message").jsonPrimitive.content })
+        assertEquals("{}", store.assistantContext(long))
+        store.assistantModel = AssistantModel.LARGE
+        assertNotEquals("{}", store.assistantContext(long))
+        // A prompt too big for 1,024 tokens fits the 4,096 window.
+        assertNotEquals("[]", store.assistantModelMessages(long, 384) { 2_000 })
+        assertEquals("[]", store.assistantModelMessages(long, 384) { 3_800 })
+        val over = "x".repeat(1001)
+        assertTrue("1,000" in Json.parseToJsonElement(store.assistantPreview(over)).jsonObject.getValue("message").jsonPrimitive.content)
+    }
+
     @Test fun itemNamesNeverTripTheMedicalScreen() = scenario {
         run(CreateTask("Dr Bhide ki prescription pad refill"))
         run(CreateTask("Audit project - antibiotic prescribing"))

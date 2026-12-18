@@ -6,7 +6,6 @@ import kotlinx.serialization.json.*
 /** The runtime supplies its own tokenizer and renders the system/user turns with
  * the generation prefix, thinking disabled. No model or vocabulary is bundled here. */
 internal object AssistantPrompt {
-    private const val WINDOW = 1024
     private const val SYSTEM = "You are Daylight. Return only JSON with outcome, commands, requiresConfirmation and message. " +
         "Propose supported actions using only the supplied candidates and local clock. " +
         "Ask one specific question when information is missing. Refuse unsupported or private requests. " +
@@ -19,14 +18,14 @@ internal object AssistantPrompt {
         "Prefer dedicated, atomic or bulk tools when they preserve all effects. Use one-based \$N references only to earlier created IDs. " +
         "For independent actions order by create, move, schedule, repeat, alert, tag, dependency, complete, then other actions in request order."
 
-    fun messages(input: String, responseTokens: Int, countPromptTokens: (String) -> Int): String {
-        if (input == "{}" || responseTokens !in 1 until WINDOW || "<|" in input) return "[]"
+    fun messages(input: String, responseTokens: Int, window: Int = AssistantModel.SMALL.window, countPromptTokens: (String) -> Int): String {
+        if (input == "{}" || responseTokens !in 1 until window || "<|" in input) return "[]"
         val messages = buildJsonArray {
             addJsonObject { put("role", "system"); put("content", SYSTEM) }
             addJsonObject { put("role", "user"); put("content", input) }
         }.toString()
         val count = countPromptTokens(messages)
-        return if (count in 1..(WINDOW - responseTokens)) messages else "[]"
+        return if (count in 1..(window - responseTokens)) messages else "[]"
     }
 }
 

@@ -396,33 +396,33 @@ class AssistantStoreTest {
         val list = run(CreateList("Home"))
         run(CreateTask("Water the plants", listId = list))
         val ask = "Mark Water the plants done "
-        val atLimit = ask + "x".repeat(ASSISTANT_REQUEST_LIMIT - ask.length)
-        assertEquals(ASSISTANT_REQUEST_LIMIT, assistantRequestLength(atLimit))
-        assertNotEquals(ASSISTANT_REQUEST_TOO_LONG, store.assistantPreview(atLimit).preview().message)
+        val atLimit = ask + "x".repeat(AssistantModel.SMALL.requestLimit - ask.length)
+        assertEquals(AssistantModel.SMALL.requestLimit, assistantRequestLength(atLimit))
+        assertNotEquals(AssistantModel.SMALL.tooLong, store.assistantPreview(atLimit).preview().message)
         assertNotEquals("{}", store.assistantContext(atLimit))
 
         val over = "$atLimit!"
         val turnedAway = store.assistantPreview(over).preview()
         assertEquals("clarify", turnedAway.outcome)
-        assertEquals(ASSISTANT_REQUEST_TOO_LONG, turnedAway.message)
+        assertEquals(AssistantModel.SMALL.tooLong, turnedAway.message)
         assertEquals("", turnedAway.request)
         assertEquals("{}", store.assistantContext(over))
         assertEquals("[]", store.assistantModelMessages(over, 192) { it.length / 4 })
 
         // Surrounding whitespace is free, and an emoji counts once, not as two UTF-16 units.
-        assertEquals(ASSISTANT_REQUEST_LIMIT, assistantRequestLength("  \n$atLimit \n"))
-        assertEquals(ASSISTANT_REQUEST_LIMIT, assistantRequestLength("😀".repeat(ASSISTANT_REQUEST_LIMIT)))
-        assertNotEquals(ASSISTANT_REQUEST_TOO_LONG, store.assistantPreview("😀".repeat(ASSISTANT_REQUEST_LIMIT)).preview().message)
+        assertEquals(AssistantModel.SMALL.requestLimit, assistantRequestLength("  \n$atLimit \n"))
+        assertEquals(AssistantModel.SMALL.requestLimit, assistantRequestLength("😀".repeat(AssistantModel.SMALL.requestLimit)))
+        assertNotEquals(AssistantModel.SMALL.tooLong, store.assistantPreview("😀".repeat(AssistantModel.SMALL.requestLimit)).preview().message)
     }
 
     @Test fun clampingKeepsWholeCharactersWithinTheLimit() {
-        assertEquals("short", assistantClampRequest("short"))
-        assertEquals(ASSISTANT_REQUEST_LIMIT, assistantRequestLength(assistantClampRequest("a".repeat(500))))
-        val emoji = assistantClampRequest("😀".repeat(400))
-        assertEquals(ASSISTANT_REQUEST_LIMIT * 2, emoji.length)
+        assertEquals("short", assistantClampRequest("short", AssistantModel.SMALL.requestLimit))
+        assertEquals(AssistantModel.SMALL.requestLimit, assistantRequestLength(assistantClampRequest("a".repeat(500), AssistantModel.SMALL.requestLimit)))
+        val emoji = assistantClampRequest("😀".repeat(400), AssistantModel.SMALL.requestLimit)
+        assertEquals(AssistantModel.SMALL.requestLimit * 2, emoji.length)
         assertTrue(emoji.last().isLowSurrogate())
         // Leading whitespace is not counted, so the clamped text still reads 300 characters once trimmed.
-        assertEquals(ASSISTANT_REQUEST_LIMIT, assistantRequestLength(assistantClampRequest("   " + "b".repeat(400))))
+        assertEquals(AssistantModel.SMALL.requestLimit, assistantRequestLength(assistantClampRequest("   " + "b".repeat(400), AssistantModel.SMALL.requestLimit)))
     }
 
     @Test fun defaultsOrderingAndRecurringStatusAreVisibleWithoutLeakingHiddenSiblings() = scenario {
