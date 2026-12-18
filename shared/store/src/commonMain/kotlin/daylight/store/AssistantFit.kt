@@ -39,7 +39,11 @@ internal object AssistantFit {
 
         // Arrays keep retrieval rank order: exact titles first, then weaker matches.
         val tasks = rows("tasks")
-        val strong = tasks.filter { named(request, it.text("title")) }.mapTo(mutableSetOf()) { it.text("id") }
+        // A follow-up refers to what the last exchange changed, so those titles count as named too.
+        val conversation = root["conversation"]?.jsonArray?.map { it.jsonObject }.orEmpty()
+        val followed = conversation.lastOrNull()?.get("changes")?.jsonArray?.joinToString(" ") { it.jsonPrimitive.content }.orEmpty()
+        val strong = tasks.filter { named(request, it.text("title")) || named(followed, it.text("title")) }
+            .mapTo(mutableSetOf()) { it.text("id") }
         strong += tasks.filter { it.text("id") in strong }.map { it.text("parentId") }.filter { it.isNotEmpty() }
         strong += tasks.filter { it.text("parentId") in strong }.map { it.text("id") }
         val keep = tasks.filterIndexed { i, t -> t.text("id") in strong || i < keepTasks[n] }.mapTo(mutableSetOf()) { it.text("id") }
@@ -77,6 +81,10 @@ internal object AssistantFit {
         val observations = root["observations"]?.jsonObject
         return buildJsonObject {
             root.forEach { (key, value) -> put(key, value) }
+            // Level 2 keeps only the last exchange; the last level keeps its words and outcome, not the details.
+            if (conversation.isNotEmpty() && n >= 2) put("conversation", JsonArray(listOf(conversation.last().let { turn ->
+                if (n >= MAX_LEVEL) JsonObject(turn - "message" - "changes") else turn
+            })))
             put("context", trimmed)
             if (observations != null) put("observations", buildJsonObject {
                 for ((key, value) in observations) {

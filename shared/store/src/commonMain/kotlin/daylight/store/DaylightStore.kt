@@ -75,6 +75,8 @@ class DaylightStore @JvmOverloads internal constructor(
     fun assistantDrop(proposal: String, index: Int): String = assistant.drop(proposal, index)
     fun assistantApply(proposal: String): String = assistant.apply(proposal)
     fun assistantCancel() = assistant.cancel()
+    /** Starts a new conversation, so the next request no longer sees the earlier exchanges. */
+    fun assistantForget() = assistant.forget()
 
     init {
         db.transaction {

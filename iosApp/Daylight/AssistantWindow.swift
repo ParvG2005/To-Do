@@ -275,6 +275,10 @@ private struct AssistantWindow: View {
                         }
                         if proposal.canApply {
                             changes(proposal)
+                            // A large job comes in batches; the line says so ("Want me to add the rest?").
+                            if !proposal.message.isEmpty {
+                                Text(proposal.message).font(.type(.bodyMd)).lineSpacing(3)
+                            }
                         } else {
                             Text(proposal.message).font(.type(.bodyMd)).lineSpacing(3)
                             if proposal.outcome == "refuse" { suggestions }

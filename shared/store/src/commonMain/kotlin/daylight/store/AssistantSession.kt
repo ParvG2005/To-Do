@@ -19,7 +19,7 @@ import kotlin.uuid.Uuid
 private data class PendingAssistant(
     val request: String, val calls: Map<Int, AssistantCall>, val version: Int, val confirmation: Boolean,
     val encoded: String, val revision: List<Pair<Long, Long>>, val expires: Long, val zone: String,
-    val destination: AssistantDestination?
+    val destination: AssistantDestination?, val message: String = ""
 )
 
 private data class StagedAssistant(
@@ -43,8 +43,28 @@ internal class AssistantSession(private val store: DaylightStore) {
         require(request.isNotBlank() && request.length <= 2000)
         val state = State(rows)
         require(!AssistantPrivacy(state).mentions(request))
-        return AssistantContext(state, env, request)
+        return AssistantContext(state, env, request, recentTurns(state))
     }
+
+    // The conversation so far. A turn is shown again only while the conversation is active and while
+    // nothing in it names something now private.
+    private val turns = MutableStateFlow<List<AssistantTurn>>(emptyList())
+    private fun recentTurns(state: State): List<AssistantTurn> {
+        val all = turns.value
+        if (all.isEmpty() || now() - all.last().at > AssistantTurn.QUIET_MS) return emptyList()
+        val privacy = AssistantPrivacy(state)
+        return all.filterNot { t -> privacy.mentions(t.request) || privacy.mentions(t.message) || t.changes.any(privacy::mentions) }
+            .takeLast(AssistantTurn.kept(store.assistantModel))
+    }
+    private fun record(turn: AssistantTurn) = turns.update { (it + turn.copy(at = now())).takeLast(4) }
+    private fun settle(status: String, taskIds: Set<String> = emptySet(), changes: List<String>? = null) = turns.update { list ->
+        val last = list.lastOrNull()
+        if (last?.status != "proposed") list
+        else list.dropLast(1) + last.copy(status = status, taskIds = taskIds.ifEmpty { last.taskIds },
+            changes = changes ?: last.changes, at = now())
+    }
+    /** Starts a new conversation: later requests no longer see earlier ones. */
+    fun forget() { turns.value = emptyList() }
 
     // The trim level the prompt for each recent request was rendered at, so the model's answer is
     // checked against exactly the candidates it was shown. Requests without one use level 0.
@@ -155,7 +175,8 @@ internal class AssistantSession(private val store: DaylightStore) {
     @OptIn(ExperimentalUuidApi::class)
     private fun stage(
         scope: AssistantContext, before: Map<String, String>, calls: Map<Int, AssistantCall>,
-        version: Int, confirmation: Boolean, dropping: Boolean = false, destination: AssistantDestination? = null
+        version: Int, confirmation: Boolean, dropping: Boolean = false, destination: AssistantDestination? = null,
+        message: String = ""
     ): String {
         val history = operations()
         val staged = simulate(scope, before, calls, history, version, confirmation, dropping)
@@ -164,16 +185,27 @@ internal class AssistantSession(private val store: DaylightStore) {
             // Nothing to change, but the screen asked for can still open.
             if (destination != null && !dropping) AssistantPreview(scope.request, "navigate", destination = destination)
             else AssistantPreview(scope.request, "unchanged", if (dropping) "No changes selected." else "There’s nothing to change."))
-        val preview = AssistantPreview(scope.request, "propose", requiresConfirmation = cards.any { it.destructive },
+        val preview = AssistantPreview(scope.request, "propose", message, requiresConfirmation = cards.any { it.destructive },
             cards = cards, token = Uuid.random().toString(), destination = destination)
         val encoded = codec.encodeToString(preview)
         pending.value = PendingAssistant(scope.request, calls.filterKeys { it in staged.cards }, version, confirmation,
-            encoded, history.revision(), now() + 5 * 60_000L, env.zone().id, destination)
+            encoded, history.revision(), now() + 5 * 60_000L, env.zone().id, destination, message)
         return encoded
     }
 
     fun preview(request: String, response: String? = null, version: Int = 5): String {
         pending.value = null
+        // A new request replaces a proposal still on screen.
+        settle("notApplied")
+        val encoded = previewOf(request, response, version)
+        runCatching { codec.decodeFromString<AssistantPreview>(encoded) }.getOrNull()?.takeIf { it.request.isNotEmpty() }?.let { p ->
+            record(AssistantTurn(p.request, p.outcome, p.message, p.cards.map { it.title },
+                status = if (p.outcome == "propose") "proposed" else null))
+        }
+        return encoded
+    }
+
+    private fun previewOf(request: String, response: String?, version: Int): String {
         return try {
             require(version == 4 || version == 5)
             val model = store.assistantModel
@@ -195,7 +227,9 @@ internal class AssistantSession(private val store: DaylightStore) {
                 }
                 if (answer.outcome == "propose") {
                     require(!medicalRecommendation.containsMatchIn(request))
-                    require(answer.message.isEmpty() && answer.commands.size in 1..17)
+                    // A large job is done in batches: the first few changes with one short line, such as
+                    // "That's the first 6. Want me to add the rest?" The message is shown, never acted on.
+                    require(answer.message.length <= 300 && answer.commands.size in 1..17)
                     // At most one navigate, and only last: the screen opens once the changes before it are done.
                     val last = answer.commands.last()
                     require(answer.commands.dropLast(1).none { it.tool == AssistantNavigation.TOOL })
@@ -207,7 +241,7 @@ internal class AssistantSession(private val store: DaylightStore) {
                     require(changes.size <= 16)
                     if (changes.isEmpty()) codec.encodeToString(AssistantPreview(request, "navigate", destination = destination))
                     else stage(scope, rows, changes.withIndex().associate { it.index + 1 to it.value }, version,
-                        answer.requiresConfirmation, destination = destination)
+                        answer.requiresConfirmation, destination = destination, message = answer.message.trim())
                 } else {
                     require(answer.outcome in listOf("refuse", "clarify", "unchanged", "answer"))
                     require(answer.commands.isEmpty() && !answer.requiresConfirmation && answer.message.isNotBlank())
@@ -234,7 +268,10 @@ internal class AssistantSession(private val store: DaylightStore) {
             val key = prior.calls.keys.elementAt(index)
             val rows = store.readRows()
             stage(context(prior.request, rows), rows, prior.calls - key, prior.version, prior.confirmation, dropping = true,
-                destination = prior.destination)
+                destination = prior.destination, message = prior.message)
+        }.also { staged ->
+            val cards = runCatching { codec.decodeFromString<AssistantPreview>(staged).cards.map { it.title } }.getOrNull()
+            if (cards.isNullOrEmpty()) settle("notApplied") else settle("proposed", changes = cards)
         }
     } catch (_: Exception) {
         codec.encodeToString(AssistantPreview("", "clarify", "Please review the request again. Nothing changed."))
@@ -250,11 +287,13 @@ internal class AssistantSession(private val store: DaylightStore) {
             require(before != result.after)
             if (result.historyOnly != null) store.rewind(result.historyOnly == Redo)
             else store.commit(before, result.after, Editor(State(before), env, false), "assistant")
+            val old = State(before).tasks
+            settle("applied", State(result.after).tasks.filter { (id, task) -> old[id] != task }.keys)
         }
         """{"ok":true}"""
     } catch (_: Exception) {
         """{"ok":false,"error":"Please review the request again. Nothing changed."}"""
     }
 
-    fun cancel() { pending.value = null }
+    fun cancel() { pending.value = null; settle("notApplied") }
 }

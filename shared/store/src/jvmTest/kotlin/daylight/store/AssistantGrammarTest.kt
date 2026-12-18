@@ -34,6 +34,8 @@ class AssistantGrammarTest {
             """{"arguments":{"from":"$s","to":"$1"},"tool":"addDependency"}""")))
         assertTrue(regex.matches(propose("""{"arguments":{"id":"$s","tags":[]},"tool":"editTask"}""")))
         assertTrue(regex.matches("""{"commands":[],"message":"Which list?","outcome":"clarify","requiresConfirmation":false}"""))
+        // A batch of a larger job carries one short line.
+        assertTrue(regex.matches(propose(complete).replace("\"message\":\"\"", "\"message\":\"That's the first one. Want me to add the rest?\"")))
         // The reply a store accepts is one the grammar allows.
         assertEquals("propose", codec.decodeFromString<AssistantPreview>(
             store.assistantModelPreview(request, propose(complete), 5)).outcome)
@@ -44,7 +46,7 @@ class AssistantGrammarTest {
             propose("""{"arguments":{"ids":["$s"]},"tool":"completeTasks"}"""),  // a required argument missing
             propose("""{"arguments":{"id":"$s"},"tool":"deleteNow"}"""),        // a tool the model never gets
             propose("""{"arguments":{"isPrivate":true,"name":"Secret"},"tool":"createList"}"""),
-            propose(complete).replace("\"message\":\"\"", "\"message\":\"Done\""),
+            propose(complete).replace("\"message\":\"\"", "\"message\":\"${"x".repeat(301)}\""), // longer than a batch line
             """{"commands":[$complete],"message":"Done","outcome":"unchanged","requiresConfirmation":false}""",
             """{"commands":[],"message":"","outcome":"clarify","requiresConfirmation":false}""",
             propose(complete).replace(":true,", ": true,"),

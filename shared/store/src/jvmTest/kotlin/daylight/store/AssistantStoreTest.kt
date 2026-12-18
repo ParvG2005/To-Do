@@ -59,6 +59,7 @@ class AssistantStoreTest {
         assertEquals(2, raw.preview().cards.size, raw)
         assertTrue(apply(raw))
         run(Undo)
+        store.assistantForget() // The exchange itself is now in the conversation; the library is back as it was.
         assertEquals(context, store.assistantContext(request))
     }
 

@@ -57,8 +57,10 @@ internal class AssistantGrammar private constructor(private val ids: List<String
             Seq(listOf(Lit("{\"commands\":[],\"message\":"), MESSAGE,
                 Lit(",\"outcome\":\""), Alt(listOf(Lit("answer"), Lit("clarify"), Lit("refuse"), Lit("unchanged"))),
                 Lit("\",\"requiresConfirmation\":false}"))),
+            // A proposal's message is empty, or one short line when a large job is split into batches.
             Seq(listOf(Lit("{\"commands\":["), Alt(listOf(changes, navigate)),
-                Lit("],\"message\":\"\",\"outcome\":\"propose\",\"requiresConfirmation\":"), BOOL, Lit("}"))),
+                Lit("],\"message\":"), Alt(listOf(Lit("\"\""), TEXT)),
+                Lit(",\"outcome\":\"propose\",\"requiresConfirmation\":"), BOOL, Lit("}"))),
         ))
     }
 

@@ -36,7 +36,9 @@ internal fun Deadline.publicDate() = buildJsonObject {
 }
 
 /** A bounded retrieval projection. It never uses the UI's unlock status or a redacted snapshot. */
-internal class AssistantContext(val state: State, val env: Environment, val request: String) {
+internal class AssistantContext(
+    val state: State, val env: Environment, val request: String, val turns: List<AssistantTurn> = emptyList()
+) {
     private val query = words(request)
     private val queryWords = normalizedWords(request).toSet()
     private val restoring = Regex("\\b(restore|recover|undelete|bring .{1,100} back)\\b").containsMatchIn(query)
@@ -433,9 +435,12 @@ internal class AssistantContext(val state: State, val env: Environment, val requ
             .distinctBy { it.id }.take(5)
     }
     private val loose = if (workloadAsked) exact else direct
-    private val kept = (exact + chain + exactItems + workloadTasks + focus + historyTasks + dated + alternatives + loose + related).distinctBy { it.id }
+    // Tasks the last proposals created or changed, so "make that one high priority" can find them.
+    private val recent = turns.flatMap { it.taskIds }.distinct().mapNotNull { id -> pool.firstOrNull { it.id == id && it.deletedAt == null } }
+        .takeLast(AssistantTurn.CHANGES)
+    private val kept = (exact + recent + chain + exactItems + workloadTasks + focus + historyTasks + dated + alternatives + loose + related).distinctBy { it.id }
         .take(MAX_MATCHES).mapTo(hashSetOf()) { it.id }
-    private val selected = (exact + chain + workloadTasks + focus + historyTasks + dated + alternatives + loose + related + exactItems).distinctBy { it.id }
+    private val selected = (exact + recent + chain + workloadTasks + focus + historyTasks + dated + alternatives + loose + related + exactItems).distinctBy { it.id }
         .filter { it.id in kept }
     val tasks = selected.associateBy { it.id }
     val lists = (namedLists + publicLists.filter { l -> selected.any { it.listId == l.id } } + listOrder)
@@ -561,6 +566,8 @@ internal class AssistantContext(val state: State, val env: Environment, val requ
         val zone = env.zone()
         return buildJsonObject {
             put("request", request)
+            // Recent exchanges, oldest first, for follow-ups such as "yes, add the rest".
+            if (turns.isNotEmpty()) putJsonArray("conversation") { turns.forEach { add(it.json(detail = true)) } }
             val now = env.now().toLocalDateTime(zone)
             put("clock", "${now.date}T${now.time.toString().take(5)}:${now.second.toString().padStart(2, '0')}")
             // Today and the next 7 days with weekday names, so "Saturday" or "next Fri" is a lookup, not date arithmetic.

@@ -108,6 +108,20 @@ class AssistantFitLibraryTest {
         )
         for (model in AssistantModel.entries) {
             store.assistantModel = model
+            // A follow-up after a batch carries the last exchange and must fit too.
+            store.assistantForget()
+            val job = "add packing tasks: passport, charger, tickets, adapter, shoes, sunscreen, hat, meds, towel, lock"
+            val batch = """{"commands":[""" + listOf("passport", "charger", "tickets", "adapter", "shoes", "sunscreen")
+                .joinToString(",") { """{"arguments":{"title":"Pack $it"},"tool":"createTask"}""" } +
+                """],"message":"That's the first 6. Want me to add the rest?","outcome":"propose","requiresConfirmation":false}"""
+            assertEquals("true", Json.parseToJsonElement(store.assistantApply(store.assistantModelPreview(job, batch, 5)))
+                .jsonObject.getValue("ok").jsonPrimitive.content, "$model")
+            val followUp = store.assistantModelMessages("yes add the rest", model.responseTokens, ::tokens)
+            assertNotEquals("[]", followUp, "$model: the follow-up does not fit")
+            assertEquals("applied", userInput(followUp).getValue("conversation").jsonArray.last().jsonObject
+                .getValue("status").jsonPrimitive.content, "$model")
+            assertConnected(userInput(followUp), "$model: follow-up")
+            store.assistantForget()
             for (request in requests) {
                 val messages = store.assistantModelMessages(request, model.responseTokens, ::tokens)
                 assertNotEquals("[]", messages, "$model: $request does not fit")
