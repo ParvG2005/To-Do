@@ -119,7 +119,9 @@ internal fun Tracker.summary(model:Planner,values:List<TrackValue>):String = fie
         "multi","single" -> v.choices.mapNotNull { id -> field.options.find { it.id == id }?.name }.joinToString()
         "scale" -> "${field.name} ${v.value}/5"
         "text" -> v.value
-        else -> v.value.toDoubleOrNull()?.let { field.pretty(it) + if (field.unit.isEmpty()) " ${field.name}" else "" }
+        // A unitless count reads as label and value ("Problems 1"), as on iOS, so a single entry
+        // never shows a plural noun ("1 Problems") and no English plural rules are guessed.
+        else -> v.value.toDoubleOrNull()?.let { (if (field.unit.isEmpty()) "${field.name} " else "") + field.pretty(it) }
     }
 }.joinToString(" · ").keepPhrases()
 

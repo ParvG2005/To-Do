@@ -226,7 +226,10 @@ internal fun orbUsesSlot(model: Planner, shown: Boolean) = shown && orbDocked(mo
             }
             if (BuildConfig.DEBUG) TextButton(pro::restore) { Text("Restore Purchases") }
             pro.message?.let { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, textAlign = TextAlign.Center) }
-            Text("Renews automatically. Cancel anytime in Google Play. The local demo never renews.",
+            // Release builds have no demo and are sideloaded by testers, so describe the future plan
+            // (same wording as iOS) instead of a renewal that cannot happen.
+            Text(if (BuildConfig.DEBUG) "Renews automatically. Cancel anytime in Google Play. The local demo never renews."
+                 else "When subscriptions launch, plans will renew automatically until cancelled. Cancel anytime in Google Play.",
                 color = colors.secondary, style = type.bodySmall, textAlign = TextAlign.Center)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton({ detail = "Terms" }) { Text("Terms") }
