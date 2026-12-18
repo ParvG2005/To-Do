@@ -17,6 +17,18 @@ internal fun named(request: String, name: String): Boolean {
     return key.isNotBlank() && " ${words(request)} ".contains(" $key ")
 }
 
+// Weekday names, English and Hinglish, for picking the occurrence a request names. "sun" and "sat" are left out:
+// "sun na" means "listen" and SAT is an exam.
+private val weekdayNames = mapOf(
+    DayOfWeek.MONDAY to listOf("monday", "mon", "somvar", "somvaar"),
+    DayOfWeek.TUESDAY to listOf("tuesday", "tue", "tues", "mangalvar", "mangalvaar"),
+    DayOfWeek.WEDNESDAY to listOf("wednesday", "wed", "budhvar", "budhvaar"),
+    DayOfWeek.THURSDAY to listOf("thursday", "thu", "thurs", "guruvar", "guruvaar", "veervar"),
+    DayOfWeek.FRIDAY to listOf("friday", "fri", "shukravar", "shukravaar"),
+    DayOfWeek.SATURDAY to listOf("saturday", "shanivar", "shanivaar"),
+    DayOfWeek.SUNDAY to listOf("sunday", "ravivar", "ravivaar", "itvaar"),
+)
+
 internal fun Deadline.publicDate() = buildJsonObject {
     put("date", date)
     time?.let { put("time", it) }
@@ -29,9 +41,11 @@ internal class AssistantContext(val state: State, val env: Environment, val requ
     private val queryWords = normalizedWords(request).toSet()
     private val restoring = Regex("\\b(restore|recover|undelete|bring .{1,100} back)\\b").containsMatchIn(query)
     private val ordering = Regex("\\b(first|last|front|back|end|start|top|bottom|reorder|position|rank|ahead|above|below|before|after|earlier|later|second|third|fourth|fifth|move up|move down)\\b").containsMatchIn(query)
+    // "Move", "push" and "shift" are how most people say postpone ("move gym on Saturday to Sunday",
+    // "saturday wala aage badha do"), so they bring a repeating task's occurrences in too.
     private val occurrenceRequested =
         !Regex("\\b(pause|resume|unpause|suspend)\\b").containsMatchIn(query) &&
-        (Regex("\\b(skip|skipped|postpone|needs to move|clashes|move the occurrence|occurrences?|instance|next|cancel|this time|reopen|complete|done|check off|tick off|missed|reschedule|mark)\\b")
+        (Regex("\\b(skip|skipped|postpone|needs to move|clashes|move the occurrence|occurrences?|instance|next|cancel|this time|reopen|complete|done|check off|tick off|missed|reschedule|mark|move|moved|push|pushed|shift|shifted|delay|delayed|prepone|bump|aage|khisak\\w*)\\b")
             .containsMatchIn(query) || completionPhrase.containsMatchIn(query))
     private val alertDefaultsRelevant =
         Regex("\\b(due|deadline|remind|alert|alerts|reminder|reminders|notification|notifications|notify|repeat|every|block|schedule|reschedule)\\b")
@@ -240,7 +254,12 @@ internal class AssistantContext(val state: State, val env: Environment, val requ
         Regex("""\b\d{4}-\d\d-\d\d\b""").findAll(request).take(8).forEach {
             runCatching { LocalDate.parse(it.value) }.getOrNull()?.let(dates::add)
         }
+        if (named(query, "today") || named(query, "aaj")) dates.add(today)
         if (named(query, "tomorrow")) dates.add(today.shift(1))
+        // A weekday name means the next one after today, as in deadlines ("move yoga on Saturday").
+        for ((day, names) in weekdayNames) if (names.any { named(query, it) }) {
+            dates.add(today.shift((day.isoDayNumber - today.dayOfWeek.isoDayNumber + 6) % 7 + 1))
+        }
         if (named(query, "yesterday")) dates.add(today.shift(-1))
         Regex("""\bin (\d{1,3}) days?\b""").findAll(query).take(8).forEach {
             dates.add(today.shift(it.groupValues[1].toInt()))
