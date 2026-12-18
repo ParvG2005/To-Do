@@ -87,8 +87,14 @@ internal object AssistantFit {
                     })) else if (key == "workload" && n >= 2) put(key, value.jsonObject.let { w ->
                         // Today and the next two days answer "how packed"; the named items go first.
                         JsonObject(w - "today" - "timeline" + ("days" to JsonArray(w.getValue("days").jsonArray.take(if (n >= MAX_LEVEL) 1 else 3))))
-                    }) else if (key == "review" && n >= 2) put(key, JsonObject(value.jsonObject.mapValues { (_, period) ->
-                        JsonObject(period.jsonObject.filterKeys { !it.endsWith("Ids") }) // Counts stay; the id lists go.
+                    }) else if (key == "review") put(key, JsonObject(value.jsonObject.mapValues { (_, period) ->
+                        // Counts stay; an id list names only tasks still shown, and goes at level 2.
+                        JsonObject(period.jsonObject.filterKeys { n < 2 || !it.endsWith("Ids") }.mapValues { (k, v) ->
+                            if (!k.endsWith("Ids")) v else JsonArray(v.jsonArray.filter { it.jsonPrimitive.content in ids })
+                        }.filterValues { it !is JsonArray || it.isNotEmpty() })
+                    }))
+                    else if (key == "workload") put(key, JsonObject(value.jsonObject.mapValues { (k, v) ->
+                        if (k != "today") v else JsonArray(v.jsonArray.filter { it.jsonObject.text("taskId") in ids })
                     })) else if (key == "occurrenceHistory") put(key, JsonArray(value.jsonArray.filter {
                         it.jsonObject.text("taskId") in ids // Like recurrence, it follows the tasks kept.
                     }.map { if (n >= 2) JsonObject(it.jsonObject - "occurrences") else it }))
