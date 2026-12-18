@@ -86,7 +86,7 @@ internal class AssistantSession(private val store: DaylightStore) {
         var historyOnly: Command? = null
         val remaining = history.toMutableList()
         for ((index, call) in calls) {
-            val command = try { call.bind(results, version) } catch (e: NoSuchElementException) {
+            val command = try { call.bind(results, version, store.env.zone()) } catch (e: NoSuchElementException) {
                 if (dropping) continue else throw e // A card that depended on a removed result must go too.
             }
             val working = State(rows)

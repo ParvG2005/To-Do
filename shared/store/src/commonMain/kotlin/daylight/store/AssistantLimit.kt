@@ -9,8 +9,9 @@ enum class AssistantModel(val window: Int, val requestLimit: Int, val responseTo
      * (~3.4) fit in that. */
     SMALL(1024, 300, 192),
     /** Qwen3 4B, 4,096 tokens: broad review questions on a 260-task library measured about 2,100 prompt
-     * tokens, leaving room for a 1,000-character request and a 384-token reply. */
-    LARGE(4096, 1000, 384);
+     * tokens. A command costs about 31 tokens (p50) to 47 (p99) in training replies, so a full 16-command
+     * reply needs about 770; 768 leaves the prompt more than 3,300. */
+    LARGE(4096, 1000, 768);
 
     val tooLong: String get() =
         "That’s more than I can read at once. Keep it under ${formatted(requestLimit)} characters, or split it into two requests."

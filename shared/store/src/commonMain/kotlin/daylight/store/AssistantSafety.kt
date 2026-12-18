@@ -1,6 +1,7 @@
 package daylight.store
 
 import daylight.core.*
+import kotlinx.datetime.*
 import kotlinx.serialization.json.*
 
 /** Check both sides of an operation, including links, learned samples and secondary writes.
@@ -39,12 +40,24 @@ internal class AssistantPrivacy(state: State) {
     fun permits(journal: Journal) = !journal.privateAccess && permits(journal.changes.map { it.key })
 }
 
-internal fun AssistantCall.bind(results: Map<Int, String>, version: Int): Command {
+internal fun AssistantCall.bind(results: Map<Int, String>, version: Int, zone: TimeZone): Command {
     val refs = setOf("id", "ids", "listId", "parentId", "taskId", "trackerId", "from", "to", "prerequisiteIds",
         "prerequisites", "suggestionId", "moreIds", "rangeId")
+    // A one-off reminder arrives as a local date and time (models can't do epoch arithmetic); the stored alert
+    // needs the instant and its zone, defaulting to the user's.
+    fun oneOff(alert: JsonObject): JsonObject {
+        if (alert["anchor"] != JsonPrimitive("none") || "date" !in alert) return alert
+        require("epochMillis" !in alert)
+        val where = alert["zone"]?.jsonPrimitive?.content ?: zone.id
+        val at = LocalDateTime(LocalDate.parse(alert.getValue("date").jsonPrimitive.content),
+            LocalTime.parse(alert.getValue("time").jsonPrimitive.content)).toInstant(TimeZone.of(where))
+        return JsonObject(alert - "date" - "time" + mapOf("epochMillis" to JsonPrimitive(at.toEpochMilliseconds()),
+            "zone" to JsonPrimitive(where)))
+    }
     fun resolve(field: String, item: JsonElement): JsonElement = when (item) {
         is JsonArray -> JsonArray(item.map { resolve(field, it) })
-        is JsonObject -> JsonObject(item.mapValues { (name, value) -> resolve(name, value) })
+        is JsonObject -> JsonObject((if (field == "alert" || field == "alerts") oneOff(item) else item)
+            .mapValues { (name, value) -> resolve(name, value) })
         is JsonPrimitive -> if (field in refs && item.isString && item.content.startsWith('$')) {
             val index = item.content.drop(1)
             require(index.matches(Regex("[1-9][0-9]*")))

@@ -95,7 +95,8 @@ internal fun State.assistantCard(command: Command, env: Environment): AssistantC
             c.status == "canceled" || c.overrideBlocked)
         is SaveAlert -> AssistantCard("Reminder · ${label(c.id)}", reminder(c.alert), "bell")
         is DeleteAlert -> deleted("Reminder", label(c.id))
-        is SetReady -> AssistantCard("Ready alert · ${label(c.id)}", if (c.enabled) "On" else "Off", "bell", !c.enabled)
+        // Turning the ready alert off is undoable and loses nothing, like pausing a series.
+        is SetReady -> AssistantCard("Ready alert · ${label(c.id)}", if (c.enabled) "On" else "Off", "bell")
         is SetAlertDefaults -> AssistantCard("Change reminder defaults", "Settings", "bell")
         is SaveTemplate -> AssistantCard("Save template · ${c.name ?: label(c.id)}", label(c.id), "list")
         is ApplyTemplate -> AssistantCard("Use template · ${label(c.id)}", c.listId?.let(::label) ?: "Inbox", "plus")

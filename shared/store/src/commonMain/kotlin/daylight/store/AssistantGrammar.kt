@@ -179,8 +179,10 @@ internal class AssistantGrammar private constructor(private val ids: List<String
             opt("interval", int), opt("weekdays", Many(int, 7)), opt("monthDay", int), opt("nth", int),
             opt("times", Many(time, 12)), opt("until", date), opt("count", int), opt("zone", zone),
             opt("pauses", Many(obj(req("start", date), opt("end", date)), 4)), opt("skipWeekends", bool))
+        // A one-off reminder (anchor "none") names a local date and time; the app resolves the instant.
         private val alert = obj(opt("id", id), opt("anchor", enum("deadline", "block", "occurrence", "none")),
-            opt("blockId", id), opt("offsetMin", int), opt("daysBefore", int), opt("time", time), opt("zone", zone))
+            opt("blockId", id), opt("offsetMin", int), opt("daysBefore", int), opt("date", date), opt("time", time),
+            opt("zone", zone))
         private val value = obj(req("fieldId", id), opt("value", note), opt("choices", Many(NewId)))
         private val field = obj(req("id", NewId), req("name", text),
             req("type", enum("number", "duration", "time", "yesNo", "count", "scale", "single", "multi", "text", "derived")),
