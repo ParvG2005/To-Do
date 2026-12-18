@@ -185,7 +185,9 @@ internal class AssistantGrammar private constructor(private val ids: List<String
         private val alert = obj(opt("id", id), opt("anchor", enum("deadline", "block", "occurrence", "none")),
             opt("blockId", id), opt("offsetMin", int), opt("daysBefore", int), opt("date", date), opt("time", time),
             opt("zone", zone))
-        private val value = obj(req("fieldId", id), opt("value", note), opt("choices", Many(NewId)))
+        // A tracker made earlier in the same reply has fields the prompt never showed, named by the model
+        // ("pages"), so a field may be a shown ID or a new one. The store checks it against the tracker's fields.
+        private val value = obj(req("fieldId", NewId), opt("value", note), opt("choices", Many(NewId)))
         private val field = obj(req("id", NewId), req("name", text),
             req("type", enum("number", "duration", "time", "yesNo", "count", "scale", "single", "multi", "text", "derived")),
             opt("required", bool), opt("unit", text), opt("displayUnit", text),
