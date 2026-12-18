@@ -61,6 +61,7 @@ internal class AssistantSession(private val store: DaylightStore) {
 
     fun context(request: String, level: Int = 0): String = try {
         store.db.transactionWithResult {
+            require(assistantRequestLength(request) <= ASSISTANT_REQUEST_LIMIT)
             require(prohibitedRequest(request) == null)
             publicInput(context(request, store.readRows()), operations(), level)
         }
@@ -170,6 +171,8 @@ internal class AssistantSession(private val store: DaylightStore) {
         pending.value = null
         return try {
             require(version == 4 || version == 5)
+            if (assistantRequestLength(request) > ASSISTANT_REQUEST_LIMIT)
+                return codec.encodeToString(AssistantPreview("", "clarify", ASSISTANT_REQUEST_TOO_LONG))
             store.db.transactionWithResult {
                 val rows = store.readRows()
                 prohibitedRequest(request)?.let {

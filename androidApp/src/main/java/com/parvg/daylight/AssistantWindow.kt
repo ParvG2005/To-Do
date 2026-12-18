@@ -26,6 +26,9 @@ import androidx.lifecycle.viewModelScope
 import com.parvg.daylight.alerts.DaylightAlerts
 import com.parvg.daylight.surfaces.SurfaceServices
 import daylight.core.codec
+import daylight.store.ASSISTANT_REQUEST_LIMIT
+import daylight.store.assistantClampRequest
+import daylight.store.assistantRequestLength
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 
@@ -84,7 +87,7 @@ internal class AssistantSession(private val model: Planner) {
 
     fun submit() {
         val text = input.trim()
-        if (text.isEmpty() || busy || !model.pro.assistantEnabled) return
+        if (text.isEmpty() || busy || !model.pro.assistantEnabled || assistantRequestLength(text) > ASSISTANT_REQUEST_LIMIT) return
         pending = null
         request { model.store.assistantPreview(text) }
     }
@@ -143,7 +146,7 @@ internal class AssistantSession(private val model: Planner) {
     val scroll = rememberScrollState()
     LaunchedEffect(preview) { scroll.scrollTo(0) }
     LaunchedEffect(model.dictated) {
-        model.dictated?.let { session.input = it; model.dictated = null }
+        model.dictated?.let { session.input = assistantClampRequest(it); model.dictated = null }
     }
     ModalBottomSheet(onDismissRequest = model::dismiss, sheetState = state, sheetMaxWidth = 600.dp,
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
@@ -220,7 +223,7 @@ internal class AssistantSession(private val model: Planner) {
             }
             Row(Modifier.fillMaxWidth().padding(vertical = 10.dp).background(colors.surfaceVariant, CircleShape)
                 .padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                BasicTextField(session.input, { session.input = it }, Modifier.weight(1f).testTag("assistant-request")
+                BasicTextField(session.input, { session.input = limitedRequest(session.input, it) }, Modifier.weight(1f).testTag("assistant-request")
                     .semantics { contentDescription = "Ask Daylight" }, maxLines = 3, enabled = !session.busy,
                     cursorBrush = SolidColor(colors.primary), textStyle = type.bodyLarge.copy(color = colors.onSurface),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send), keyboardActions = KeyboardActions(onSend = { send() }),
@@ -229,7 +232,7 @@ internal class AssistantSession(private val model: Planner) {
                         inner()
                     })
                 model.listen?.let { listen -> Action(Icons.Rounded.Mic, "Dictate request", listen) }
-                val canSend = session.input.isNotBlank() && !session.busy
+                val canSend = session.input.isNotBlank() && !session.busy && assistantRequestLength(session.input) <= ASSISTANT_REQUEST_LIMIT
                 IconButton(::send, enabled = canSend) {
                     // Looks disabled until there is something to send.
                     Box(Modifier.size(36.dp).background(if (canSend) fillBlue else colors.outlineVariant, CircleShape),
@@ -238,6 +241,13 @@ internal class AssistantSession(private val model: Planner) {
                             tint = if (canSend) androidx.compose.ui.graphics.Color.White else colors.secondary)
                     }
                 }
+            }
+            val used = assistantRequestLength(session.input)
+            if (used >= ASSISTANT_REQUEST_LIMIT - 50) {
+                Text("$used/$ASSISTANT_REQUEST_LIMIT", Modifier.fillMaxWidth().padding(end = 16.dp)
+                    .semantics { contentDescription = "$used of $ASSISTANT_REQUEST_LIMIT characters" },
+                    color = if (used >= ASSISTANT_REQUEST_LIMIT) colors.error else colors.secondary,
+                    style = type.bodySmall, textAlign = androidx.compose.ui.text.style.TextAlign.End)
             }
         }
     }
@@ -264,4 +274,12 @@ internal class AssistantSession(private val model: Planner) {
             Icon(Icons.Rounded.Close, "Remove " + card.title, modifier = Modifier.size(18.dp), tint = colors.secondary)
         }
     }
+}
+
+/** Typing stops at the request limit; a paste keeps only what still fits. */
+private fun limitedRequest(old: String, new: String): String = when {
+    // Counted raw (spaces included) so the field never holds more than the limit.
+    new.codePointCount(0, new.length) <= ASSISTANT_REQUEST_LIMIT -> new
+    new.length - old.length <= 2 -> old
+    else -> new.substring(0, new.offsetByCodePoints(0, ASSISTANT_REQUEST_LIMIT))
 }

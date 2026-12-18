@@ -1,6 +1,13 @@
 import SwiftUI
 import DaylightShared
 
+/// The shared assistant request limit (300 characters, counted as Unicode code points).
+enum AssistantRequestLimit {
+    static let max = Int(AssistantLimitKt.ASSISTANT_REQUEST_LIMIT)
+    static func length(_ text: String) -> Int { Int(AssistantLimitKt.assistantRequestLength(text: text)) }
+    static func clamp(_ text: String) -> String { AssistantLimitKt.assistantClampRequest(text: text) }
+}
+
 struct TaskFolder: Decodable, Identifiable {
     let id, name, color, icon: String
     let isPrivate, archived: Bool

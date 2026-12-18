@@ -245,7 +245,7 @@ private struct AssistantWindow: View {
     @State private var session = AssistantSession()
     @State private var input = ""
     @State private var reviewHeight: CGFloat?
-    @FocusState private var focused: Bool
+    @State private var focused = false
     let close: () -> Void
 
     var body: some View {
@@ -300,6 +300,13 @@ private struct AssistantWindow: View {
             }
             if let message = model.speech.message { Text(message).font(.type(.bodySm)).foregroundStyle(Color.muted) }
             composer
+            let used = AssistantRequestLimit.length(input)
+            if used >= Self.requestLimit - 50 {
+                Text("\(used)/\(Self.requestLimit)").font(.type(.bodySm)).monospacedDigit()
+                    .foregroundStyle(used >= Self.requestLimit ? Color.signal : Color.muted)
+                    .frame(maxWidth: .infinity, alignment: .trailing).padding(.trailing, 16)
+                    .accessibilityLabel("\(used) of \(Self.requestLimit) characters")
+            }
         }
         .padding(.horizontal, 20).padding(.bottom, 10)
         .background { UnevenRoundedRectangle(topLeadingRadius: 14, topTrailingRadius: 14).fill(Color.sheet).ignoresSafeArea(edges: .bottom) }
@@ -368,28 +375,30 @@ private struct AssistantWindow: View {
         }.foregroundStyle(Color.ink)
     }
 
+    private static let requestLimit = AssistantRequestLimit.max
+
     private var composer: some View {
         HStack(spacing: 0) {
-            TextField("Ask Daylight…", text: $input, prompt: Text("Ask Daylight…").foregroundStyle(Color.muted), axis: .vertical)
-                .lineLimit(1...3).padding(.leading, 16).accessibilityIdentifier("AssistantInput")
+            RequestField(text: $input, focused: $focused, placeholder: "Ask Daylight…", limit: Self.requestLimit)
+                .padding(.leading, 16)
             if model.speech.isAvailable {
                 Button {
                     if model.speech.isListening { model.speech.stop() }
-                    else { _Concurrency.Task { await model.speech.start { input = $0 } } }
+                    else { _Concurrency.Task { await model.speech.start { input = AssistantRequestLimit.clamp($0) } } }
                 } label: {
                     Image(systemName: model.speech.isListening ? "stop.fill" : "mic").frame(width: 44, height: 44)
                 }.foregroundStyle(Color.muted).accessibilityLabel(model.speech.isListening ? "Stop listening" : "Dictate request")
             }
-            let empty = input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let blocked = input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || AssistantRequestLimit.length(input) > Self.requestLimit
             Button { submit(input) } label: {
                 Image(systemName: "arrow.up").font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(empty ? Color.muted : .white).frame(width: 36, height: 36)
-                    .background(empty ? Color.line : Color.action, in: Circle()).frame(width: 44, height: 44)
+                    .foregroundStyle(blocked ? Color.muted : .white).frame(width: 36, height: 36)
+                    .background(blocked ? Color.line : Color.action, in: Circle()).frame(width: 44, height: 44)
             }
-            .disabled(empty)
+            .disabled(blocked)
             .accessibilityLabel("Send request")
         }.padding(2).background(Color.tray, in: Capsule()).font(.type(.bodyMd))
-            .focused($focused)
     }
 
     private func submit(_ text: String) {
@@ -397,5 +406,101 @@ private struct AssistantWindow: View {
         focused = false
         input = ""
         session.ask(text, model: model)
+    }
+}
+
+/// The assistant's request field. A UITextView, because it can refuse an edit before it lands:
+/// typing stops at [limit] characters and a paste keeps only what fits. SwiftUI's multi-line
+/// TextField keeps showing characters even after its binding is set back.
+private struct RequestField: UIViewRepresentable {
+    @Binding var text: String
+    @Binding var focused: Bool
+    let placeholder: String
+    let limit: Int
+    private static let maxLines: CGFloat = 3
+    private static let inset = UIEdgeInsets(top: 9, left: 0, bottom: 9, right: 0)
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> UITextView {
+        let view = UITextView()
+        view.delegate = context.coordinator
+        view.font = UIFontMetrics(forTextStyle: .subheadline)
+            .scaledFont(for: UIFont(name: DaylightFonts.body, size: TypeToken.bodyMd.size) ?? .preferredFont(forTextStyle: .subheadline))
+        view.adjustsFontForContentSizeCategory = true
+        view.textColor = UIColor(Color.ink)
+        view.backgroundColor = .clear
+        view.textContainerInset = Self.inset
+        view.textContainer.lineFragmentPadding = 0
+        view.isScrollEnabled = false
+        view.accessibilityIdentifier = "AssistantInput"
+        view.accessibilityLabel = placeholder
+        view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let hint = UILabel()
+        hint.text = placeholder
+        hint.font = view.font
+        hint.adjustsFontForContentSizeCategory = true
+        hint.textColor = UIColor(Color.muted)
+        hint.isAccessibilityElement = false
+        hint.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(hint)
+        NSLayoutConstraint.activate([
+            hint.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            hint.topAnchor.constraint(equalTo: view.topAnchor, constant: Self.inset.top),
+        ])
+        context.coordinator.hint = hint
+        return view
+    }
+
+    func updateUIView(_ view: UITextView, context: Context) {
+        context.coordinator.parent = self
+        if view.text != text { view.text = text }
+        context.coordinator.hint?.isHidden = !text.isEmpty
+        if !focused && view.isFirstResponder { view.resignFirstResponder() }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView view: UITextView, context: Context) -> CGSize? {
+        guard let width = proposal.width, width > 0 else { return nil }
+        let line = view.font?.lineHeight ?? 20
+        let most = line * Self.maxLines + Self.inset.top + Self.inset.bottom
+        let fitted = view.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
+        view.isScrollEnabled = fitted > most
+        return CGSize(width: width, height: min(fitted, most))
+    }
+
+    final class Coordinator: NSObject, UITextViewDelegate {
+        var parent: RequestField
+        weak var hint: UILabel?
+        init(_ parent: RequestField) { self.parent = parent }
+
+        func textView(_ view: UITextView, shouldChangeTextIn range: NSRange, replacementText replacement: String) -> Bool {
+            guard let current = view.text, let swapped = Range(range, in: current) else { return true }
+            let result = current.replacingCharacters(in: swapped, with: replacement)
+            // Counted raw (spaces included) so the field never holds more than the limit; the shared
+            // check trims, so anything that fits here also passes it.
+            if result.unicodeScalars.count <= parent.limit { return true }
+            // Over the limit: insert only the part of a paste that still fits, then refuse the rest.
+            let kept = current.replacingCharacters(in: swapped, with: "")
+            let room = parent.limit - kept.unicodeScalars.count
+            guard room > 0, replacement.count > 1 else { return false }
+            var fitting = ""
+            for character in replacement {
+                guard fitting.unicodeScalars.count + character.unicodeScalars.count <= room else { break }
+                fitting.append(character)
+            }
+            guard !fitting.isEmpty, let start = view.position(from: view.beginningOfDocument, offset: range.location),
+                  let end = view.position(from: start, offset: range.length),
+                  let span = view.textRange(from: start, to: end) else { return false }
+            view.replace(span, withText: fitting)
+            textViewDidChange(view)
+            return false
+        }
+
+        func textViewDidChange(_ view: UITextView) {
+            parent.text = view.text
+            hint?.isHidden = !view.text.isEmpty
+        }
+        func textViewDidBeginEditing(_ view: UITextView) { parent.focused = true }
+        func textViewDidEndEditing(_ view: UITextView) { parent.focused = false }
     }
 }
