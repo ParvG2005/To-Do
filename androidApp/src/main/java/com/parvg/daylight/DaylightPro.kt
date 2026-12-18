@@ -205,7 +205,7 @@ internal fun orbUsesSlot(model: Planner, shown: Boolean) = shown && orbDocked(mo
             if (pro.active) {
                 Text("Daylight Pro demo · " + pro.plan?.label, style = type.titleLarge)
                 // The demo has no end date: say so instead of leaving the term blank.
-                Text("Local preview · No charge or renewal · Runs until you clear it", style = type.bodySmall,
+                Text("Local preview · No charge or renewal · Runs until you clear it".keepPhrases(), style = type.bodySmall,
                     color = colors.secondary, textAlign = TextAlign.Center)
                 Primary("Open Assistant") { model.sheet("assistant") }
                 for ((label, lapsed) in listOf("Clear demo access" to false, "Simulate subscription lapse" to true)) {
@@ -237,14 +237,14 @@ internal fun orbUsesSlot(model: Planner, shown: Boolean) = shown && orbDocked(mo
     }
     if (confirm && BuildConfig.DEBUG) {
         Ask("Start the Pro demo?", plan.label + " · " + plan.price +
-            ". This local preview uses on-device rules. No subscription, payment or automatic renewal.",
+            ". This local preview has no subscription, payment or automatic renewal.",
             "Start demo", close = { confirm = false }) { pro.activate(plan) }
     }
     detail?.let { title ->
         AlertDialog(onDismissRequest = { detail = null }, title = { Text(title) }, text = {
             Text(if (title == "Terms")
                 "The prices shown are for the planned subscription. Purchases are unavailable. The demo is local to this device, costs nothing and ends when you simulate a lapse. Your tasks stay on this device."
-            else "Daylight excludes Private lists, trackers and their contents from assistant requests. The demo uses on-device commands and never sends your requests to a server. Microphone input uses on-device recognition.")
+            else "Daylight excludes Private lists, trackers and their contents from assistant requests. With Use Daylight server on, your request and the related public tasks it needs are sent to the Daylight assistant server to answer it. Turn it off in Settings to keep every request on this device. Microphone input uses on-device recognition.")
         }, confirmButton = { TextButton({ detail = null }) { Text("Done") } })
     }
 }

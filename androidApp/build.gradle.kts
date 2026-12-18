@@ -1,8 +1,22 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     kotlin("plugin.compose")
     id("io.github.takahirom.roborazzi") version "1.82.0"
 }
+
+val localProperties = Properties().apply {
+    providers.fileContents(rootProject.layout.projectDirectory.file("local.properties")).asText.orNull
+        ?.let { load(it.reader()) }
+}
+val assistantUrl: String = localProperties.getProperty("daylight.assistantUrl")?.trim()?.takeIf { it.isNotEmpty() }
+    ?: "http://10.0.2.2:18793"
+val assistantBetaKey: String = localProperties.getProperty("daylight.assistantBetaKey")?.trim()?.takeIf { it.isNotEmpty() }
+    ?: localProperties.getProperty("daylight.assistantBetaKeyFile")?.trim()?.takeIf { it.isNotEmpty() }?.let {
+        providers.fileContents(objects.fileProperty().fileValue(rootProject.file(it))).asText.orNull?.trim()
+    }.orEmpty()
+fun javaString(value: String) = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 
 android {
     namespace = "com.parvg.daylight"
@@ -14,6 +28,12 @@ android {
         versionCode = 1
         versionName = "1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // Hosted assistant. Values come from local.properties (git-ignored), never from the repo:
+        //   daylight.assistantUrl=http://10.0.2.2:18793
+        //   daylight.assistantBetaKey=<key>   or   daylight.assistantBetaKeyFile=/path/to/beta.key
+        // Without a key the assistant stays on this device and Settings says the server is not configured.
+        buildConfigField("String", "ASSISTANT_URL", javaString(assistantUrl))
+        buildConfigField("String", "ASSISTANT_BETA_KEY", javaString(assistantBetaKey))
     }
     signingConfigs {
         val filePath = providers.environmentVariable("DAYLIGHT_KEYSTORE").orNull
@@ -93,4 +113,7 @@ tasks.withType<Test>().configureEach {
     maxParallelForks = 1
     maxHeapSize = "1536m"
     systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
+    // A long-lived daemon keeps the environment it started with: hand the snapshot switches to the test JVM.
+    for (name in listOf("DAYLIGHT_SNAPSHOT_MATRIX", "DAYLIGHT_SNAPSHOT_PROFILE", "DAYLIGHT_SNAPSHOT_DIR"))
+        providers.environmentVariable(name).orNull?.let { environment(name, it) }
 }

@@ -3,8 +3,25 @@ import SwiftUI
 struct TodayScreen: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(Planner.self) var model
+    @Environment(\.dynamicTypeSize) private var typeSize
     /// 0 = never chosen, 1 = expanded, 2 = collapsed. Until the person chooses, a long pile starts collapsed.
     @AppStorage("today.overdue.expanded") private var overdueChoice = 0
+    private func todayTitle(report: PlanReport, due: Int) -> some View {
+        VStack(alignment:.leading,spacing:4) {
+            Text(model.now.label("EEEE")).sectionLabel()
+            // One line, shrinking if it must: a date never splits inside a word.
+            Text(model.now.label("d MMMM"))
+                .font(.head()).tracking(-0.6).lineLimit(1).minimumScaleFactor(0.5)
+            Text("\(report.minutes.durationLabel) planned · \(due) due").font(.bodyText(14)).foregroundStyle(Color.muted)
+        }
+    }
+    @ViewBuilder private var headerButtons: some View {
+        Menu { HistoryButtons() } label: { Image(systemName:"ellipsis").frame(width:44,height:44) }.accessibilityLabel("More")
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        Button { model.path.append(.settings) } label: { Image(systemName:"gearshape").font(.title3).frame(width:44,height:44) }.accessibilityLabel("Settings")
+            // Glyphs in fixed 44 pt targets: past the largest standard size they would grow into each other.
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+    }
     var body: some View {
         let report = model.report(model.now,model.now)
         let late = report.overdue
@@ -14,6 +31,12 @@ struct TodayScreen: View {
         let due = report.due ?? day?.due ?? report.deadlines
         ScrollView {
             VStack(alignment:.leading,spacing:22) {
+                // At accessibility text sizes the date gets the full width (buttons above it), so "December"
+                // never breaks mid-word next to More and Settings.
+                if sizeClass != .regular && typeSize.isAccessibilitySize {
+                    HStack { Spacer(); headerButtons }.foregroundStyle(Color.ink)
+                    todayTitle(report: report, due: due).foregroundStyle(Color.ink)
+                } else {
                 HStack(alignment:.top) {
                     if sizeClass == .regular {
                         VStack(alignment:.leading,spacing:6) {
@@ -23,17 +46,12 @@ struct TodayScreen: View {
                         Spacer()
                         Button { model.capture() } label: { Text("⌘N  New task").chip() }
                     } else {
-                        VStack(alignment:.leading,spacing:4) {
-                            Text(model.now.label("EEEE")).sectionLabel()
-                            Text(model.now.label("d MMMM"))
-                                .font(.head()).tracking(-0.6).fixedSize(horizontal:false,vertical:true)
-                            Text("\(report.minutes.durationLabel) planned · \(due) due").font(.bodyText(14)).foregroundStyle(Color.muted)
-                        }
+                        todayTitle(report: report, due: due)
                         Spacer()
                     }
-                    Menu { HistoryButtons() } label: { Image(systemName:"ellipsis").frame(width:44,height:44) }.accessibilityLabel("More")
-                    Button { model.path.append(.settings) } label: { Image(systemName:"gearshape").font(.title3).frame(width:44,height:44) }.accessibilityLabel("Settings")
+                    headerButtons
                 }.foregroundStyle(Color.ink)
+                }
                 if sizeClass != .regular && !late.isEmpty {
                     Button { overdueChoice = expanded ? 2 : 1 } label: {
                         HStack { Text("Overdue · \(late.count)"); Spacer(); Image(systemName:expanded ? "chevron.up":"chevron.down") }
@@ -74,18 +92,28 @@ extension TodayScreen {
 
 struct InboxScreen: View {
     @Environment(Planner.self) var model
+    @ViewBuilder private func inboxTitle(_ count: Int) -> some View {
+        if count == 0 { Text("Inbox · 0").sectionLabel() }
+        else { VStack(alignment:.leading) { Text("Inbox").font(.head()); Text("\(count) unfiled").foregroundStyle(Color.muted) } }
+    }
+    @ViewBuilder private func inboxActions(_ empty: Bool) -> some View {
+        Button { model.path.append(.search) } label: { Image(systemName:"magnifyingglass").frame(width:44,height:44) }.accessibilityLabel("Search")
+        if !empty { Button("Select") { model.selecting = true } }
+        Menu { HistoryButtons() } label: { Image(systemName:"ellipsis").frame(width:44,height:44) }.accessibilityLabel("More")
+    }
     var body: some View {
         let items = model.state.roots(nil).openFirst
         VStack(spacing:0) {
             if model.selecting { SelectionHeader(items:items).padding(.horizontal,20) }
             else {
-                HStack {
-                    if items.isEmpty { Text("Inbox · 0").sectionLabel() }
-                    else { VStack(alignment:.leading) { Text("Inbox").font(.head()); Text("\(items.count) unfiled").foregroundStyle(Color.muted) } }
-                    Spacer()
-                    Button { model.path.append(.search) } label: { Image(systemName:"magnifyingglass").frame(width:44,height:44) }.accessibilityLabel("Search")
-                    if !items.isEmpty { Button("Select") { model.selecting = true } }
-                    Menu { HistoryButtons() } label: { Image(systemName:"ellipsis").frame(width:44,height:44) }.accessibilityLabel("More")
+                // Title beside the actions while both fit whole; at large text sizes the actions go above the
+                // title so "Inbox" and "unfiled" never break inside a word.
+                ViewThatFits(in:.horizontal) {
+                    HStack { inboxTitle(items.count).fixedSize(); Spacer(); inboxActions(items.isEmpty) }
+                    VStack(alignment:.leading,spacing:4) {
+                        HStack { Spacer(); inboxActions(items.isEmpty) }
+                        inboxTitle(items.count)
+                    }
                 }.padding(.horizontal,20).padding(.vertical,12)
             }
             if items.isEmpty {

@@ -22,6 +22,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.parvg.daylight.Planner
+import com.parvg.daylight.keepPhrases
 import com.parvg.daylight.R
 import daylight.core.*
 import java.time.*
@@ -120,7 +121,7 @@ internal fun Tracker.summary(model:Planner,values:List<TrackValue>):String = fie
         "text" -> v.value
         else -> v.value.toDoubleOrNull()?.let { field.pretty(it) + if (field.unit.isEmpty()) " ${field.name}" else "" }
     }
-}.joinToString(" · ")
+}.joinToString(" · ").keepPhrases()
 
 internal val tokens = linkedMapOf(
     "blue" to (0xFF2740E8 to 0xFF8C9BFF), "moss" to (0xFF2A7353 to 0xFF6BC69B),
@@ -153,13 +154,13 @@ internal val Tracker.glyph get() = glyphs[icon] ?: Icons.Rounded.GridView
     Text(title.uppercase(),style=fonts.labelMedium,color=palette.secondary, modifier=Modifier.padding(top=8.dp))
 }
 @Composable internal fun Hint(text:String, modifier:Modifier=Modifier) {
-    Text(text,modifier,color=palette.secondary,style=fonts.bodySmall)
+    Text(text.keepPhrases(),modifier,color=palette.secondary,style=fonts.bodySmall)
 }
 @Composable internal fun TrackLine(title:String, note:String?=null, modifier:Modifier=Modifier, trailing:@Composable ()->Unit={}) {
     Row(modifier.fillMaxWidth().heightIn(min=52.dp).padding(horizontal=14.dp,vertical=6.dp),
         verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
         Column(Modifier.weight(1f)) {
-            Text(title,style=fonts.titleMedium)
+            Text(title.keepPhrases(),style=fonts.titleMedium)
             note?.let { Hint(it) }
         }
         trailing()
@@ -212,7 +213,7 @@ internal val Tracker.glyph get() = glyphs[icon] ?: Icons.Rounded.GridView
     TextButton({ open=true }) {
         Icon(Icons.Rounded.CalendarToday,null,Modifier.size(17.dp))
         Spacer(Modifier.width(6.dp))
-        Text(listOfNotNull(label,day.label("EEE d MMM yyyy")).joinToString(" · "))
+        Text(listOfNotNull(label,day.label("EEE d MMM yyyy")).joinToString(" · ").keepPhrases())
     }
     if (open) {
         val picker = rememberDatePickerState(initialSelectedDateMillis=day.toEpochDay()*86400000)

@@ -1,5 +1,7 @@
 package com.parvg.daylight.track
 
+import com.parvg.daylight.keepPhrases
+
 import android.content.ContentValues
 import android.content.Intent
 import android.provider.MediaStore
@@ -54,8 +56,8 @@ class SettingsAndAlertsTest {
                 create()
                 model.open("notifications")
             }
-            ui.waitUntil(10000L) {ui.onAllNodesWithText("Timed deadline · 5 min before").fetchSemanticsNodes().isNotEmpty()}
-            ui.onNodeWithText("Timed deadline · 5 min before").performScrollTo().performClick()
+            ui.waitUntil(10000L) {ui.onAllNodesWithText("Timed deadline · 5 min before".keepPhrases()).fetchSemanticsNodes().isNotEmpty()}
+            ui.onNodeWithText("Timed deadline · 5 min before".keepPhrases()).performScrollTo().performClick()
             ui.onNodeWithText("15 min before").performClick()
             ui.waitUntil(10000L) {model.state.settings.alertDefaults.timedMin == -15}
             ui.runOnIdle {

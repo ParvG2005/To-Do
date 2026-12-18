@@ -200,7 +200,7 @@ private fun TaskLine(
                     if (row.expandable || task.total > 1) "${task.completed} of ${task.total}" else null,
                     task.tags.firstOrNull()?.let { "#$it" },
                     if (task.priority != "none") task.priority.replaceFirstChar { it.uppercase() } else null
-                ).joinToString(" · ")
+                ).joinToString(" · ").keepPhrases()
                 if (details.isNotBlank() || blocked || task.repeatRule != null || task.alerts.isNotEmpty()) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         if (blocked) Icon(Icons.Rounded.Link, "Blocked", Modifier.size(16.dp), tint = colors.secondary)

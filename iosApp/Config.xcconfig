@@ -1,4 +1,11 @@
 DAYLIGHT_ID = com.parvg.daylight
 DAYLIGHT_GROUP = group.$(DAYLIGHT_ID)
 DEVELOPMENT_TEAM =
+// Hosted assistant. Commit-safe defaults: the simulator reaches a server on this Mac, and with no beta key the
+// assistant stays on this device. Put the real values in Local.xcconfig (gitignored), e.g.
+//   DAYLIGHT_ASSISTANT_URL = http:/$()/127.0.0.1:18793
+//   DAYLIGHT_ASSISTANT_BETA_KEY = <contents of ~/.daylight-server/beta.key>
+// ("/$()/" keeps "//" from starting a comment.)
+DAYLIGHT_ASSISTANT_URL = http:/$()/127.0.0.1:18793
+DAYLIGHT_ASSISTANT_BETA_KEY =
 #include? "Local.xcconfig"

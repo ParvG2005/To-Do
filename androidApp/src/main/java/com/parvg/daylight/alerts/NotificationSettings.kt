@@ -21,6 +21,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.parvg.daylight.Header
+import com.parvg.daylight.keepPhrases
 import com.parvg.daylight.Panel
 import com.parvg.daylight.Section
 import com.parvg.daylight.colors
@@ -184,7 +185,7 @@ private fun DividerLine() = HorizontalDivider(color = colors.outlineVariant)
 private fun SettingRow(text: String, action: (() -> Unit)? = null) {
     val modifier = if (action == null) Modifier else Modifier.clickable(onClick = action)
     Box(modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 16.dp, vertical = 12.dp),
-        contentAlignment = Alignment.CenterStart) { Text(text, style = type.bodyLarge) }
+        contentAlignment = Alignment.CenterStart) { Text(text.keepPhrases(), style = type.bodyLarge) }
 }
 
 @Composable

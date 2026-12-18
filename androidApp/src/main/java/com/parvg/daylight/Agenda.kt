@@ -149,7 +149,8 @@ internal fun overdueExpanded(saved:Boolean?,count:Int)=saved ?: (count<=3)
         val tick = children[1].measure(loose.copy(maxWidth=tickWidth))
         val top = (bounds.maxHeight*now.minute/60-tick.height/2).coerceIn(0,bounds.maxHeight-tick.height)
         layout(bounds.maxWidth,bounds.maxHeight) {
-            if (top >= label.height + 2.dp.roundToPx()) label.placeRelative(0,0)
+            // Large text can draw past its line box: leave clear room, or drop the hour label under the pill.
+            if (top >= label.height + 8.dp.roundToPx()) label.placeRelative(0,0)
             tick.placeRelative(0,top)
         }
     }
@@ -204,9 +205,9 @@ private fun Planner.visit(event:PlanEvent) {
             model.time(from.toLocalTime().toString())+"–"+model.time(to.toLocalTime().toString())
     }
     val detail=when{
-        late->listOfNotNull(model.folder(t?.listId)?.name,"due "+model.due(e.start),if(e.missed>0)e.missed.toString()+" missed" else null).joinToString(" · ")
-        span!=null->listOfNotNull(span,if(e.overlap)"Overlap" else null).joinToString(" · ")
-        e.overlap->listOfNotNull(e.start.time?.let{model.time(localStart(e,model,LocalDate.MIN).toString())},"Overlap").joinToString(" · ")
+        late->listOfNotNull(model.folder(t?.listId)?.name,"due "+model.due(e.start),if(e.missed>0)e.missed.toString()+" missed" else null).joinToString(" · ").keepPhrases()
+        span!=null->listOfNotNull(span,if(e.overlap)"Overlap" else null).joinToString(" · ").keepPhrases()
+        e.overlap->listOfNotNull(e.start.time?.let{model.time(localStart(e,model,LocalDate.MIN).toString())},"Overlap").joinToString(" · ").keepPhrases()
         off && !t?.alerts.isNullOrEmpty()->"Alerts off"
         e.blockedBy.isNotEmpty()->"Blocked"
         e.missed>0->e.missed.toString()+" missed"

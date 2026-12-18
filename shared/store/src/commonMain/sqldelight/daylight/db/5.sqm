@@ -1,0 +1,5 @@
+-- v5 had no device settings for the hosted assistant. Additive only.
+CREATE TABLE assistant_setting (
+    key TEXT NOT NULL PRIMARY KEY,
+    value TEXT NOT NULL
+);

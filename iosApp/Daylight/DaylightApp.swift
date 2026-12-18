@@ -226,10 +226,14 @@ struct BottomBar: View {
                         } label: {
                             VStack(spacing:4) {
                                 Image(systemName:tab == .track ? "chart.line.uptrend.xyaxis" : tab == .today ? "calendar" : tab == .inbox ? "tray" : tab == .plan ? "calendar.day.timeline.left" : "checklist").font(.system(size:18))
-                                Text(tab.rawValue).font(.bodyText(11,bold:true))
+                                Text(tab.rawValue).font(.bodyText(11,bold:true)).lineLimit(1).minimumScaleFactor(0.8)
                             }.frame(minWidth:56,minHeight:48).background(active ? Color.wash : Color.clear,in:RoundedRectangle(cornerRadius:12))
                                 .foregroundStyle(active ? Color.blueInk : Color.muted).frame(maxWidth:.infinity).contentShape(Rectangle())
                         }.accessibilityIdentifier(tab.rawValue).accessibilityAddTraits(active ? .isSelected : [])
+                            // Like the system tab bar: labels stop growing at the largest standard size (five tabs
+                            // can't fit accessibility sizes without breaking words); a long press shows them large.
+                            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                            .accessibilityShowsLargeContentViewer { Label(tab.rawValue, systemImage: tab == .track ? "chart.line.uptrend.xyaxis" : tab == .today ? "calendar" : tab == .inbox ? "tray" : tab == .plan ? "calendar.day.timeline.left" : "checklist") }
                     }
                 }.frame(maxWidth:sizeClass == .regular ? 420 : .infinity).padding(.vertical,6).frame(maxWidth:.infinity).overlay(alignment:.top) { Divider() }
             }

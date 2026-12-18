@@ -44,6 +44,29 @@ class DaylightStore @JvmOverloads internal constructor(
      * the request limit, prompt window and reply reserve. Until then the app plans for the small model. */
     @kotlin.concurrent.Volatile var assistantModel: AssistantModel = AssistantModel.SMALL
 
+    /** The assistant option the person picked, kept on this device (default Flash). Setting it also sets
+     * [assistantModel], which sizes the request field. */
+    var assistantTier: AssistantTier
+        get() = assistantSetting(AssistantSettingKey.TIER)?.let(AssistantTier::fromId) ?: AssistantTier.FLASH
+        set(value) {
+            putAssistantSetting(AssistantSettingKey.TIER, value.id)
+            assistantModel = value.model
+        }
+
+    /** "Use Daylight server": whether requests (and the public items they need; never Private ones) may be sent
+     * to the hosted assistant. False until the person accepts the one-time notice. Off means on-device only. */
+    var assistantServerConsent: Boolean
+        get() = assistantSetting(AssistantSettingKey.CONSENT) == "true"
+        set(value) = putAssistantSetting(AssistantSettingKey.CONSENT, value.toString())
+
+    /** Whether the one-time "what is sent" notice has been shown. Set it when the notice is dismissed either way. */
+    var assistantServerNoticeShown: Boolean
+        get() = assistantSetting(AssistantSettingKey.NOTICE_SHOWN) == "true"
+        set(value) = putAssistantSetting(AssistantSettingKey.NOTICE_SHOWN, value.toString())
+
+    /** A hosted-assistant client for this store. Create one per app and call it off the main thread. */
+    fun assistantClient(config: AssistantServerConfig): AssistantClient = AssistantClient(this, config)
+
     fun assistantContext(request: String): String = assistant.context(request)
     /** Count the fully rendered, non-thinking chat prompt, including its generation prefix.
      * An empty array means the request must stay out of inference. */

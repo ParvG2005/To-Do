@@ -9,6 +9,109 @@ enum AssistantRequestLimit {
     static func clamp(_ text: String, limit: Int) -> String { AssistantLimitKt.assistantClampRequest(text: text, limit: Int32(limit)) }
 }
 
+/// The hosted assistant ("Daylight server"). Its address and closed-beta key come from the build settings
+/// (Config.xcconfig defaults, overridden by the uncommitted Local.xcconfig) through Info.plist. Without a beta key
+/// the server is not configured and every request is answered on this device.
+@MainActor @Observable final class AssistantHost {
+    /// What a request produced: the preview JSON the window renders, who answered ("server" or "device") and an
+    /// optional short line to show with it.
+    struct Reply: Sendable {
+        let preview, source: String
+        let notice: String?
+        var fromDevice: Bool { source == AssistantClient.companion.DEVICE }
+    }
+    typealias Tier = AssistantTier
+
+    /// Hands the Kotlin client (and the tier, a Kotlin enum) to a background thread. The client blocks and is
+    /// meant to be called off the main thread, one call at a time; [run] keeps calls in a single line.
+    private final class Call: @unchecked Sendable {
+        let client: AssistantClient
+        let tier: AssistantTier
+        init(_ client: AssistantClient, _ tier: AssistantTier) { self.client = client; self.tier = tier }
+    }
+
+    @ObservationIgnored private let store: DaylightStore
+    @ObservationIgnored private let client: AssistantClient?
+    @ObservationIgnored private var tail: _Concurrency.Task<Void, Never>?
+    private(set) var tier: AssistantTier
+    private(set) var consent: Bool
+    private(set) var noticeShown: Bool
+    /// Whether the server said it serves Think at the last check. False until then, offline or without consent.
+    private(set) var thinkAvailable = false
+
+    static let tiers = AssistantTier.allCases
+    var configured: Bool { client != nil }
+    /// The one-time "what is sent" notice is due before the first request that could reach the server.
+    var needsNotice: Bool { configured && !noticeShown }
+    /// Flash can always answer (on this device when the server can't); Think only when the server serves it.
+    func isAvailable(_ tier: AssistantTier) -> Bool { tier == .flash || (configured && consent && thinkAvailable) }
+    var requestLimit: Int { Int(tier.model.requestLimit) }
+
+    init(store: DaylightStore, info: [String: Any] = Bundle.main.infoDictionary ?? [:]) {
+        self.store = store
+        client = Self.configuration(info).map { store.assistantClient(config: $0) }
+        tier = store.assistantTier
+        consent = store.assistantServerConsent
+        noticeShown = store.assistantServerNoticeShown
+        // The request field follows the saved option from the first launch on.
+        store.assistantModel = tier.model
+    }
+
+    /// The server from Info.plist, or nil when there is no beta key (or the build settings were never filled in).
+    static func configuration(_ info: [String: Any]) -> AssistantServerConfig? {
+        func value(_ key: String) -> String {
+            let raw = (info[key] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return raw.hasPrefix("$(") ? "" : raw
+        }
+        let url = value("DaylightAssistantURL"), key = value("DaylightAssistantBetaKey")
+        guard !key.isEmpty, let parsed = URL(string: url), ["http", "https"].contains(parsed.scheme ?? "") else { return nil }
+        let version = info["CFBundleShortVersionString"] as? String ?? "1.0"
+        return AssistantServerConfig(baseUrl: url, betaKey: key, platform: "ios", appVersion: version)
+    }
+
+    func select(_ tier: AssistantTier) {
+        guard isAvailable(tier) || tier == self.tier else { return }
+        store.assistantTier = tier
+        self.tier = tier
+    }
+
+    /// "Use Daylight server". Choosing either way also settles the one-time notice.
+    func setConsent(_ on: Bool) {
+        store.assistantServerConsent = on
+        store.assistantServerNoticeShown = true
+        consent = on
+        noticeShown = true
+        if !on { thinkAvailable = false }
+    }
+
+    /// Asks the server which options it serves. Quiet when it can't be asked.
+    func refresh() async {
+        guard let client, consent else { thinkAvailable = false; return }
+        thinkAvailable = await run(Call(client, .think)) { $0.client.models().isAvailable(tier: $0.tier) }
+    }
+
+    func answer(_ request: String) async -> Reply {
+        guard let client else {
+            return Reply(preview: store.assistantPreview(request: request), source: AssistantClient.companion.DEVICE, notice: nil)
+        }
+        return await run(Call(client, tier)) { call in
+            let result = call.client.ask(request: request, tier: call.tier) { _ in }
+            return Reply(preview: result.preview, source: result.source, notice: result.notice)
+        }
+    }
+
+    /// Runs [work] off the main thread after every earlier call has finished.
+    private func run<T: Sendable>(_ call: Call, _ work: @escaping @Sendable (Call) -> T) async -> T {
+        let previous = tail
+        let task = _Concurrency.Task.detached(priority: .userInitiated) { () -> T in
+            await previous?.value
+            return work(call)
+        }
+        tail = _Concurrency.Task { _ = await task.value }
+        return await task.value
+    }
+}
+
 struct TaskFolder: Decodable, Identifiable {
     let id, name, color, icon: String
     let isPrivate, archived: Bool
@@ -151,6 +254,8 @@ struct PlanFocus: Equatable {
 
 @Observable @MainActor final class Planner {
     let store: DaylightStore
+    /// The hosted assistant and its device-only settings (option, "Use Daylight server").
+    let assistant: AssistantHost
     let searchPublisher = SearchPublisher()
     var publishesSystemData = false
     let reminders = ReminderService()
@@ -223,6 +328,7 @@ struct PlanFocus: Equatable {
         self.clock = clock
         now = clock()
         store = FactoryKt.openStore(path: path)
+        assistant = AssistantHost(store: store)
         reload()
     }
     func reload() {

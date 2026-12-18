@@ -5,6 +5,7 @@ import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -172,7 +173,7 @@ fun PlanScreen(model: Planner, initialMode: Int = 1, provided: Plan? = null) {
             verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).clickable { dialog = if (mode == 3) "range" else "jump" }.heightIn(min = 48.dp)) {
                 Text(title, style = type.headlineMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(detail, style = type.bodySmall, color = colors.secondary)
+                Text(detail.keepPhrases(), style = type.bodySmall, color = colors.secondary)
             }
             if (mode != 3) {
                 Action(Icons.Rounded.ChevronLeft, "Previous ${modes[mode]}") { shift(-1) }
@@ -208,7 +209,7 @@ fun PlanScreen(model: Planner, initialMode: Int = 1, provided: Plan? = null) {
             }
         }
         if (list != null || tag != null) Row(Modifier.padding(horizontal = 20.dp)) {
-            Chip(listOfNotNull(model.folder(list)?.name, tag?.let { "#$it" }).joinToString(" · ") + "  ×", true) {
+            Chip(listOfNotNull(model.folder(list)?.name, tag?.let { "#$it" }).joinToString(" · ").keepPhrases() + "  ×", true) {
                 list = null; tag = null; savedId = null
             }
         }
@@ -435,14 +436,21 @@ private fun MonthCell(model: Planner, day: DayPlan, selected: LocalDate, filter:
     val overdue = day.events.count { !it.done && it.kind == "deadline" &&
         (it.start.epochMillis?.let { due -> due <= model.now.toInstant().toEpochMilli() } ?: (date < model.today)) }
     val dots = monthDots(day, filter)
-    val modifier = if (selected == date) Modifier.background(colors.primaryContainer).border(1.dp, colors.primary) else Modifier
+    // Inset by a pixel so the outline is not cut by the grid's edge on the last column and row.
+    val modifier = if (selected == date) Modifier.padding(1.dp).background(colors.primaryContainer, RoundedCornerShape(6.dp))
+        .border(1.dp, colors.primary, RoundedCornerShape(6.dp)) else Modifier
     Column(modifier.fillMaxWidth().heightIn(min = 66.dp).clickable { open(date) }.semantics(mergeDescendants = true) {
         contentDescription = "${date.print("EEEE d MMMM")}, ${day.commitments} commitments, ${day.deadlines} deadlines, ${day.completed} done"
     }.padding(vertical = 5.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.sizeIn(minWidth = 26.dp, minHeight = 26.dp)
+        // Square before the ring is drawn, so "19" at large text gets a circle around it, not a squeezed oval.
+        Box(Modifier.layout { measurable, constraints ->
+                val placeable = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
+                val side = maxOf(placeable.width, placeable.height, 26.dp.roundToPx())
+                layout(side, side) { placeable.place((side - placeable.width) / 2, (side - placeable.height) / 2) }
+            }
             .then(if (date == model.today) Modifier.border(2.dp, colors.primary, CircleShape) else Modifier),
             contentAlignment = Alignment.Center) {
-            Text(date.dayOfMonth.toString(), style = type.labelLarge,
+            Text(date.dayOfMonth.toString(), Modifier.padding(3.dp), style = type.labelLarge,
                 color = if (date == model.today) colors.primary else colors.onSurface)
         }
         Row(Modifier.height(10.dp), horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {

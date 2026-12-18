@@ -4,6 +4,15 @@
 <dict>
 	<key>DaylightGroup</key>
 	<string>$(DAYLIGHT_GROUP)</string>
+	<key>DaylightAssistantURL</key>
+	<string>$(DAYLIGHT_ASSISTANT_URL)</string>
+	<key>DaylightAssistantBetaKey</key>
+	<string>$(DAYLIGHT_ASSISTANT_BETA_KEY)</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Dictate a task directly into Quick Capture.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>

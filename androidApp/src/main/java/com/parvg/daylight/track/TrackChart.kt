@@ -1,6 +1,8 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 package com.parvg.daylight.track
 
+import com.parvg.daylight.keepPhrases
+
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -218,7 +220,7 @@ private data class Bar(val date:LocalDate,val value:Double?,val excused:Boolean)
             }
             Spacer(Modifier.height(10.dp))
             Hint(values.getOrNull(focus) ?: listOfNotNull(kind,goal?.let { "Goal "+format(it) },
-                if(bars.any {it.excused}) "Striped days are excused" else null).joinToString(" · "))
+                if(bars.any {it.excused}) "Striped days are excused" else null).joinToString(" · ").keepPhrases())
         }
     }
 }

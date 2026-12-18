@@ -1,0 +1,8 @@
+# Real config and secrets stay on the host machine.
+config.json
+*.key
+*.secret
+secrets/
+logs/
+__pycache__/
+*.pyc

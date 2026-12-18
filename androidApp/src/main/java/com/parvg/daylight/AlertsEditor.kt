@@ -44,7 +44,7 @@ private fun Planner.alertLabel(alert:Alert,owner:Task):String {
         alert.offsetMin>0 -> "${alert.offsetMin} min after"
         else -> "At time"
     }
-    return "$anchor · $whenText"+(alert.time?.let {" · "+time(it)} ?: "")
+    return ("$anchor · $whenText"+(alert.time?.let {" · "+time(it)} ?: "")).keepPhrases()
 }
 
 @Composable fun AlertsEditor(model:Planner,task:Task) {

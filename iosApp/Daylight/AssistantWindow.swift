@@ -46,11 +46,21 @@ struct AssistantProposal: Decodable {
     private(set) var proposal: AssistantProposal?
     private(set) var raw: String?
     var error: String?
+    /// The request being answered; the window shows it with a working state until the reply comes.
+    private(set) var asking: String?
+    /// A short line shown with a reply the device answered instead of the server ("Offline · handled on this device").
+    private(set) var notice: String?
+    @ObservationIgnored private var ticket = 0
+
+    var working: Bool { asking != nil }
 
     func reset() {
         proposal = nil
         raw = nil
         error = nil
+        notice = nil
+        asking = nil
+        ticket += 1
     }
 
     private func present(_ json: String) {
@@ -62,11 +72,19 @@ struct AssistantProposal: Decodable {
         raw = response.canApply ? json : nil
     }
 
-    func ask(_ input: String, model: Planner) {
+    func ask(_ input: String, model: Planner) async {
         let request = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard model.pro.available, !request.isEmpty else { return }
+        guard model.pro.available, !request.isEmpty, !working else { return }
         reset()
-        present(model.store.assistantPreview(request: request))
+        let current = ticket
+        asking = request
+        let reply = await model.assistant.answer(request)
+        // Closed, reset or asked again meanwhile: this answer is no longer wanted.
+        guard current == ticket else { return }
+        asking = nil
+        guard model.pro.available else { return }
+        if reply.fromDevice { notice = reply.notice }
+        present(reply.preview)
     }
 
     func drop(_ index: Int, model: Planner) {
@@ -251,6 +269,8 @@ private struct AssistantWindow: View {
     @State private var input = ""
     @State private var reviewHeight: CGFloat?
     @State private var focused = false
+    /// A request held back until the one-time privacy notice is answered.
+    @State private var held: String?
     let close: () -> Void
 
     var body: some View {
@@ -259,15 +279,24 @@ private struct AssistantWindow: View {
                 .frame(maxWidth: .infinity).contentShape(Rectangle())
                 .gesture(DragGesture().onEnded { if $0.translation.height > 35 { close() } })
             HStack(spacing: 10) {
-                Circle().fill(Color.action).frame(width: 12, height: 12)
-                Text("Assistant").font(.type(.titleLg)).accessibilityAddTraits(.isHeader)
-                Spacer()
-                Button(action: close) { Image(systemName: "xmark").frame(width: 44, height: 44) }
-                    .accessibilityLabel("Close Assistant").foregroundStyle(Color.muted)
+                title
+                Spacer(minLength: 0)
+                closeButton
             }
+            AssistantTierPicker()
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    if let proposal = session.proposal {
+                    if let request = session.asking {
+                        Text("“\(request)”").font(.type(.bodyMd)).lineSpacing(3)
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(14)
+                            .background(Color.tray, in: RoundedRectangle(cornerRadius: 10))
+                        HStack(spacing: 10) {
+                            ProgressView().tint(Color.muted)
+                            Text("Working on it…").font(.type(.bodyMd)).foregroundStyle(Color.muted)
+                        }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("AssistantWorking")
+                    } else if let proposal = session.proposal {
                         if !proposal.request.isEmpty {
                             Text("“\(proposal.request)”").font(.type(.bodyMd)).lineSpacing(3)
                                 .frame(maxWidth: .infinity, alignment: .leading).padding(14)
@@ -314,6 +343,13 @@ private struct AssistantWindow: View {
                 }.font(.type(.labelLg))
             }
             if let message = model.speech.message { Text(message).font(.type(.bodySm)).foregroundStyle(Color.muted) }
+            if let notice = session.notice {
+                Label(notice, systemImage: "wifi.slash").font(.type(.bodySm)).foregroundStyle(Color.muted)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 4)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Offline. Handled on this device.")
+                    .accessibilityIdentifier("AssistantNotice")
+            }
             composer
             let used = AssistantRequestLimit.length(input)
             if used >= requestLimit - 50 {
@@ -333,6 +369,28 @@ private struct AssistantWindow: View {
             model.store.assistantCancel()
             session.reset()
         }
+        .task { await model.assistant.refresh() }
+        .sheet(isPresented: Binding(get: { held != nil }, set: { if !$0 { held = nil } })) {
+            AssistantPrivacyNotice { useServer in
+                model.assistant.setConsent(useServer)
+                let request = held
+                held = nil
+                if let request { send(request) }
+                if useServer { _Concurrency.Task { await model.assistant.refresh() } }
+            }
+        }
+    }
+
+    private var title: some View {
+        HStack(spacing: 10) {
+            Circle().fill(Color.action).frame(width: 12, height: 12)
+            Text("Assistant").font(.type(.titleLg)).accessibilityAddTraits(.isHeader)
+        }.fixedSize()
+    }
+
+    private var closeButton: some View {
+        Button(action: close) { Image(systemName: "xmark").frame(width: 44, height: 44) }
+            .accessibilityLabel("Close Assistant").foregroundStyle(Color.muted)
     }
 
     private func changes(_ proposal: AssistantProposal) -> some View {
@@ -387,10 +445,11 @@ private struct AssistantWindow: View {
             Text(text).font(.type(.bodySm)).multilineTextAlignment(.leading)
                 .padding(.horizontal, 12).padding(.vertical, 9).background(Color.tray, in: Capsule())
                 .frame(minHeight: 44)
-        }.foregroundStyle(Color.ink)
+        }.foregroundStyle(Color.ink).disabled(session.working)
     }
 
-    private var requestLimit: Int { AssistantRequestLimit.max(model.store) }
+    /// Follows the chosen option (Flash 300, Think 1,000 characters); reading the host keeps the view in step.
+    private var requestLimit: Int { model.assistant.requestLimit }
 
     private var composer: some View {
         HStack(spacing: 0) {
@@ -405,7 +464,7 @@ private struct AssistantWindow: View {
                 }.foregroundStyle(Color.muted).accessibilityLabel(model.speech.isListening ? "Stop listening" : "Dictate request")
             }
             let blocked = input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                || AssistantRequestLimit.length(input) > requestLimit
+                || AssistantRequestLimit.length(input) > requestLimit || session.working
             Button { submit(input) } label: {
                 Image(systemName: "arrow.up").font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(blocked ? Color.muted : .white).frame(width: 36, height: 36)
@@ -419,9 +478,19 @@ private struct AssistantWindow: View {
     private func submit(_ text: String) {
         model.speech.stop()
         focused = false
+        let request = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !request.isEmpty, !session.working else { return }
+        // Before anything could reach the server, say once what is sent. The text stays in the field until then.
+        if model.assistant.needsNotice { held = request; return }
+        send(request)
+    }
+
+    private func send(_ request: String) {
         input = ""
-        session.ask(text, model: model)
-        openIfNavigating()
+        _Concurrency.Task {
+            await session.ask(request, model: model)
+            openIfNavigating()
+        }
     }
 
     /// A reply that only navigates needs no review: close the sheet and open the screen.
@@ -431,6 +500,115 @@ private struct AssistantWindow: View {
         session.reset()
         close()
         model.open(destination)
+    }
+}
+
+/// Flash / Think, at the top of the assistant window (the only place the model is picked).
+/// Think stays disabled, marked "Coming soon", until the server says it serves it.
+struct AssistantTierPicker: View {
+    @Environment(Planner.self) private var model
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(AssistantHost.tiers, id: \.self) { segment($0) }
+        }
+        // Both segments as tall as the taller one (Think + "Coming soon" stack at large text sizes).
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(2)
+        .background(Color.tray, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Assistant model")
+        .accessibilityIdentifier("AssistantTierPicker")
+    }
+
+    private func segment(_ tier: AssistantHost.Tier) -> some View {
+        let host = model.assistant
+        let selected = host.tier == tier
+        let open = host.isAvailable(tier)
+        return Button { host.select(tier) } label: {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) { name(tier, open) }
+                VStack(spacing: 0) { name(tier, open) }
+            }
+            .foregroundStyle(selected ? Color.blueInk : Color.muted)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(minHeight: 40)
+            .padding(.vertical, 2)
+            .background {
+                // Wash + blue ink reads as "chosen" in Light and Dark alike (a white pill vanishes on Dark trays).
+                if selected {
+                    let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    shape.fill(Color.wash).overlay(shape.strokeBorder(Color.blueInk.opacity(0.35)))
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!open && !selected)
+        .accessibilityLabel(open ? tier.label : "\(tier.label), coming soon")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier("AssistantTier.\(tier.id)")
+    }
+
+    @ViewBuilder private func name(_ tier: AssistantHost.Tier, _ open: Bool) -> some View {
+        Text(tier.label).font(.type(.labelLg)).lineLimit(1)
+        if !open { Text("Coming soon").font(.type(.labelSm)).lineLimit(1).minimumScaleFactor(0.5) }
+    }
+}
+
+/// Shown once, before the first request that could reach the Daylight server.
+private struct AssistantPrivacyNotice: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+    /// The icon column grows with the text, so a large glyph never runs into its heading.
+    @ScaledMetric(relativeTo: .callout) private var iconWidth: CGFloat = 22
+    let choose: (Bool) -> Void
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                Text("Use the Daylight server?").font(.type(.headlineSm)).accessibilityAddTraits(.isHeader)
+                    .fixedSize(horizontal: false, vertical: true)
+                point("arrow.up.circle", "What is sent",
+                      "Your request and the related public tasks it needs, to the Daylight assistant server.")
+                point("lock", "What is never sent", "Private lists, tasks and trackers stay on this device.")
+                point("gearshape", "Your choice", "Turn it off anytime in Settings, under Assistant.")
+                VStack(spacing: 10) {
+                    Button { choose(true) } label: {
+                        Text("Use Daylight server").font(.type(.labelLg)).foregroundStyle(.white)
+                            .frame(maxWidth: .infinity, minHeight: 48)
+                            .background(Color.action, in: Capsule())
+                    }
+                    .accessibilityIdentifier("UseDaylightServer")
+                    Button { choose(false) } label: {
+                        Text("Keep on this device").font(.type(.labelLg)).foregroundStyle(Color.ink)
+                            .frame(maxWidth: .infinity, minHeight: 48)
+                            .background(Color.tray, in: Capsule())
+                    }
+                    .accessibilityIdentifier("KeepOnDevice")
+                }
+                .padding(.top, 4)
+            }
+            .padding(.horizontal, 24).padding(.top, 28).padding(.bottom, 16)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .foregroundStyle(Color.ink)
+        .background(Color.sheet)
+        // At accessibility sizes the whole notice (and both choices) needs the full height.
+        .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium, .large])
+        .presentationDragIndicator(.visible)
+        .presentationBackground(Color.sheet)
+    }
+
+    private func point(_ symbol: String, _ title: LocalizedStringKey, _ detail: LocalizedStringKey) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Image(systemName: symbol).foregroundStyle(Color.blueInk).frame(width: iconWidth).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.type(.labelLg))
+                Text(detail).font(.type(.bodyMd)).foregroundStyle(Color.muted).lineSpacing(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -472,6 +650,8 @@ private struct RequestField: UIViewRepresentable {
         NSLayoutConstraint.activate([
             hint.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             hint.topAnchor.constraint(equalTo: view.topAnchor, constant: Self.inset.top),
+            // Stays inside the field (truncating) instead of running under the mic and send buttons.
+            hint.widthAnchor.constraint(lessThanOrEqualTo: view.frameLayoutGuide.widthAnchor),
         ])
         context.coordinator.hint = hint
         return view

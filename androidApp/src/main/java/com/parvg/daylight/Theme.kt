@@ -66,12 +66,21 @@ private val fonts = Typography(
     MaterialTheme(colorScheme=scheme,typography=fonts) { CompositionLocalProvider(LocalContentColor provides ink,content=content) }
 }
 
+/** Metadata such as "Tue 15 Dec · 3h 40m planned · 2 due" wraps at its separators: each short phrase (and a time
+ * like "10:30 AM") stays on one line instead of leaving "due" or "PM" alone on the next. Long phrases still wrap
+ * at their own spaces. Text without " · " only has its times kept whole. */
+internal fun String.keepPhrases(): String {
+    val times = replace(Regex("(\\d) ([AaPp]\\.?[Mm]\\b)"), "$1\u00A0$2")
+    if (" · " !in times) return times
+    return times.split(" · ").joinToString("\u00A0· ") { if (it.length <= 18) it.replace(' ', '\u00A0') else it }
+}
+
 @Composable fun Header(title:String, back:(()->Unit)?=null, subtitle:String?=null, actions:@Composable RowScope.()->Unit={}) {
     Row(Modifier.fillMaxWidth().padding(start=if(back==null)20.dp else 6.dp,end=8.dp,top=10.dp,bottom=10.dp),verticalAlignment=Alignment.CenterVertically) {
         if(back!=null) Action(Icons.Rounded.ArrowBack,"Back",back)
         Column(Modifier.weight(1f)) {
             Text(title,style=type.headlineMedium)
-            if(subtitle!=null) Text(subtitle,style=type.bodySmall,color=colors.secondary)
+            if(subtitle!=null) Text(subtitle.keepPhrases(),style=type.bodySmall,color=colors.secondary)
         }
         actions()
     }

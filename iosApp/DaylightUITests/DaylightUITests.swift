@@ -35,14 +35,34 @@ final class DaylightUITests: XCTestCase {
         }
         let orb = app.descendants(matching: .any)["AssistantOrb"].firstMatch
         let confirm = app.buttons["ConfirmAssistant"]
+        var noticeSettled = false
         func ask(_ request: String) {
             tap(orb)
             let input = app.descendants(matching: .any)["AssistantInput"].firstMatch
             tap(input)
             input.typeText(request)
-            tap(app.buttons["Send request"])
+            // The software keyboard can still be sliding in and moving the window; tap Send once it has settled.
+            _ = app.keyboards.firstMatch.waitForExistence(timeout: 3)
+            let send = app.buttons["Send request"]
+            XCTAssertTrue(send.waitForExistence(timeout: 3))
+            if !send.isHittable { Thread.sleep(forTimeInterval: 0.5) }
+            send.tap()
+            // A build with a beta key asks once whether to use the Daylight server; these checks stay on the device.
+            if !noticeSettled {
+                noticeSettled = true
+                let keep = app.buttons["KeepOnDevice"]
+                if keep.waitForExistence(timeout: 2) { keep.tap() }
+            }
         }
         XCTAssertTrue(orb.waitForExistence(timeout: 15))
+        tap(orb)
+        // Flash is the default; Think waits for the server, so it is shown but can't be picked yet.
+        let flash = app.buttons["AssistantTier.flash"]
+        XCTAssertTrue(flash.waitForExistence(timeout: 6))
+        XCTAssertTrue(flash.isSelected)
+        XCTAssertFalse(app.buttons["AssistantTier.think"].isEnabled)
+        screen("Assistant model picker")
+        tap(app.buttons["Close Assistant"])
         XCTAssertFalse(orb.frame.intersects(app.buttons["FirstCapture"].frame))
         // A fresh library has no templates, so the template shortcut is hidden on first launch.
         XCTAssertFalse(app.buttons["Start from a template"].exists)
@@ -75,6 +95,9 @@ final class DaylightUITests: XCTestCase {
         app.launch()
         tap(app.buttons["Settings"])
         screen("Assistant settings")
+        // The server option needs Daylight Pro; the model itself is only picked in the assistant window.
+        XCTAssertFalse(app.switches["UseDaylightServerToggle"].exists)
+        XCTAssertFalse(app.staticTexts["Assistant server not configured"].exists)
         tap(app.buttons["OpenDaylightPro"])
         let monthly = app.buttons["Pro.monthly"]
         XCTAssertTrue(monthly.waitForExistence(timeout: 6))

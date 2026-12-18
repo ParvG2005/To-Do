@@ -2,6 +2,7 @@ import SwiftUI
 
 struct PreferencesScreen: View {
     @Environment(Planner.self) private var model
+    @Environment(\.dynamicTypeSize) private var typeSize
     private var options: DisplayOptions { model.state.settings }
 
     var body: some View {
@@ -13,6 +14,7 @@ struct PreferencesScreen: View {
                         row("Daylight Pro", model.pro.available ? "Preview active" : "")
                     }
                     .accessibilityIdentifier("OpenDaylightPro")
+                    if model.pro.available { assistantRows }
                 }
                 group("Notifications") { NotificationSummary() }
                 group("Appearance") {
@@ -56,6 +58,7 @@ struct PreferencesScreen: View {
         }
         .foregroundStyle(Color.ink)
         .background(Color.paper)
+        .task(id: model.pro.available) { if model.pro.available { await model.assistant.refresh() } }
     }
 
     private var version: String {
@@ -103,10 +106,22 @@ struct PreferencesScreen: View {
     }
 
     private func row(_ label: LocalizedStringKey, _ value: String, arrow: Bool = true) -> some View {
-        HStack(spacing: 8) {
-            Text(label).font(.bodyText(16)).multilineTextAlignment(.leading).foregroundStyle(Color.ink)
-            Spacer(minLength: 0)
-            Text(value).font(.bodyText(15)).multilineTextAlignment(.trailing).foregroundStyle(Color.muted)
+        let name = Text(label).font(.bodyText(16)).multilineTextAlignment(.leading).foregroundStyle(Color.ink)
+        let detail = Text(value).font(.bodyText(15)).foregroundStyle(Color.muted)
+        return HStack(spacing: 8) {
+            // Label and value side by side while both fit whole words; otherwise the value goes under the label
+            // (large text sizes), so neither breaks inside a word.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    name.fixedSize()
+                    Spacer(minLength: 0)
+                    detail.multilineTextAlignment(.trailing).fixedSize()
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    name
+                    if !value.isEmpty { detail.multilineTextAlignment(.leading) }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }
             if arrow {
                 Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(Color.muted).accessibilityHidden(true)
@@ -114,6 +129,46 @@ struct PreferencesScreen: View {
         }
         .padding(.horizontal, 16).padding(.vertical, 10)
         .frame(minHeight: 48).contentShape(Rectangle())
+    }
+}
+
+/// "Use Daylight server", inside Settings › Assistant. The model is picked in the assistant window.
+extension PreferencesScreen {
+    @ViewBuilder fileprivate var assistantRows: some View {
+        let host = model.assistant
+        Divider()
+        if host.configured {
+            let consent = Binding(get: { host.consent }, set: { host.setConsent($0) })
+            let text = VStack(alignment: .leading, spacing: 3) {
+                Text("Use Daylight server").font(.bodyText(16)).foregroundStyle(Color.ink)
+                Text("Sends your request and the public tasks it needs. Private items stay on this device.")
+                    .font(.bodyText(13)).foregroundStyle(Color.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Group {
+                if typeSize.isAccessibilitySize {
+                    // The switch under its text, so the explanation keeps the full width.
+                    VStack(alignment: .leading, spacing: 8) {
+                        text
+                        Toggle("Use Daylight server", isOn: consent).labelsHidden()
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    Toggle(isOn: consent) { text }
+                }
+            }
+            .tint(Color.action)
+            .padding(.horizontal, 16).padding(.vertical, 10).frame(minHeight: 48)
+            .accessibilityIdentifier("UseDaylightServerToggle")
+        } else {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Assistant server not configured").font(.bodyText(16)).foregroundStyle(Color.ink)
+                Text("Requests are handled on this device.").font(.bodyText(13)).foregroundStyle(Color.muted)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16).padding(.vertical, 10).frame(minHeight: 48)
+            .accessibilityElement(children: .combine)
+        }
     }
 }
 

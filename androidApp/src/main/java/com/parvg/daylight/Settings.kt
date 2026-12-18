@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
@@ -76,7 +77,7 @@ private val sections=mapOf("settings" to "Settings","memory" to "Memory","capaci
     var menu by remember { mutableStateOf(false) }
     Box {
         TrackLine(title,modifier=Modifier.clickable {menu=true}) {
-            Text(choices.firstOrNull {it.first==current}?.second.orEmpty(),color=colors.primary,modifier=Modifier.widthIn(max=146.dp))
+            Text(choices.firstOrNull {it.first==current}?.second.orEmpty(),color=colors.primary,modifier=Modifier.widthIn(max=180.dp))
             Icon(Icons.Rounded.UnfoldMore,null,tint=colors.secondary)
         }
         DropdownMenu(menu,{menu=false}) {
@@ -103,6 +104,8 @@ private fun Planner.version():String {
             TrackLine("Show Assistant orb") {
                 Switch(!model.pro.hideOrb, { model.pro.setHidden(!it) }, Modifier.semantics { contentDescription = "Show Assistant orb" })
             }
+            HorizontalDivider(color = colors.outlineVariant)
+            AssistantServerSettings(model.assistant)
         }
     }
     TrackSection("Notifications")
@@ -495,7 +498,7 @@ private fun Planner.recentlyDeleted():List<DeletedItem> {
     }}
     templates.forEach { item ->
         TrackBox {
-            TrackLine(item.name,listOf("${item.count} "+if(item.count==1) "task" else "tasks").plus(item.sections).joinToString(" · "),
+            TrackLine(item.name,listOf("${item.count} "+if(item.count==1) "task" else "tasks").plus(item.sections).joinToString(" · ").keepPhrases(),
                 Modifier.clickable { using=item }) {
                 TextButton({using=item}) {Text("Use")}
                 Menu("Options for ${item.name}",listOf(
@@ -558,7 +561,7 @@ private fun Planner.recentlyDeleted():List<DeletedItem> {
                     val info=if(p.muted) "Muted · Dismissed ${p.dismissed}×" else listOfNotNull(
                         model.folder(p.listId)?.name ?: p.tags.firstOrNull(),p.durationMin?.toDouble()?.duration(),
                         p.timeOfDay?.let {model.time(it)},p.repeatRule?.frequency
-                    ).joinToString(" · ")
+                    ).joinToString(" · ").keepPhrases()
                     TrackLine(p.name,info.ifEmpty {null},Modifier.clickable { editor=p.id }) {
                         if(p.muted) TextButton({model.send(EditMemory(p.id,muted=false))}) {Text("Unmute")}
                         IconButton({model.send(EditMemory(p.id,pinned=!p.pinned))}) {
@@ -674,5 +677,19 @@ private fun Planner.recentlyDeleted():List<DeletedItem> {
             else -> android.app.UiModeManager.MODE_NIGHT_AUTO
         }
         model.app.getSystemService(android.app.UiModeManager::class.java).setApplicationNightMode(mode)
+    }
+}
+
+/** "Use Daylight server". The model (Flash / Think) is picked in the assistant window itself. */
+@Composable private fun AssistantServerSettings(session: AssistantSession) {
+    if (session.configured) {
+        TrackLine("Use Daylight server", "Sends your request and the public tasks it needs. Private items stay on this device.") {
+            Switch(session.consent, session::setServer, Modifier.testTag("assistant-server-switch")
+                .semantics { contentDescription = "Use Daylight server" })
+        }
+    } else {
+        TrackLine("Use Daylight server", "Assistant server not configured", Modifier.testTag("assistant-server-missing")) {
+            Switch(false, null, Modifier.semantics { contentDescription = "Use Daylight server" }, enabled = false)
+        }
     }
 }

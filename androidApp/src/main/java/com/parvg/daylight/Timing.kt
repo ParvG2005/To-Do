@@ -151,9 +151,9 @@ internal fun postponeDefault(start:Deadline,today:LocalDate):Deadline {
                     else problem="Choose a date after the pause begins."
                 }
             }
-            Text(if(dates.isEmpty())"No upcoming dates" else "Next · "+dates.joinToString(" · "){
+            Text(if(dates.isEmpty())"No upcoming dates" else ("Next · "+dates.joinToString(" · "){
                 LocalDate.parse(it).format(DateTimeFormatter.ofPattern("EEE d MMM"))
-            },style=type.bodySmall,color=colors.secondary)
+            }).keepPhrases(),style=type.bodySmall,color=colors.secondary)
             if(initial!=null)TextButton({save(null)}){Text("Stop repeating",color=colors.error)}
             problem?.let{Text(it,color=colors.error)}
         }

@@ -189,7 +189,7 @@ private fun titleAtEnd(text:String)=TextFieldValue(text, TextRange(text.length))
                     }
                 }.padding(start=12.dp,top=8.dp,bottom=8.dp)){
                     Text(suggestion.name,style=type.titleMedium)
-                    Text(listOfNotNull(model.folder(suggestion.listId)?.name?:"Inbox",suggestion.durationMin?.let{"$it min"},suggestion.timeOfDay?.let(model::time)).joinToString(" · "),style=type.bodySmall)
+                    Text(listOfNotNull(model.folder(suggestion.listId)?.name?:"Inbox",suggestion.durationMin?.let{"$it min"},suggestion.timeOfDay?.let(model::time)).joinToString(" · ").keepPhrases(),style=type.bodySmall)
                 }
                 Action(Icons.Rounded.Close,"Dismiss "+suggestion.name){if(model.send(DismissSuggestion(suggestion.id)))parsed=parsed.copy(suggestions=parsed.suggestions-suggestion)}
             }

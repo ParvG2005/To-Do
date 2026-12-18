@@ -134,11 +134,79 @@ import DaylightShared
         #expect(denied == "[]")
     }
 
-    @Test func batchHasOneUndoAndTrashRequiresConfirmation() throws {
+    @Test func serverIsConfiguredOnlyWithABetaKeyAndAnHTTPAddress() {
+        let url = "DaylightAssistantURL", key = "DaylightAssistantBetaKey"
+        #expect(AssistantHost.configuration([:]) == nil)
+        #expect(AssistantHost.configuration([url: "http://127.0.0.1:18793", key: ""]) == nil)
+        #expect(AssistantHost.configuration([url: "http://127.0.0.1:18793", key: "$(DAYLIGHT_ASSISTANT_BETA_KEY)"]) == nil)
+        #expect(AssistantHost.configuration([url: "127.0.0.1", key: "beta-key-0123456789"]) == nil)
+        let config = AssistantHost.configuration([url: " https://assistant.example ", key: "beta-key-0123456789",
+                                                  "CFBundleShortVersionString": "2.1"])
+        #expect(config?.baseUrl == "https://assistant.example")
+        #expect(config?.platform == "ios")
+        #expect(config?.appVersion == "2.1")
+    }
+
+    @Test func unconfiguredServerAnswersOnThisDeviceAndKeepsThinkClosed() async {
+        let planner = library(pro: DaylightPro(arguments: ["-daylight-assistant-preview"]))
+        let host = AssistantHost(store: planner.store, info: [:])
+        #expect(!host.configured)
+        #expect(!host.needsNotice)
+        #expect(host.tier == .flash)
+        #expect(host.requestLimit == 300)
+        #expect(!host.isAvailable(.think))
+        host.select(.think)
+        #expect(host.tier == .flash)
+        let reply = await host.answer("Add Buy printer ink")
+        #expect(reply.fromDevice)
+        #expect(reply.notice == nil)
+        #expect(reply.preview.contains("propose"))
+        planner.store.assistantCancel()
+    }
+
+    @Test func noticeSettlesConsentAndAnUnreachableServerFallsBackWithANotice() async {
+        let planner = library(pro: DaylightPro(arguments: ["-daylight-assistant-preview"]))
+        // Port 9 (discard) is closed on the simulator host, so the request is refused at once.
+        let host = AssistantHost(store: planner.store, info: ["DaylightAssistantURL": "http://127.0.0.1:9",
+                                                              "DaylightAssistantBetaKey": "beta-key-0123456789"])
+        #expect(host.configured)
+        #expect(host.needsNotice)
+        #expect(!host.consent)
+        // Before consent nothing is sent: the device answers without the offline line.
+        let local = await host.answer("Add Buy printer ink")
+        #expect(local.fromDevice)
+        #expect(local.notice == nil)
+        host.setConsent(true)
+        #expect(!host.needsNotice)
+        #expect(planner.store.assistantServerConsent)
+        #expect(planner.store.assistantServerNoticeShown)
+        await host.refresh()
+        #expect(!host.isAvailable(.think))
+        let offline = await host.answer("Add Buy printer ink")
+        #expect(offline.fromDevice)
+        #expect(offline.notice == "Offline · handled on this device")
+        #expect(offline.preview.contains("propose"))
+        host.setConsent(false)
+        #expect(!planner.store.assistantServerConsent)
+        #expect(!host.needsNotice)
+        planner.store.assistantCancel()
+    }
+
+    @Test func sessionShowsTheOfflineNoticeOnlyForDeviceFallbacks() async {
+        let planner = library(pro: DaylightPro(arguments: ["-daylight-assistant-preview"]))
+        let session = AssistantSession()
+        await session.ask("Add Buy printer ink", model: planner)
+        #expect(!session.working)
+        #expect(session.notice == nil)
+        #expect(session.proposal?.canApply == true)
+        session.reset()
+    }
+
+    @Test func batchHasOneUndoAndTrashRequiresConfirmation() async throws {
         let pro = DaylightPro(arguments: ["-daylight-assistant-preview"])
         let planner = library(pro: pro)
         let session = AssistantSession()
-        session.ask("Add Buy printer ink and add Return library books", model: planner)
+        await session.ask("Add Buy printer ink and add Return library books", model: planner)
         #expect(session.proposal?.cards.count == 2)
         #expect(planner.state.visible.isEmpty)
         #expect(session.confirm(model: planner))
@@ -146,20 +214,20 @@ import DaylightShared
         #expect(planner.send("undo"))
         #expect(planner.state.visible.isEmpty)
         #expect(planner.send("redo"))
-        session.ask("Delete Buy printer ink", model: planner)
+        await session.ask("Delete Buy printer ink", model: planner)
         #expect(session.proposal?.needsReview == true)
         #expect(session.proposal?.actionLabel == "Delete 1 task")
         #expect(planner.state.visible.count == 2)
         session.reset()
         #expect(!session.confirm(model: planner))
-        session.ask("Delete Buy printer ink", model: planner)
+        await session.ask("Delete Buy printer ink", model: planner)
         #expect(session.confirm(model: planner))
         #expect(planner.state.visible.map(\.title) == ["Return library books"])
         #expect(planner.send("undo"))
         #expect(planner.state.visible.count == 2)
     }
 
-    @Test func previewCancelConfirmUndoRefusalAndLapse() throws {
+    @Test func previewCancelConfirmUndoRefusalAndLapse() async throws {
         let suite = "DaylightTests.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -167,25 +235,25 @@ import DaylightShared
         let model = library(pro: pro)
         let session = AssistantSession()
         let request = "Add Buy printer ink"
-        session.ask(request, model: model)
+        await session.ask(request, model: model)
         #expect(session.proposal == nil)
         pro.activate(.yearly)
-        session.ask(request, model: model)
+        await session.ask(request, model: model)
         #expect(session.proposal?.canApply == true)
         #expect(model.state.visible.isEmpty)
         session.drop(0, model: model)
         #expect(!session.confirm(model: model))
         #expect(model.state.visible.isEmpty)
-        session.ask(request, model: model)
+        await session.ask(request, model: model)
         #expect(session.confirm(model: model))
         #expect(!session.confirm(model: model))
         #expect(model.state.visible.count == 1)
         #expect(model.send("undo"))
         #expect(model.state.visible.isEmpty)
-        session.ask("What should I take for this headache?", model: model)
+        await session.ask("What should I take for this headache?", model: model)
         #expect(session.proposal?.outcome == "refuse")
         #expect(!session.confirm(model: model))
-        session.ask(request, model: model)
+        await session.ask(request, model: model)
         pro.lapse()
         #expect(!session.confirm(model: model))
         #expect(model.state.visible.isEmpty)

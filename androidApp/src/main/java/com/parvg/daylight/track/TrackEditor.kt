@@ -1,6 +1,8 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 package com.parvg.daylight.track
 
+import com.parvg.daylight.keepPhrases
+
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -135,7 +137,7 @@ private fun starterCopy(model:Planner,original:Tracker):Tracker {
         }
         TrackSection("Fields")
         TrackBox {
-            if(starter.fields.isEmpty()) TrackLine("Build your own",types.values.joinToString(" · "))
+            if(starter.fields.isEmpty()) TrackLine("Build your own",types.values.joinToString(" · ").keepPhrases())
             starter.fields.filterNot { it.hidden }.forEach { field -> TrackLine(field.name,types[field.type]) }
         }
         starter.goal?.let { goal -> Hint("Goal · ${starter.amount(goal.target)} per ${goal.period}") }

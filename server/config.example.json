@@ -1,0 +1,18 @@
+{
+  "host": "127.0.0.1",
+  "port": 18793,
+  "beta_key_file": "beta.key",
+  "token_secret_file": "token-secret.key",
+  "trust_forwarded_for": false,
+  "limits": {
+    "generate_per_minute": 20,
+    "count_per_minute": 120,
+    "install_per_hour": 10,
+    "gate_wait_seconds": 30,
+    "health_cache_seconds": 5
+  },
+  "models": {
+    "flash": {"label": "Flash", "llama": "http://127.0.0.1:18794", "window": 1024, "reserve": 192, "requestLimit": 300},
+    "think": {"label": "Think", "llama": "http://127.0.0.1:18795", "window": 4096, "reserve": 768, "requestLimit": 1000}
+  }
+}
