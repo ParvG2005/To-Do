@@ -65,9 +65,13 @@ class DeadlineMovesTest {
         val today = run(CreateTask("Laundry", deadline = Deadline("2026-12-15")))
         val later = run(CreateTask("Book flights", deadline = Deadline("2026-12-28")))
         val once = run(CreateTask("Call landlord", deadline = Deadline("2026-12-14")))
+        val pulled = run(CreateTask("Submit visa form", deadline = Deadline("2026-12-30")))
+        val interview = run(CreateTask("HR interview", deadline = Deadline("2026-12-15", "12:00")))
         now = Instant.parse("2026-12-08T16:00:00Z")
         run(ScheduleTasks(listOf(slipped), Deadline("2026-12-10")))
         run(ScheduleTasks(listOf(once), Deadline("2026-12-24")))
+        run(ScheduleTasks(listOf(pulled), Deadline("2026-12-26")))
+        run(ScheduleTasks(listOf(pulled), Deadline("2026-12-22")))
         now = Instant.parse("2026-12-11T16:00:00Z")
         run(ScheduleTasks(listOf(slipped), Deadline("2026-12-17")))
         now = Instant.parse("2026-12-15T04:30:00Z")
@@ -76,18 +80,21 @@ class DeadlineMovesTest {
             .getValue("context").jsonObject["tasks"]?.jsonArray.orEmpty().map { it.jsonObject }
         for (request in listOf("What should I do first today?", "kya priority hai aaj", "what have I been avoiding")) {
             val ids = tasks(request).map { it.getValue("id").jsonPrimitive.content }
-            // Slipped (oldest original goal first), then high priority due soon, then the rest of today.
-            assertEquals(listOf(slipped, overdue, urgent, today), ids.filter { it in setOf(slipped, overdue, urgent, today) }, request)
+            // Due in the next 3 hours, then slipped (oldest original goal first), then high priority due soon,
+            // then the rest of today.
+            val order = listOf(interview, slipped, overdue, urgent, today)
+            assertEquals(order, ids.filter { it in order }, request)
             assertFalse(later in ids, request)
             assertFalse(once in ids, "moved once to a later date is not slipping: $request")
+            assertFalse(pulled in ids, "pulling a deadline earlier is not slipping: $request")
         }
         val report = tasks("what should I do first").single { it.getValue("id").jsonPrimitive.content == slipped }
-        assertEquals(2, report.getValue("moved").jsonPrimitive.int)
+        assertEquals(2, report.getValue("slipped").jsonPrimitive.int)
         assertEquals("2026-12-07", report.getValue("firstDue").jsonObject.getValue("date").jsonPrimitive.content)
         // An edit is not a priority question.
         assertTrue(tasks("Make Laundry top priority").none { it.getValue("id").jsonPrimitive.content == slipped })
         // A finished task drops its history from the context.
         run(CompleteTasks(listOf(slipped), true))
-        assertTrue(tasks("Write sprint report").single().let { "moved" !in it })
+        assertTrue(tasks("Write sprint report").single().let { "slipped" !in it })
     }
 }

@@ -47,6 +47,8 @@ data class Deadline(
 ) {
     /** Sets the deadline and, when a one-off task's existing deadline changes, logs the move. A first deadline
      *  is not a move, and repeating tasks keep their own per-occurrence history. The log keeps the latest 20. */
+    val slips: List<DeadlineMove> get() = deadlineMoves.filter { it.isSlip }
+
     fun moveDeadline(to: Deadline?, at: Long): Task =
         if (to == deadline || deadline == null || repeatRule != null) copy(deadline = to)
         else copy(deadline = to, deadlineMoves = (deadlineMoves + DeadlineMove(at, deadline, to)).takeLast(20))
@@ -56,7 +58,10 @@ data class Deadline(
 }
 
 /** One change to a one-off task's deadline: when it happened, and the deadline before and after (null = cleared). */
-@Serializable data class DeadlineMove(val at: Long, val from: Deadline?, val to: Deadline?)
+@Serializable data class DeadlineMove(val at: Long, val from: Deadline?, val to: Deadline?) {
+    /** Pushed later or dropped. Pulling a deadline earlier is not slipping. An untimed date counts as end of day. */
+    val isSlip: Boolean get() = from != null && (to == null || to.date + (to.time ?: "24:00") > from.date + (from.time ?: "24:00"))
+}
 
 @Serializable data class Dependency(val from: String, val to: String, val createdAt: Long = 0)
 @Serializable data class Template(
