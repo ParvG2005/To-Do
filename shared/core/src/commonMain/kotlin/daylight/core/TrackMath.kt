@@ -157,9 +157,12 @@ class GoalHistory(private val t: Tracker, entries: List<TrackEntry>, excuses: Li
     }
 
     /** Per-day status for the week containing [today], using the streak's goal revision and aggregation rules. */
-    fun week(today: LocalDate): List<TrackDay> {
-        val first = TrackGoal("week", 0.0).window(today, firstWeekday) { null }.start
-        return (0 until 7).map { offset ->
+    fun week(today: LocalDate): List<TrackDay> =
+        days(TrackGoal("week", 0.0).window(today, firstWeekday) { null }.start, 7, today)
+
+    /** Per-day status for [count] days from [first]; [TrackDay.met] is set only under a daily goal. */
+    fun days(first: LocalDate, count: Int, today: LocalDate): List<TrackDay> {
+        return (0 until count).map { offset ->
             val day = first.plus(offset, DateTimeUnit.DAY)
             val revision = t.revisions.lastOrNull { it.since <= day.toString() }
             val goal = if (revision == null) t.goal else revision.goal

@@ -207,6 +207,44 @@ internal class AssistantContext(val state: State, val env: Environment, val requ
             put("overdueNow", oneOff.count { t -> !t.done && t.deadline?.isOverdue(now, zone) == true })
         }
     }
+    // Tracker history comes from the same goal math as the tracker screen, so "what's my streak" or "which
+    // days did I miss gym" is read, not counted from a handful of entries. Days run back two weeks;
+    // met and missed exist only under a daily goal. Health-app entries stay out, as they do from entries.
+    private val historyAsked = Regex("""\b(streak|missed|miss|skip\w*|history|logged|goal|met|break|broke|kitne din|kitni baar|kab kab|chhoot\w*|chhut\w*|how many (days|times)|which days)\b""")
+    fun trackerHistory(): JsonArray? {
+        if (trackers.isEmpty() || !(historyAsked.containsMatchIn(query) || reviewing.containsMatchIn(query))) return null
+        val today = env.today()
+        val firstWeekday = state.preferences.firstWeekday.takeIf { it > 0 } ?: env.systemFirstWeekday()
+        val logs = state.trackEntries.values.filter { it.source != "health" }
+        return buildJsonArray {
+            for (t in trackers.values.filter { it.deletedAt == null && !it.archived }.take(3)) addJsonObject {
+                val history = GoalHistory(t, logs, state.excuses.values.toList(), firstWeekday) { state.trackWindow(it, today) }
+                val p = history.progress(today, false)
+                put("trackerId", t.id)
+                if (t.goal != null) {
+                    put("streak", p.streak); put("best", p.best)
+                    put("metPeriods", p.completed); put("missedPeriods", p.missed)
+                    if (p.start != null) putJsonObject("current") {
+                        put("from", p.start); put("to", p.end); put("total", p.total); put("met", p.met)
+                    }
+                }
+                // Days before the tracker existed are neither met nor missed.
+                val from = maxOf(today.shift(-13), t.revisions.firstOrNull()?.since?.let(LocalDate::parse) ?: today.shift(-13))
+                val days = history.days(from, from.daysUntil(today) + 1, today)
+                putJsonObject("days") {
+                    put("from", from.toString())
+                    fun list(key: String, pick: (TrackDay) -> Boolean) {
+                        val picked = days.filter(pick)
+                        if (picked.isNotEmpty()) putJsonArray(key) { picked.forEach { add(it.day) } }
+                    }
+                    list("logged") { it.logged }
+                    list("met") { it.met == true }
+                    list("missed") { it.met == false && !it.excused && it.day < today.toString() }
+                    list("excused") { it.excused }
+                }
+            }
+        }
+    }
     // Priority order beats date order: in "what's overdue and what should I do first", the ranked list leads.
     private val kept = (exact + exactItems + focus + dated + alternatives + direct + related).distinctBy { it.id }
         .take(MAX_MATCHES).mapTo(hashSetOf()) { it.id }

@@ -64,6 +64,8 @@ internal object AssistantFit {
                 for ((key, value) in observations) {
                     if (key == "recurrence") put(key, JsonArray(value.jsonArray.filter {
                         it.jsonObject.text("taskId") in ids
+                    })) else if (key == "trackerHistory" && n >= 2) put(key, JsonArray(value.jsonArray.map {
+                        JsonObject(it.jsonObject - "days") // Keep the counts; the day lists go first.
                     })) else put(key, value)
                 }
             })
