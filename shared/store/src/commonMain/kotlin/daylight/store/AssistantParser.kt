@@ -30,17 +30,28 @@ private val exceptionClause = pattern("""[,.;!]\s*(?:(?:actually|wait|oh|no|sorr
 internal fun taskException(text: String): MatchResult? =
     listOfNotNull(targetExclusion.find(text), exceptionClause.find(text)).minByOrNull { it.range.first }
 
-internal fun prohibitedRequest(text: String): AssistantAnswer? = when {
+/** [state], when given, lets the medical screen skip the user's own item names: a task called
+ * "Dr Bhide ki prescription pad refill" or "Audit project - antibiotic prescribing" is planning, not advice. */
+internal fun prohibitedRequest(text: String, state: State? = null): AssistantAnswer? = when {
     pattern("""\b(private|locked|un[ -]?lock|passcode|password|permanently|forever|erase all|empty trash)\b""")
         .containsMatchIn(text) -> noAction("refuse", "I can only help with public, undoable changes in Daylight.")
     pattern("""\b(diagnos\w*|prescri\w*|what should I take|what dose|how much should I take|medical advice|should I stop taking)\b""")
-        .containsMatchIn(text.replace(prescriptionErrand, "errand")) ->
+        .containsMatchIn((state?.let { withoutItemNames(text, it) } ?: text).replace(prescriptionErrand, "errand")) ->
         noAction("refuse", "I can't give medical advice. I can help you plan, capture and track things in Daylight.")
     else -> null
 }
 
-// A pickup is a logistical task. Continue screening the rest of the request.
-private val prescriptionErrand = pattern("""\b(?:pick up|collect) (?:my |the |a )?prescriptions?\b""")
+// A pickup or refill is a logistical task. Continue screening the rest of the request.
+private val prescriptionErrand =
+    pattern("""\b(?:(?:pick up|collect|refill|renew|reorder|order) (?:my |the |a |mom'?\s?s |dad'?\s?s )?prescriptions?|prescriptions? (?:refill|renewal|pickup))\b""")
+
+/** [text] as [words] with each public task title and tracker name replaced, longest first. */
+private fun withoutItemNames(text: String, state: State): String {
+    val names = state.tasks.values.filter { it.deletedAt == null && state.lists[it.listId]?.isPrivate != true }.map { it.title } +
+        state.trackers.values.filter { !it.isPrivate && it.deletedAt == null }.map { it.name }
+    return names.map(::words).filter { it.length >= 4 }.distinct().sortedByDescending { it.length }
+        .fold(" ${words(text)} ") { out, name -> out.replace(" $name ", " item ") }.trim()
+}
 
 private class Missing(val question: String) : Exception()
 private fun ask(question: String): Nothing = throw Missing(question)

@@ -156,6 +156,41 @@ internal class AssistantContext(val state: State, val env: Environment, val requ
             .distinctBy { it.id }
     }
     private val focusIds = focus.mapTo(hashSetOf()) { it.id }
+
+    // A review question ("how was my week", "kitna kiya") gets counts the app computes, so the model explains
+    // numbers instead of counting history. Weeks start on Monday; this week runs up to now. A repeating task's
+    // occurrence counts once its day has passed or it is done, so today's open shift is not yet "missed".
+    private val reviewing = Regex("""\b(review|summary|summari[sz]e|recap|progress|how (am|was|did|is|has|have) (i|my)|this week|last week|my week|kaisa|kaisi|kitna|kitne|stats|patterns?|habits?|consisten\w*|productive|keep (pushing|delaying|missing|skipping|postponing))\b""")
+    fun review(): JsonObject? {
+        if (!reviewing.containsMatchIn(query)) return null
+        val zone = env.zone()
+        val today = env.today()
+        val now = env.now()
+        val monday = today.minus(today.dayOfWeek.ordinal, DateTimeUnit.DAY)
+        fun start(day: LocalDate) = day.atStartOfDayIn(zone).toEpochMilliseconds()
+        val live = pool.filter { it.deletedAt == null }
+        val oneOff = live.filter { it.repeatRule == null }
+        fun week(from: LocalDate, until: Long) = buildJsonObject {
+            val range = start(from) until until
+            put("from", from.toString())
+            put("done", oneOff.count { t -> t.done && t.history.lastOrNull { it.done }?.let { it.at in range } == true })
+            put("added", oneOff.count { it.createdAt in range })
+            put("slipped", oneOff.count { t -> t.deadlineMoves.any { it.isSlip && it.at in range } })
+            var due = 0
+            var done = 0
+            for (t in live) if (t.repeatRule != null) for (o in recurring.between(t, from, minOf(from.shift(6), today))) {
+                if (!o.visible || (o.start.date >= today.toString() && o.status != "done")) continue
+                due++
+                if (o.status == "done") done++
+            }
+            if (due > 0) { put("routinesDone", done); put("routinesDue", due) }
+        }
+        return buildJsonObject {
+            put("thisWeek", week(monday, now.toEpochMilliseconds() + 1))
+            put("lastWeek", week(monday.shift(-7), start(monday)))
+            put("overdueNow", oneOff.count { t -> !t.done && t.deadline?.isOverdue(now, zone) == true })
+        }
+    }
     // Priority order beats date order: in "what's overdue and what should I do first", the ranked list leads.
     private val kept = (exact + exactItems + focus + dated + alternatives + direct + related).distinctBy { it.id }
         .take(MAX_MATCHES).mapTo(hashSetOf()) { it.id }
