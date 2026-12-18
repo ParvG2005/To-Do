@@ -7,7 +7,8 @@ import kotlinx.serialization.json.*
  * input unchanged, so every prompt that already fits stays byte-identical. Higher levels drop the
  * weakest retrieval candidates first: tasks that only share a word with the request, then old
  * tracker entries, then suggestions and lists the request does not name. Exactly named tasks,
- * their parent and children, and every row they rely on are always kept. */
+ * their parent and children, and every row they rely on are always kept. A kept task also keeps its
+ * prerequisites, so a blocked task never loses the reason it is blocked. */
 internal object AssistantFit {
     const val MAX_LEVEL = 3
     private val keepTasks = intArrayOf(Int.MAX_VALUE, 6, 3, 0)
@@ -29,7 +30,13 @@ internal object AssistantFit {
         val strong = tasks.filter { named(request, it.text("title")) }.mapTo(mutableSetOf()) { it.text("id") }
         strong += tasks.filter { it.text("id") in strong }.map { it.text("parentId") }.filter { it.isNotEmpty() }
         strong += tasks.filter { it.text("parentId") in strong }.map { it.text("id") }
-        val kept = tasks.filterIndexed { i, t -> t.text("id") in strong || i < keepTasks[n] }
+        val keep = tasks.filterIndexed { i, t -> t.text("id") in strong || i < keepTasks[n] }.mapTo(mutableSetOf()) { it.text("id") }
+        val links = rows("dependencies")
+        do {
+            val before = keep.size
+            links.filter { it.text("to") in keep }.forEach { keep += it.text("from") }
+        } while (keep.size != before)
+        val kept = tasks.filter { it.text("id") in keep }
         val ids = kept.mapTo(mutableSetOf()) { it.text("id") }
         val listIds = kept.mapTo(mutableSetOf()) { it.text("listId") }
 

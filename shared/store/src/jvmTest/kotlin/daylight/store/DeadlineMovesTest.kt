@@ -145,4 +145,35 @@ class DeadlineMovesTest {
         run(CompleteTasks(listOf(slipped), true))
         assertTrue(tasks("Write sprint report").single().let { "slipped" !in it })
     }
+
+    @Test fun shiftsSoonAndMixedQuestionsLeadWithPriority() = scenario {
+        // 10:00 Kolkata. Laundry is three days overdue; the shift starts at 10:15.
+        val laundry = run(CreateTask("Laundry", deadline = Deadline("2026-12-12")))
+        val shift = run(CreateTask("Ward shift", repeatRule = RepeatRule("daily", "2026-12-01", times = listOf("10:15"))))
+        val interview = run(CreateTask("HR interview", deadline = Deadline("2026-12-15", "11:30")))
+        fun ids(request: String) = Json.parseToJsonElement(store.assistantContext(request)).jsonObject
+            .getValue("context").jsonObject["tasks"]!!.jsonArray.map { it.jsonObject.getValue("id").jsonPrimitive.content }
+        assertEquals(listOf(shift, interview, laundry), ids("what should I do first").filter { it in setOf(shift, interview, laundry) })
+        // A mixed date-and-priority question keeps the priority order.
+        assertEquals(listOf(shift, interview, laundry),
+            ids("What's overdue and what should I do first today?").filter { it in setOf(shift, interview, laundry) })
+    }
+
+    @Test fun trimmingKeepsPrerequisitesWithTheTaskTheyBlock() {
+        val tasks = (1..8).map { i -> buildJsonObject { put("id", "t$i"); put("title", "Filler $i"); put("listId", JsonNull) } } +
+            buildJsonObject { put("id", "logo"); put("title", "Final logo"); put("listId", JsonNull) } +
+            buildJsonObject { put("id", "ok"); put("title", "Client sign-off"); put("listId", JsonNull) }
+        val input = buildJsonObject {
+            put("request", "move Final logo to Friday")
+            putJsonObject("context") {
+                put("tasks", JsonArray(tasks))
+                putJsonArray("dependencies") { addJsonObject { put("from", "ok"); put("to", "logo") } }
+            }
+        }.toString()
+        val out = Json.parseToJsonElement(AssistantFit.fit(input, "move Final logo to Friday", AssistantFit.MAX_LEVEL)).jsonObject
+            .getValue("context").jsonObject
+        val kept = out.getValue("tasks").jsonArray.map { it.jsonObject.getValue("id").jsonPrimitive.content }
+        assertEquals(listOf("logo", "ok"), kept)
+        assertEquals(1, out.getValue("dependencies").jsonArray.size)
+    }
 }

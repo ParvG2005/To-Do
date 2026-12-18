@@ -125,7 +125,17 @@ internal class AssistantContext(val state: State, val env: Environment, val requ
             val due = t.deadline
             if (t.repeatRule != null) {
                 val todays = series.between(t, today, today).filter { it.status == "open" || it.status == "postponed" }
-                return@mapNotNull if (todays.isEmpty()) null else Triple(t, 3, todays.first().start.epochMillis ?: 0L)
+                // A shift is pressing when it starts or falls due soon. Times may not be resolved to instants yet,
+                // so resolve them in the user's zone. The earliest upcoming one counts.
+                val start = todays.firstOrNull()?.let { o -> listOfNotNull(o.start, o.deadline) }.orEmpty()
+                    .mapNotNull { d -> d.epochMillis ?: d.time?.let { runCatching { d.resolved(zone).epochMillis }.getOrNull() } }
+                    .filter { it >= now }.minOrNull()
+                // A shift starting within 3 hours is as pressing as any other imminent task.
+                return@mapNotNull when {
+                    todays.isEmpty() -> null
+                    start != null && start in now..now + 3 * 3_600_000L -> Triple(t, 0, start)
+                    else -> Triple(t, 3, start ?: 0L)
+                }
             }
             val goal = (t.deadlineMoves.firstOrNull()?.from ?: due)?.let { it.epochMillis ?: it.localDate(zone).toEpochDays() * 86_400_000L }
             if (due == null) {
@@ -146,9 +156,10 @@ internal class AssistantContext(val state: State, val env: Environment, val requ
             .distinctBy { it.id }
     }
     private val focusIds = focus.mapTo(hashSetOf()) { it.id }
-    private val kept = (exact + exactItems + dated + focus + alternatives + direct + related).distinctBy { it.id }
+    // Priority order beats date order: in "what's overdue and what should I do first", the ranked list leads.
+    private val kept = (exact + exactItems + focus + dated + alternatives + direct + related).distinctBy { it.id }
         .take(MAX_MATCHES).mapTo(hashSetOf()) { it.id }
-    private val selected = (exact + dated + focus + alternatives + direct + related + exactItems).distinctBy { it.id }
+    private val selected = (exact + focus + dated + alternatives + direct + related + exactItems).distinctBy { it.id }
         .filter { it.id in kept }
     val tasks = selected.associateBy { it.id }
     val lists = (namedLists + publicLists.filter { l -> selected.any { it.listId == l.id } } + listOrder)
