@@ -26,10 +26,10 @@ import androidx.lifecycle.viewModelScope
 import com.parvg.daylight.alerts.DaylightAlerts
 import com.parvg.daylight.surfaces.SurfaceServices
 import daylight.core.codec
-import daylight.store.AssistantAvailability
+import com.parvg.daylight.local.LocalFlash
+import com.parvg.daylight.local.LocalFlashBackend
 import daylight.store.AssistantClient
 import daylight.store.AssistantResult
-import daylight.store.AssistantServerConfig
 import daylight.store.AssistantTier
 import daylight.store.assistantClampRequest
 import daylight.store.assistantRequestLength
@@ -75,13 +75,6 @@ internal fun proposal(raw: String): Proposal {
     return Proposal(raw, data.text("request"), outcome, data.text("message"), cards, destination)
 }
 
-/** The hosted assistant this build talks to, or null when no beta key was configured: then the on-device parser
- * answers every request and Settings says the server is not configured. */
-internal fun assistantServerConfig(): AssistantServerConfig? =
-    BuildConfig.ASSISTANT_BETA_KEY.takeIf { it.isNotBlank() }?.let {
-        AssistantServerConfig(BuildConfig.ASSISTANT_URL, it, "android", BuildConfig.VERSION_NAME)
-    }
-
 /** Kept only in the activity ViewModel. Never serialize requests, recognition text or preview tokens to disk. */
 internal class AssistantSession(private val model: Planner) {
     var input by mutableStateOf("")
@@ -91,71 +84,35 @@ internal class AssistantSession(private val model: Planner) {
         private set
     var problem by mutableStateOf<String?>(null)
         private set
-    /** The hosted assistant, or null when this build has none (device parser only). Tests swap in a fake backend. */
-    var client: AssistantClient? = assistantServerConfig()?.let(model.store::assistantClient)
-    val configured get() = client != null
-    /** Flash or Think, kept on this device. It sizes the request field. */
-    var tier by mutableStateOf(model.store.assistantTier)
-        private set
+    /** Flash on this phone (Daylight Local): its setup, loading and memory. */
+    val flash = LocalFlash.get(model.app)
+    /** The on-device model, or null for the rule parser only. Tests swap in a fake backend. */
+    var client: AssistantClient? = AssistantClient(model.store, LocalFlashBackend(flash))
+    /** Always Flash here: Think needs the hosted variant. It sizes the request field. */
+    val tier = AssistantTier.FLASH
     val limit get() = tier.model.requestLimit
-    /** "Use Daylight server" in Settings. */
-    var consent by mutableStateOf(model.store.assistantServerConsent)
-        private set
-    /** What the server serves right now; null until asked. Unknown or unreachable means Think is "Coming soon". */
-    var availability by mutableStateOf<AssistantAvailability?>(null)
-        private set
-    /** A short line shown with the last reply, e.g. "Offline · handled on this device". */
+    /** A short line shown with the last reply, e.g. "Model unavailable · simple answer instead". */
     var notice by mutableStateOf<String?>(null)
         private set
-    /** A request held back until the person answers the one-time privacy notice. */
-    var awaitingConsent by mutableStateOf<String?>(null)
-        private set
-    /** The request in flight went to the server, and whether reply text has started to arrive. */
-    var remote by mutableStateOf(false)
+    /** The request in flight went to the model, and whether reply text has started to arrive. */
+    var thinking by mutableStateOf(false)
         private set
     var streaming by mutableStateOf(false)
         private set
     // The client takes one request at a time; a cancelled call still finishes in the background before the next.
     private val calls = Mutex()
     private var job: Job? = null
-    private var modelsJob: Job? = null
 
-    init { model.store.assistantModel = tier.model }
+    init {
+        model.store.assistantTier = tier
+        model.store.assistantModel = tier.model
+    }
 
     /** Shows [preview] (the store's preview JSON) as if it had just been answered. Tests and screenshots only. */
     @androidx.annotation.VisibleForTesting
     internal fun showForTest(preview: String, notice: String? = null) {
         pending = proposal(preview)
         this.notice = notice
-    }
-
-    fun isAvailable(choice: AssistantTier) = choice == AssistantTier.FLASH || availability?.isAvailable(choice) == true
-
-    fun selectTier(choice: AssistantTier) {
-        if (choice == tier || !isAvailable(choice)) return
-        model.store.assistantTier = choice
-        tier = choice
-    }
-
-    fun setServer(on: Boolean, refresh: Boolean = true) {
-        model.store.assistantServerConsent = on
-        model.store.assistantServerNoticeShown = true
-        consent = on
-        if (refresh) refreshModels()
-    }
-
-    /** Asks the server which tiers it serves. Without a server or consent nothing is sent and Think stays unavailable. */
-    fun refreshModels() {
-        val client = client
-        if (client == null || !consent) {
-            modelsJob?.cancel()
-            availability = AssistantAvailability(false, emptyList())
-            return
-        }
-        if (modelsJob?.isActive == true) return
-        modelsJob = model.viewModelScope.launch {
-            availability = calls.withLock { withContext(Dispatchers.IO) { client.models() } }
-        }
     }
 
     fun clear() {
@@ -167,53 +124,35 @@ internal class AssistantSession(private val model: Planner) {
         busy = false
         problem = null
         notice = null
-        awaitingConsent = null
-        remote = false
+        thinking = false
         streaming = false
     }
 
     fun submit() {
         val text = input.trim()
-        if (text.isEmpty() || busy || awaitingConsent != null || !model.pro.assistantEnabled ||
-            assistantRequestLength(text) > limit) return
-        // The first request that could reach the server waits for the person to say where it may go.
-        if (configured && !model.store.assistantServerNoticeShown) {
-            awaitingConsent = text
-            return
-        }
+        if (text.isEmpty() || busy || !model.pro.assistantEnabled || assistantRequestLength(text) > limit) return
         ask(text)
-    }
-
-    /** The privacy notice was answered: [useServer] is "Use Daylight server", otherwise "Keep on this device". */
-    fun answerNotice(useServer: Boolean) {
-        val text = awaitingConsent ?: return
-        awaitingConsent = null
-        // The request itself asks the server what it serves; a separate check first would only add a wait.
-        setServer(useServer, refresh = false)
-        ask(text)
-    }
-
-    /** The notice was dismissed without a choice: nothing is sent and the request stays in the field. */
-    fun dismissNotice() {
-        awaitingConsent = null
     }
 
     private fun ask(text: String) {
         pending = null
         notice = null
         val client = client
-        val chosen = tier
-        remote = client != null && consent
+        thinking = client != null
         request(fresh = true) {
-            if (client == null) AssistantResult(model.store.assistantPreview(text), AssistantClient.DEVICE, null)
-            else client.ask(text, chosen) { if (!streaming) model.viewModelScope.launch { streaming = true } }
+            val started = android.os.SystemClock.elapsedRealtime()
+            val result = if (client == null) AssistantResult(model.store.assistantPreview(text), AssistantClient.DEVICE, null)
+                else client.ask(text, tier) { if (!streaming) model.viewModelScope.launch { streaming = true } }
+            // Timing and source only: never the request or the reply.
+            android.util.Log.i("DaylightLLM", "request answered by ${result.source} in ${android.os.SystemClock.elapsedRealtime() - started} ms")
+            result
         }
     }
 
     fun drop(index: Int) {
         val current = pending ?: return
         if (busy || index !in current.cards.indices) return
-        remote = false
+        thinking = false
         request(fresh = false) { AssistantResult(model.store.assistantDrop(current.raw, index), AssistantClient.DEVICE, null) }
     }
 
@@ -245,7 +184,7 @@ internal class AssistantSession(private val model: Planner) {
             } finally {
                 if (isActive) {
                     busy = false
-                    remote = false
+                    thinking = false
                     streaming = false
                 }
             }
@@ -282,7 +221,13 @@ internal class AssistantSession(private val model: Planner) {
     LaunchedEffect(model.dictated) {
         model.dictated?.let { session.input = assistantClampRequest(it, session.limit); model.dictated = null }
     }
-    LaunchedEffect(Unit) { session.refreshModels() }
+    // Flash loads while the window is open and is freed a minute after it closes.
+    DisposableEffect(session.flash) {
+        session.flash.windowOpened()
+        onDispose { session.flash.windowClosed() }
+    }
+    val setup by session.flash.setup.collectAsState()
+    val load by session.flash.load.collectAsState()
     ModalBottomSheet(onDismissRequest = model::dismiss, sheetState = state, sheetMaxWidth = 600.dp,
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
         containerColor = colors.surface, contentColor = colors.onSurface, scrimColor = colors.background.copy(alpha = .76f),
@@ -310,7 +255,7 @@ internal class AssistantSession(private val model: Planner) {
                 Text("Assistant", Modifier.weight(1f).semantics { heading() }, style = type.headlineSmall)
                 Action(Icons.Rounded.Close, "Close Assistant", model::dismiss)
             }
-            AssistantTierPicker(session, Modifier.padding(bottom = 4.dp))
+            FlashStatus(setup, load, session.busy, session.flash::startSetup, Modifier.padding(bottom = 4.dp))
             Column(Modifier.weight(1f, fill = false).verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (preview == null && !session.busy) {
                     Text("What can I help you plan?", style = type.headlineMedium, modifier = Modifier.padding(top = 16.dp))
@@ -330,7 +275,7 @@ internal class AssistantSession(private val model: Planner) {
                     session.notice?.let { notice ->
                         Row(Modifier.testTag("assistant-notice").semantics(mergeDescendants = true) {},
                             horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Icon(Icons.Rounded.CloudOff, null, Modifier.padding(top = 1.dp).size(16.dp), tint = colors.secondary)
+                            Icon(Icons.Rounded.Info, null, Modifier.padding(top = 1.dp).size(16.dp), tint = colors.secondary)
                             Text(notice.keepPhrases(), color = colors.secondary, style = type.bodySmall)
                         }
                     }
@@ -362,8 +307,12 @@ internal class AssistantSession(private val model: Planner) {
                 }
                 session.problem?.let { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = colors.error) }
                 if (session.busy) {
-                    // Server requests take a moment: say what is happening. Device answers are instant.
-                    if (session.remote) Text(if (session.streaming) "Preparing the changes…" else "Asking Daylight…",
+                    // The model takes a moment: say what is happening. Rule-parser answers are instant.
+                    if (session.thinking) Text(when {
+                        session.streaming -> "Preparing the changes…"
+                        load == LocalFlash.Load.LOADING -> "Loading Flash…"
+                        else -> "Thinking on this device…"
+                    },
                         Modifier.testTag("assistant-working").semantics { liveRegion = LiveRegionMode.Polite },
                         color = colors.secondary, style = type.bodyMedium)
                     LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -413,61 +362,52 @@ internal class AssistantSession(private val model: Planner) {
                     style = type.bodySmall, textAlign = androidx.compose.ui.text.style.TextAlign.End)
             }
         }
-        if (session.awaitingConsent != null) AssistantPrivacyNotice(session::answerNotice, session::dismissNotice)
     }
 }
 
-/** Flash or Think, picked here at the top of the window (nowhere else). Full width, so both are easy to hit at any
- * text size. Think stays disabled, quieter, and says "Coming soon" until the server says it serves it. */
-@Composable private fun AssistantTierPicker(session: AssistantSession, modifier: Modifier = Modifier) {
-    val tiers = AssistantTier.entries
-    // Same height for both halves, even when Think carries a second line.
-    SingleChoiceSegmentedButtonRow(modifier.fillMaxWidth().height(IntrinsicSize.Min).testTag("assistant-tier")
-        .semantics { contentDescription = "Assistant model" }) {
-        tiers.forEachIndexed { index, choice ->
-            val available = session.isAvailable(choice)
-            SegmentedButton(session.tier == choice, { session.selectTier(choice) },
-                SegmentedButtonDefaults.itemShape(index, tiers.size),
-                Modifier.weight(1f).fillMaxHeight().heightIn(min = 48.dp).testTag("assistant-tier-${choice.id}").semantics {
-                    contentDescription = choice.label + if (available) "" else ", coming soon"
-                },
-                enabled = available, icon = {},
-                colors = SegmentedButtonDefaults.colors(
-                    activeContainerColor = colors.primaryContainer, activeContentColor = colors.onPrimaryContainer,
-                    inactiveContainerColor = colors.surface, inactiveContentColor = colors.onSurface,
-                    activeBorderColor = colors.outline, inactiveBorderColor = colors.outline,
-                    disabledInactiveContainerColor = colors.surfaceVariant.copy(alpha = .5f),
-                    disabledInactiveContentColor = colors.onSurface.copy(alpha = .45f),
-                    disabledInactiveBorderColor = colors.outlineVariant)
-            ) {
-                Column(Modifier.padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(choice.label, style = type.labelLarge, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                    if (!available) Text("Coming soon", Modifier.testTag("assistant-${choice.id}-soon"),
-                        style = type.labelSmall, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                }
+/** Which model answers, and where it is: always Flash, on this phone. Below it, setup or loading when either is
+ * under way, and a retry when setup could not finish. */
+@Composable private fun FlashStatus(setup: LocalFlash.Setup, load: LocalFlash.Load, busy: Boolean, retry: () -> Unit,
+                                    modifier: Modifier = Modifier) {
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.testTag("assistant-model").semantics(mergeDescendants = true) {},
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Icon(Icons.Rounded.Smartphone, null, Modifier.size(16.dp), tint = colors.secondary)
+            Text("Flash · on this device".keepPhrases(), style = type.labelLarge, color = colors.secondary)
+        }
+        val line: String?
+        var progress: Float? = null
+        var canRetry = false
+        when (setup) {
+            is LocalFlash.Setup.Waiting -> { line = "Setting up Flash…"; progress = 0f }
+            is LocalFlash.Setup.Copying -> { line = "Setting up Flash… ${(setup.fraction * 100).toInt()}%"; progress = setup.fraction }
+            is LocalFlash.Setup.Checking -> { line = "Setting up Flash… ${(setup.fraction * 100).toInt()}%"; progress = setup.fraction }
+            is LocalFlash.Setup.NoSpace -> {
+                line = "Flash needs ${gigabytes(setup.neededBytes)} free to set up. Free up space and try again. " +
+                    "Until then, simple answers only."
+                canRetry = true
             }
+            is LocalFlash.Setup.Failed -> { line = setup.message + " Until then, simple answers only."; canRetry = true }
+            LocalFlash.Setup.NotBundled -> line = "This build has no on-device model. Simple answers only."
+            LocalFlash.Setup.Ready -> line = when (load) {
+                LocalFlash.Load.LOADING -> if (busy) null else "Loading Flash…"
+                LocalFlash.Load.FAILED -> "Flash couldn’t load. Simple answers until it can."
+                else -> null
+            }
+        }
+        if (line != null) {
+            Text(line, Modifier.testTag("assistant-flash-status").semantics { liveRegion = LiveRegionMode.Polite },
+                style = type.bodySmall, color = colors.secondary)
+            when {
+                progress != null -> LinearProgressIndicator({ progress }, Modifier.fillMaxWidth())
+                setup == LocalFlash.Setup.Ready && load == LocalFlash.Load.LOADING -> LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
+            if (canRetry) TextButton(retry, Modifier.heightIn(min = 48.dp).testTag("assistant-flash-retry")) { Text("Try again") }
         }
     }
 }
 
-/** Shown once, before the first request that could reach the server. Either answer is remembered. */
-@Composable private fun AssistantPrivacyNotice(answer: (Boolean) -> Unit, dismiss: () -> Unit) {
-    AlertDialog(onDismissRequest = dismiss, modifier = Modifier.testTag("assistant-privacy"),
-        title = { Text("Use the Daylight server?") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("To answer, your request and the related public tasks it needs are sent to the Daylight assistant server.")
-                Text("Private lists, trackers and their contents are never sent.")
-                Text("You can change this anytime in Settings.", color = colors.secondary)
-            }
-        },
-        confirmButton = {
-            TextButton({ answer(true) }, Modifier.testTag("assistant-privacy-server")) { Text("Use Daylight server") }
-        },
-        dismissButton = {
-            TextButton({ answer(false) }, Modifier.testTag("assistant-privacy-device")) { Text("Keep on this device") }
-        })
-}
+internal fun gigabytes(bytes: Long): String = "%.1f GB".format(java.util.Locale.ROOT, bytes / 1e9)
 
 @Composable private fun CardPreview(card: ChangeCard, index: Int, enabled: Boolean, remove: () -> Unit) {
     val icon = when (card.glyph.substringBefore('.')) {

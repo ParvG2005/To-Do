@@ -1,6 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- Debug only: lets the emulator reach a local assistant server over plain HTTP. -->
-    <application android:networkSecurityConfig="@xml/network_security_config">
+    <application>
         <receiver android:name="com.parvg.daylight.alerts.AlertProbe"
             android:exported="true" android:permission="android.permission.DUMP" />
     </application>

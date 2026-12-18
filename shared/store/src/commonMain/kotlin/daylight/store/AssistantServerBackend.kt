@@ -22,6 +22,8 @@ class AssistantServerBackend(
     @Volatile private var cached: Set<String>? = null
     @Volatile private var cachedAt = 0L
 
+    override val local: Boolean get() = false
+
     private fun nowMillis() = store.env.now().toEpochMilliseconds()
 
     override fun available(tier: AssistantTier): Boolean = tier.id in served()

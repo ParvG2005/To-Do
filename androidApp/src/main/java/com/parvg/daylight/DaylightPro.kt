@@ -244,7 +244,7 @@ internal fun orbUsesSlot(model: Planner, shown: Boolean) = shown && orbDocked(mo
         AlertDialog(onDismissRequest = { detail = null }, title = { Text(title) }, text = {
             Text(if (title == "Terms")
                 "The prices shown are for the planned subscription. Purchases are unavailable. The demo is local to this device, costs nothing and ends when you simulate a lapse. Your tasks stay on this device."
-            else "Daylight excludes Private lists, trackers and their contents from assistant requests. With Use Daylight server on, your request and the related public tasks it needs are sent to the Daylight assistant server to answer it. Turn it off in Settings to keep every request on this device. Microphone input uses on-device recognition.")
+            else "The assistant runs on this device. Your requests and tasks never leave it, and Private lists, trackers and their contents are never read by it. Microphone input uses on-device recognition.")
         }, confirmButton = { TextButton({ detail = null }) { Text("Done") } })
     }
 }

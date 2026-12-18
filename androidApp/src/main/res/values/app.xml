@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Daylight</string>
+    <string name="app_name">Daylight Local</string>
     <string name="private_title">Unlock Private</string>
     <string name="private_reason">Use your fingerprint, face or screen lock</string>
     <string name="no_lock">Set a screen lock to use Private.</string>

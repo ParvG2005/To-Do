@@ -87,10 +87,10 @@ class AssistantWindowLayoutTest(private val device: String, private val qualifie
         System.getenv("DAYLIGHT_SNAPSHOT_DIR")?.let {
             save("$it/assistant/$state-$device-${(scale * 100).toInt()}-$theme.png")
         }
-        // Whatever the state, the field and the model picker stay reachable.
+        // Whatever the state, the field and the on-device model label stay reachable. There is no model picker.
         ui.onNodeWithTag("assistant-request").assertIsDisplayed()
-        ui.onNodeWithTag("assistant-tier-flash").assertIsDisplayed()
-        ui.onNodeWithTag("assistant-tier-think").assertIsDisplayed()
+        ui.onNodeWithTag("assistant-model").assertIsDisplayed()
+        ui.onNodeWithTag("assistant-tier").assertDoesNotExist()
     }
 
     @Test fun empty() {
@@ -101,7 +101,7 @@ class AssistantWindowLayoutTest(private val device: String, private val qualifie
 
     @Test fun manyChanges() {
         assumeTrue(BuildConfig.DEBUG)
-        show("proposal", proposal, AssistantClient.OFFLINE)
+        show("proposal", proposal, AssistantClient.MODEL_UNAVAILABLE)
         // The confirm row sits outside the scrolling area: never pushed off screen.
         ui.onNodeWithTag("assistant-confirm").assertIsDisplayed()
         ui.onNodeWithText("Cancel").assertIsDisplayed()
@@ -112,7 +112,7 @@ class AssistantWindowLayoutTest(private val device: String, private val qualifie
 
     @Test fun longAnswer() {
         assumeTrue(BuildConfig.DEBUG)
-        show("answer", answer, AssistantClient.OFFLINE)
+        show("answer", answer, AssistantClient.MODEL_UNAVAILABLE)
         ui.onNodeWithTag("assistant-notice").assertIsDisplayed()
         ui.onNodeWithText("keep thirty minutes free", substring = true).performScrollTo().assertIsDisplayed()
     }

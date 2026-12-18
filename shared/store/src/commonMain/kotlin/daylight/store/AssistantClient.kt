@@ -41,6 +41,9 @@ class AssistantBackendException(val error: AssistantBackendError, val retryAfter
  * any other exception is treated like [AssistantBackendError.OFFLINE].
  */
 interface AssistantBackend {
+    /** True when the model runs on this device (variant B): no server consent is needed and nothing leaves it. */
+    val local: Boolean
+
     /** Whether [tier] can answer now. Throws when that can't be known (offline, rate limited). */
     @Throws(AssistantBackendException::class)
     fun available(tier: AssistantTier): Boolean
@@ -60,7 +63,8 @@ interface AssistantBackend {
  *
  * Every call blocks and may do network I/O: call it off the main thread, one request at a time.
  * Nothing here logs request text, prompts, replies, grammars, keys or tokens.
- * Without [DaylightStore.assistantServerConsent] the backend is never called.
+ * Without [DaylightStore.assistantServerConsent] a server backend is never called; a [AssistantBackend.local]
+ * backend needs no consent, since nothing leaves the device.
  */
 class AssistantClient(private val store: DaylightStore, private val backend: AssistantBackend) {
     /** A client for the hosted server at [config], using the platform HTTP transport. */
@@ -73,7 +77,7 @@ class AssistantClient(private val store: DaylightStore, private val backend: Ass
 
     /** Which tiers can answer now. Unknown (not reachable) without consent or when the backend can't say. */
     fun models(): AssistantAvailability = try {
-        if (!store.assistantServerConsent) UNKNOWN
+        if (!allowed()) UNKNOWN
         else AssistantAvailability(true, AssistantTier.entries.filter { backend.available(it) })
     } catch (_: Exception) { UNKNOWN }
 
@@ -94,7 +98,7 @@ class AssistantClient(private val store: DaylightStore, private val backend: Ass
      */
     fun ask(request: String, tier: AssistantTier, onDelta: (String) -> Unit): AssistantResult {
         store.assistantModel = tier.model
-        if (!store.assistantServerConsent) return AssistantResult(store.assistantPreview(request), DEVICE, null)
+        if (!allowed()) return AssistantResult(store.assistantPreview(request), DEVICE, null)
         return try {
             if (!backend.available(tier)) {
                 if (tier == AssistantTier.FLASH) throw AssistantBackendException(AssistantBackendError.UNAVAILABLE)
@@ -116,7 +120,8 @@ class AssistantClient(private val store: DaylightStore, private val backend: Ass
             }
             val grammar = store.assistantModelGrammar(messages, "gbnf")
             val reply = backend.generate(tier, render(messages), grammar, onDelta)
-            AssistantResult(store.assistantModelPreview(request, reply.substringBefore("<|im_end|>"), 5), SERVER, null)
+            AssistantResult(store.assistantModelPreview(request, reply.substringBefore("<|im_end|>"), 5),
+                if (backend.local) LOCAL else SERVER, null)
         } catch (e: AssistantBackendException) {
             when (e.error) {
                 AssistantBackendError.RATE_LIMITED -> clarify(TOO_MANY)
@@ -128,7 +133,10 @@ class AssistantClient(private val store: DaylightStore, private val backend: Ass
         }
     }
 
-    private fun offline(request: String) = AssistantResult(store.assistantPreview(request), DEVICE, OFFLINE)
+    private fun allowed() = backend.local || store.assistantServerConsent
+
+    private fun offline(request: String) =
+        AssistantResult(store.assistantPreview(request), DEVICE, if (backend.local) MODEL_UNAVAILABLE else OFFLINE)
 
     private fun clarify(message: String): AssistantResult {
         // Same bookkeeping as a new preview: a proposal still on screen is replaced.
@@ -139,7 +147,11 @@ class AssistantClient(private val store: DaylightStore, private val backend: Ass
     companion object {
         const val SERVER = "server"
         const val DEVICE = "device"
+        /** A reply from a model running on this device ([AssistantBackend.local]). */
+        const val LOCAL = "local"
         const val OFFLINE = "Offline · handled on this device"
+        /** A local model that could not run (not loaded, out of memory): the rule parser answered instead. */
+        const val MODEL_UNAVAILABLE = "Model unavailable · simple answer instead"
         const val TOO_MANY = "Too many requests. Try again in a minute."
         private val UNKNOWN = AssistantAvailability(false, emptyList())
 

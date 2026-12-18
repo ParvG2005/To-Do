@@ -93,7 +93,7 @@ open class MainActivity:FragmentActivity() {
                         finish()
                     }
                     Dialogs(model)
-                } else AppShell(model)
+                } else LocalSetupGate(model) { AppShell(model) }
             }
         }
     }

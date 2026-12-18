@@ -16,7 +16,8 @@ internal class ProPreview(app: Context) {
     var plan by mutableStateOf(if (BuildConfig.DEBUG && prefs.getBoolean("demo-active", false)) savedPlan() else null)
         private set
     val active get() = BuildConfig.DEBUG && plan != null
-    val assistantEnabled get() = active
+    /** Daylight Local is a tester build of the on-device assistant: it is on without the Pro demo. */
+    val assistantEnabled get() = BuildConfig.ASSISTANT_FOR_TESTERS || active
     var hideOrb by mutableStateOf(prefs.getBoolean("hidden", false))
         private set
     var message by mutableStateOf<String?>(null)

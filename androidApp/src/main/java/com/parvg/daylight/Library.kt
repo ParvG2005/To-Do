@@ -605,7 +605,7 @@ fun SearchScreen(model: Planner) {
                 items(matches, key = { it.id }) { TaskLine(model, BranchRow(it, 0, false), query = query) }
             }
             if (publicLists.size < model.lists.size) item {
-                Line("${model.lists.size - publicLists.size} private lists hidden", "Unlock", Icons.Rounded.Lock) { model.unlock() }
+                Line((model.lists.size - publicLists.size).let { "$it private " + (if (it == 1) "list" else "lists") + " hidden" }, "Unlock", Icons.Rounded.Lock) { model.unlock() }
             }
         }
     }

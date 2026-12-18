@@ -26,6 +26,23 @@ class DaylightApp:Application() {
     override fun onCreate() {
         super.onCreate()
         DaylightAlerts.start(this)
+        // Daylight Local: join the bundled model into place (once), and never keep it loaded in the background.
+        val flash=com.parvg.daylight.local.LocalFlash.get(this)
+        flash.startSetup()
+        registerActivityLifecycleCallbacks(object:ActivityLifecycleCallbacks {
+            private var started=0
+            override fun onActivityStarted(activity:android.app.Activity) { if(started++==0)flash.onForeground() }
+            override fun onActivityStopped(activity:android.app.Activity) { if(--started==0)flash.onBackground() }
+            override fun onActivityCreated(activity:android.app.Activity,state:android.os.Bundle?) {}
+            override fun onActivityResumed(activity:android.app.Activity) {}
+            override fun onActivityPaused(activity:android.app.Activity) {}
+            override fun onActivitySaveInstanceState(activity:android.app.Activity,state:android.os.Bundle) {}
+            override fun onActivityDestroyed(activity:android.app.Activity) {}
+        })
+    }
+    override fun onTrimMemory(level:Int) {
+        super.onTrimMemory(level)
+        com.parvg.daylight.local.LocalFlash.get(this).onTrimMemory(level)
     }
 }
 

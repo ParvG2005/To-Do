@@ -58,9 +58,9 @@ class AssistantFlowTest {
         val prior = preferences.all
         try {
             ui.runOnIdle {
-                // This flow checks the window itself, so keep every request on the device parser: no privacy
-                // notice and no server, whatever this build is configured with (AssistantServerUiTest covers those).
-                m.assistant.setServer(false)
+                // This flow checks the window itself, so keep every request on the rule parser, not the on-device
+                // model (AssistantLocalUiTest covers that).
+                m.assistant.client = null
                 if (m.pro.active) m.pro.deactivate(lapsed = false)
                 m.pro.setHidden(false)
                 m.open("pro")

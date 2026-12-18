@@ -1,3 +1,4 @@
+import java.security.MessageDigest
 import java.util.Properties
 
 plugins {
@@ -10,31 +11,99 @@ val localProperties = Properties().apply {
     providers.fileContents(rootProject.layout.projectDirectory.file("local.properties")).asText.orNull
         ?.let { load(it.reader()) }
 }
-val assistantUrl: String = localProperties.getProperty("daylight.assistantUrl")?.trim()?.takeIf { it.isNotEmpty() }
-    ?: "http://10.0.2.2:18793"
-val assistantBetaKey: String = localProperties.getProperty("daylight.assistantBetaKey")?.trim()?.takeIf { it.isNotEmpty() }
-    ?: localProperties.getProperty("daylight.assistantBetaKeyFile")?.trim()?.takeIf { it.isNotEmpty() }?.let {
-        providers.fileContents(objects.fileProperty().fileValue(rootProject.file(it))).asText.orNull?.trim()
-    }.orEmpty()
-fun javaString(value: String) = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+// Daylight Local (variant B) runs the Flash model on the phone with llama.cpp. Both inputs live outside the repo and
+// are named in local.properties (git-ignored), never committed:
+//   daylight.llamaAndroid=/path/to/native-llama/out/android   (prebuilt b13385: jniLibs/<abi>/*.so and include/)
+//   daylight.localModel=/path/to/flash-q8_0-4993.gguf          (bundled into release builds only)
+fun localPath(key: String, what: String): File {
+    val value = localProperties.getProperty(key)?.trim()?.takeIf { it.isNotEmpty() }
+        ?: throw GradleException("Daylight Local needs $key in local.properties: $what")
+    return file(value).also { if (!it.exists()) throw GradleException("$key in local.properties points at $it, which does not exist ($what)") }
+}
+val llamaAndroid: File = localPath("daylight.llamaAndroid", "the prebuilt llama.cpp Android output with jniLibs/ and include/")
+if (!llamaAndroid.resolve("include/llama.h").isFile || !llamaAndroid.resolve("jniLibs/arm64-v8a/libllama.so").isFile)
+    throw GradleException("daylight.llamaAndroid ($llamaAndroid) must contain include/llama.h and jniLibs/arm64-v8a/libllama.so")
+
+/**
+ * Splits the model into uncompressed asset parts of at most [partSize] bytes (one asset can't exceed 2 GiB, and
+ * the model is larger) and writes model/flash.manifest with each part, the total size and the SHA-256 the app
+ * checks after joining them on the phone.
+ */
+abstract class SplitModel : DefaultTask() {
+    @get:InputFile @get:PathSensitive(PathSensitivity.NONE) abstract val model: RegularFileProperty
+    @get:Input abstract val partSize: Property<Long>
+    @get:OutputDirectory abstract val outputDir: DirectoryProperty
+
+    @TaskAction fun split() {
+        val source = model.get().asFile
+        val out = outputDir.get().asFile.resolve("model")
+        outputDir.get().asFile.deleteRecursively()
+        out.mkdirs()
+        val digest = MessageDigest.getInstance("SHA-256")
+        val parts = mutableListOf<String>()
+        val buffer = ByteArray(8 shl 20)
+        source.inputStream().buffered(buffer.size).use { input ->
+            var index = 0
+            var eof = false
+            while (!eof) {
+                val name = "model/flash-%02d.ggufpart".format(index)
+                var written = 0L
+                out.resolve(name.substringAfter('/')).outputStream().use { part ->
+                    while (written < partSize.get()) {
+                        val n = input.read(buffer, 0, minOf(buffer.size.toLong(), partSize.get() - written).toInt())
+                        if (n < 0) { eof = true; break }
+                        part.write(buffer, 0, n)
+                        digest.update(buffer, 0, n)
+                        written += n
+                    }
+                }
+                if (written == 0L) out.resolve(name.substringAfter('/')).delete()
+                else { parts += "$name:$written"; index++ }
+            }
+        }
+        val sha = digest.digest().joinToString("") { "%02x".format(it) }
+        out.resolve("flash.manifest").writeText(buildString {
+            appendLine("name=${source.name}")
+            appendLine("size=${source.length()}")
+            appendLine("sha256=$sha")
+            appendLine("parts=${parts.size}")
+            parts.forEachIndexed { i, part -> appendLine("part.$i=$part") }
+        })
+        logger.lifecycle("Model ${source.name}: ${source.length()} bytes in ${parts.size} parts, sha256 $sha")
+    }
+}
 
 android {
     namespace = "com.parvg.daylight"
     compileSdk { version = release(37) { minorApiLevel = 2 } }
     defaultConfig {
-        applicationId = "com.parvg.daylight"
+        // Installs beside the hosted variant (A, com.parvg.daylight).
+        applicationId = "com.parvg.daylight.local"
         minSdk = 34
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        // Hosted assistant. Values come from local.properties (git-ignored), never from the repo:
-        //   daylight.assistantUrl=http://10.0.2.2:18793
-        //   daylight.assistantBetaKey=<key>   or   daylight.assistantBetaKeyFile=/path/to/beta.key
-        // Without a key the assistant stays on this device and Settings says the server is not configured.
-        buildConfigField("String", "ASSISTANT_URL", javaString(assistantUrl))
-        buildConfigField("String", "ASSISTANT_BETA_KEY", javaString(assistantBetaKey))
+        // Testers get the assistant without the Pro demo: it is what this build is for.
+        buildConfigField("boolean", "ASSISTANT_FOR_TESTERS", "true")
+        ndk { abiFilters += "arm64-v8a" }
+        externalNativeBuild {
+            cmake {
+                arguments += listOf("-DANDROID_STL=c++_shared", "-DLLAMA_ANDROID=${llamaAndroid.absolutePath}")
+            }
+        }
     }
+    ndkVersion = "27.1.12297006"
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
+    }
+    // The prebuilt llama.cpp libraries are packed from outside the repo.
+    sourceSets["main"].jniLibs.directories += llamaAndroid.resolve("jniLibs").absolutePath
+    // Model parts are stored, not deflated: the phone joins them with a plain read.
+    androidResources { noCompress += "ggufpart" }
     signingConfigs {
         val filePath = providers.environmentVariable("DAYLIGHT_KEYSTORE").orNull
         if (!filePath.isNullOrBlank()) create("upload") {
@@ -63,7 +132,23 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     testOptions { unitTests.isIncludeAndroidResources = true }
-    packaging { resources.excludes += setOf("META-INF/LICENSE.md","META-INF/LICENSE-notice.md") }
+    packaging {
+        resources.excludes += setOf("META-INF/LICENSE.md","META-INF/LICENSE-notice.md")
+        // ggml finds its CPU backend by scanning nativeLibraryDir, so the .so files must be extracted on install.
+        jniLibs.useLegacyPackaging = true
+        jniLibs.pickFirsts += "**/libc++_shared.so"
+    }
+}
+
+// Release builds carry the model; debug builds stay small (a model can be pushed for development, see LocalFlash).
+androidComponents {
+    onVariants(selector().withBuildType("release")) { variant ->
+        val split = tasks.register<SplitModel>("split${variant.name.replaceFirstChar { it.uppercase() }}Model") {
+            model.fileProvider(provider { localPath("daylight.localModel", "the Flash GGUF bundled into release builds") })
+            partSize.set(1L shl 29)  // 512 MiB, well under the 2 GiB asset limit
+        }
+        variant.sources.assets?.addGeneratedSourceDirectory(split, SplitModel::outputDir)
+    }
 }
 
 dependencies {

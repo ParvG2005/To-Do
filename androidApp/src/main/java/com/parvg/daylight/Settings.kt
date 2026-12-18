@@ -105,7 +105,7 @@ private fun Planner.version():String {
                 Switch(!model.pro.hideOrb, { model.pro.setHidden(!it) }, Modifier.semantics { contentDescription = "Show Assistant orb" })
             }
             HorizontalDivider(color = colors.outlineVariant)
-            AssistantServerSettings(model.assistant)
+            AssistantModelSettings()
         }
     }
     TrackSection("Notifications")
@@ -680,16 +680,8 @@ private fun Planner.recentlyDeleted():List<DeletedItem> {
     }
 }
 
-/** "Use Daylight server". The model (Flash / Think) is picked in the assistant window itself. */
-@Composable private fun AssistantServerSettings(session: AssistantSession) {
-    if (session.configured) {
-        TrackLine("Use Daylight server", "Sends your request and the public tasks it needs. Private items stay on this device.") {
-            Switch(session.consent, session::setServer, Modifier.testTag("assistant-server-switch")
-                .semantics { contentDescription = "Use Daylight server" })
-        }
-    } else {
-        TrackLine("Use Daylight server", "Assistant server not configured", Modifier.testTag("assistant-server-missing")) {
-            Switch(false, null, Modifier.semantics { contentDescription = "Use Daylight server" }, enabled = false)
-        }
-    }
+/** Where the assistant runs. Daylight Local has no server: nothing to switch, only to say. */
+@Composable private fun AssistantModelSettings() {
+    TrackLine("Assistant model", "Flash, on this device. Your requests never leave this phone.",
+        Modifier.testTag("assistant-local"))
 }

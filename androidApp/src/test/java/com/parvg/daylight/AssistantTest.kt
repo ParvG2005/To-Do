@@ -16,7 +16,9 @@ class AssistantTest {
     @Test fun demoNeverGrantsReleaseAccessAndLapseCannotBeRestored() {
         val app = RuntimeEnvironment.getApplication()
         val demo = ProPreview(app)
-        assertFalse(demo.assistantEnabled)
+        // Daylight Local is a tester build: the assistant is on without the demo, which stays a separate state.
+        assertEquals(BuildConfig.ASSISTANT_FOR_TESTERS, demo.assistantEnabled)
+        assertFalse(demo.active)
         demo.activate(ProPlan.MONTH)
         if (!BuildConfig.DEBUG) {
             assertFalse(demo.active)
@@ -25,7 +27,7 @@ class AssistantTest {
         assertEquals(ProPlan.MONTH, demo.plan)
         demo.setHidden(true)
         val restarted = ProPreview(app)
-        assertTrue(restarted.assistantEnabled)
+        assertTrue(restarted.active)
         assertTrue(restarted.hideOrb)
         restarted.deactivate(lapsed = false)
         assertFalse(restarted.active)
@@ -33,8 +35,8 @@ class AssistantTest {
         assertEquals(ProPlan.MONTH, restarted.plan)
         restarted.deactivate(lapsed = true)
         restarted.restore()
-        assertFalse(restarted.assistantEnabled)
-        assertFalse(ProPreview(app).assistantEnabled)
+        assertFalse(restarted.active)
+        assertFalse(ProPreview(app).active)
     }
 
     @Test fun orbKeepsRelativePositionAndStaysInBounds() {
