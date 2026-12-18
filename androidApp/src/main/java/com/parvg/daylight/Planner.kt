@@ -105,7 +105,8 @@ class Planner @JvmOverloads constructor(val app:Application, val store:daylight.
             runCatching{java.time.LocalDate.parse(date)}.getOrNull()?.let{selectedDate=it}
             planMode=when(period){"day"->0;"week"->1;"month"->2;else->null}
         }
-        open(route)
+        // Re-opening the screen already showing would replace it, and the outgoing copy would take planMode.
+        if(route!=this.route)open(route)
     }
     fun sheet(route:String){modal=route}
     fun dismiss(){
