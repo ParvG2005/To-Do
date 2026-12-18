@@ -40,6 +40,7 @@ internal object AssistantFit {
         val ids = kept.mapTo(mutableSetOf()) { it.text("id") }
         val listIds = kept.mapTo(mutableSetOf()) { it.text("listId") }
 
+        val history = root["observations"]?.jsonObject?.get("trackerHistory")
         val trimmed = buildJsonObject {
             for ((key, value) in context) {
                 val array = value as? JsonArray
@@ -51,6 +52,11 @@ internal object AssistantFit {
                     "memory" -> JsonArray(rows(key).filterIndexed { i, m -> i < keepMemory[n] || named(request, m.text("name")) })
                     "lists" -> if (n < MAX_LEVEL) value else
                         JsonArray(rows(key).filter { it.text("id") in listIds || named(request, it.text("name")) })
+                    // At the last level a history question keeps each tracker's name and goal; its fields and
+                    // options matter only for logging, and the counts are in trackerHistory.
+                    "trackers" -> if (n < MAX_LEVEL || history == null) value else JsonArray(rows(key).map { t ->
+                        JsonObject(t.filterKeys { it in setOf("id", "name", "goal", "archived", "deleted") })
+                    })
                     else -> array ?: value
                 }
                 put(key, out)
@@ -65,8 +71,13 @@ internal object AssistantFit {
                     if (key == "recurrence") put(key, JsonArray(value.jsonArray.filter {
                         it.jsonObject.text("taskId") in ids
                     })) else if (key == "trackerHistory" && n >= 2) put(key, JsonArray(value.jsonArray.map {
-                        JsonObject(it.jsonObject - "days") // Keep the counts; the day lists go first.
-                    })) else put(key, value)
+                        JsonObject(it.jsonObject - "days" - "months") // Keep the counts; the day and month lists go first.
+                    })) else if (key == "workload" && n >= 2) put(key, value.jsonObject.let { w ->
+                        // Today and the next two days answer "how packed"; the named items go first.
+                        JsonObject(w - "today" + ("days" to JsonArray(w.getValue("days").jsonArray.take(if (n >= MAX_LEVEL) 1 else 3))))
+                    }) else if (key == "week" && n >= 2)
+                        put(key, JsonObject(value.jsonObject - "months" - (if (n >= MAX_LEVEL) "lastWeek" else "")))
+                    else put(key, value)
                 }
             })
         }.toString()

@@ -87,6 +87,26 @@ internal class AssistantContext(val state: State, val env: Environment, val requ
         }
         else -> emptyList()
     }
+    // "Rent claim's stuck, what can I do" names the blocked task, not what blocks it. Bring in its
+    // prerequisites (two levels up) and what it holds up, so the model can see the actual blocker.
+    private val stuckAsked = Regex("""\b(stuck|blocked|blocking|blockers?|waiting|wait on|held up|holding( up)?|hold up|prerequisites?|depends?( on)?|dependenc(y|ies)|why can t|why cant|what can i|atk\w*|ruk\w*|on me)\b""")
+        .containsMatchIn(query)
+    private val chain: List<Task> = if (!stuckAsked) emptyList() else {
+        val seeds = exact.ifEmpty { direct.take(3) }.mapTo(hashSetOf()) { it.id }
+        val ids = linkedSetOf<String>()
+        var frontier: Set<String> = seeds
+        repeat(2) {
+            frontier = state.edges.values.filter { it.to in frontier }.map { it.from }.filterTo(linkedSetOf()) { it !in seeds && it !in ids }
+            ids += frontier
+        }
+        state.edges.values.filter { it.from in seeds }.mapTo(ids) { it.to }
+        ids.mapNotNull { id -> pool.firstOrNull { it.id == id && it.deletedAt == null } }
+    }
+    private val chainIds = chain.mapTo(hashSetOf()) { it.id }
+    private val exactIds = exact.mapTo(hashSetOf()) { it.id }
+    // A question about a named task ("why is X stuck", "kya hua X ka") can turn on its note.
+    private val asking = stuckAsked || '?' in request ||
+        Regex("""^(what|why|how|which|when|where|who|is|are|can|could|should|do|does|did|kya|kyu|kyun|kaise|kab|kitna|kitne)\b""").containsMatchIn(query)
     private val related = pool.filter { t ->
         namedLists.any { it.id == t.listId } || t.parentId != null && direct.any { it.id == t.parentId } ||
             direct.any { it.parentId == t.id }
@@ -202,15 +222,59 @@ internal class AssistantContext(val state: State, val env: Environment, val requ
             if (due > 0) { put("routinesDone", done); put("routinesDue", due) }
         }
         return buildJsonObject {
+            if (longRange) putJsonArray("months") {
+                val first = LocalDate(today.year, today.monthNumber, 1)
+                for (back in 6 downTo 0) addJsonObject {
+                    val from = first.minus(back, DateTimeUnit.MONTH)
+                    val range = start(from) until (if (back == 0) now.toEpochMilliseconds() + 1 else start(from.plus(1, DateTimeUnit.MONTH)))
+                    put("month", from.toString().take(7))
+                    put("done", oneOff.count { t -> t.done && t.history.lastOrNull { it.done }?.let { it.at in range } == true })
+                    put("added", oneOff.count { it.createdAt in range })
+                    put("slipped", oneOff.count { t -> t.deadlineMoves.any { it.isSlip && it.at in range } })
+                }
+            }
             put("thisWeek", week(monday, now.toEpochMilliseconds() + 1))
             put("lastWeek", week(monday.shift(-7), start(monday)))
             put("overdueNow", oneOff.count { t -> !t.done && t.deadline?.isOverdue(now, zone) == true })
+        }
+    }
+    // "How packed is today", "kitna busy hu is hafte": the planner's own minutes against the user's daily
+    // capacity, today first, then the rest of the week. Loose word matches ("packed" -> packing chores) stay
+    // out: the planned events carry the tasks that matter.
+    private val workloadAsked = Regex("""\b(packed|busy|workload|load|capacity|overbooked|overloaded|too much|free time|free hu|bandwidth|how much (time|work)|kitna (kaam|busy|time)|time hai|schedule look\w*)\b""")
+        .containsMatchIn(query)
+    private val alertWords = Regex("""\b(alert\w*|remind\w*|notif\w*|ping|heads up)\b""").containsMatchIn(query)
+    fun workload(): JsonObject? {
+        if (!workloadAsked) return null
+        val today = env.today()
+        val plan = planner.plan(today, today.shift(6), null, null, false)
+        return buildJsonObject {
+            putJsonArray("days") {
+                for (d in plan.days) addJsonObject {
+                    put("date", d.date); put("minutes", d.minutes); put("capacity", d.capacity)
+                    if (d.due > 0) put("due", d.due)
+                    if (d.closed) put("closed", true)
+                }
+            }
+            // Today's biggest items, so "what's eating my day" has names to point at.
+            putJsonArray("today") {
+                for (e in plan.days.first().events.filter { !it.locked && it.minutes > 0 && !it.done }
+                    .sortedByDescending { it.minutes }.take(5)) addJsonObject {
+                    put("taskId", e.taskId); put("minutes", e.minutes)
+                    e.start.time?.let { put("time", it) }
+                    if (e.overlap) put("overlap", true)
+                }
+            }
+            if (plan.unscheduled.isNotEmpty()) put("unscheduled", plan.unscheduled.size)
+            if (plan.overdue.isNotEmpty()) put("overdue", plan.overdue.size)
         }
     }
     // Tracker history comes from the same goal math as the tracker screen, so "what's my streak" or "which
     // days did I miss gym" is read, not counted from a handful of entries. Days run back two weeks;
     // met and missed exist only under a daily goal. Health-app entries stay out, as they do from entries.
     private val historyAsked = Regex("""\b(streak|missed|miss|skip\w*|history|logged|goal|met|break|broke|kitne din|kitni baar|kab kab|chhoot\w*|chhut\w*|how many (days|times)|which days)\b""")
+    private val longRange = Regex("""\b(january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec|last month|this month|months?|this year|last year|since|ago|back to|before|pehle|mahine?)\b""")
+        .containsMatchIn(query)
     fun trackerHistory(): JsonArray? {
         if (trackers.isEmpty() || !(historyAsked.containsMatchIn(query) || reviewing.containsMatchIn(query))) return null
         val today = env.today()
@@ -242,13 +306,35 @@ internal class AssistantContext(val state: State, val env: Environment, val requ
                     list("missed") { it.met == false && !it.excused && it.day < today.toString() }
                     list("excused") { it.excused }
                 }
+                // "Did my June break kill it", "back to pre-release levels": month-by-month counts back to
+                // the start of the month six months ago, from the tracker's first day.
+                if (longRange) putJsonArray("months") {
+                    val start = maxOf(LocalDate(today.year, today.monthNumber, 1).minus(6, DateTimeUnit.MONTH),
+                        t.revisions.firstOrNull()?.since?.let(LocalDate::parse) ?: today)
+                    val all = history.days(start, start.daysUntil(today) + 1, today)
+                    for ((month, group) in all.groupBy { it.day.take(7) }) addJsonObject {
+                        put("month", month)
+                        put("logged", group.count { it.logged })
+                        if (group.any { it.met != null }) {
+                            put("met", group.count { it.met == true })
+                            put("missed", group.count { it.met == false && !it.excused && it.day < today.toString() })
+                        }
+                        group.count { it.excused }.takeIf { it > 0 }?.let { put("excused", it) }
+                    }
+                }
             }
         }
     }
     // Priority order beats date order: in "what's overdue and what should I do first", the ranked list leads.
-    private val kept = (exact + exactItems + focus + dated + alternatives + direct + related).distinctBy { it.id }
+    private val workloadTasks by lazy {
+        if (!workloadAsked) emptyList() else state.planner(env).plan(env.today(), env.today(), null, null, false).days.first().events
+            .filter { !it.locked && !it.done }.sortedByDescending { it.minutes }.mapNotNull { e -> pool.firstOrNull { it.id == e.taskId } }
+            .distinctBy { it.id }.take(5)
+    }
+    private val loose = if (workloadAsked) exact else direct
+    private val kept = (exact + chain + exactItems + workloadTasks + focus + dated + alternatives + loose + related).distinctBy { it.id }
         .take(MAX_MATCHES).mapTo(hashSetOf()) { it.id }
-    private val selected = (exact + focus + dated + alternatives + direct + related + exactItems).distinctBy { it.id }
+    private val selected = (exact + chain + workloadTasks + focus + dated + alternatives + loose + related + exactItems).distinctBy { it.id }
         .filter { it.id in kept }
     val tasks = selected.associateBy { it.id }
     val lists = (namedLists + publicLists.filter { l -> selected.any { it.listId == l.id } } + listOrder)
@@ -280,8 +366,11 @@ internal class AssistantContext(val state: State, val env: Environment, val requ
             publicSuggestions.filter { it.source == "user" }.take(4)
         else emptyList()
     }.associateBy { it.id }
+    // A history question reads trackerHistory; only an edit to entries ("delete yesterday's log") needs many rows.
+    private val entryEdit = Regex("""\b(log|delete|remove|edit|change|fix|undo|restore|entry|entries)\b""").containsMatchIn(query)
+    private val historyOnly by lazy { !entryEdit && (historyAsked.containsMatchIn(query) || reviewing.containsMatchIn(query)) }
     val entries = state.trackEntries.values.filter { it.trackerId in trackers && it.source != "health" &&
-        (it.deletedAt == null || restoring) }.sortedByDescending { it.at }.take(MAX_MATCHES).associateBy { it.id }
+        (it.deletedAt == null || restoring) }.sortedByDescending { it.at }.take(if (historyOnly) 3 else MAX_MATCHES).associateBy { it.id }
     val excuses = state.excuses.values.filter { it.trackerId in trackers }.take(MAX_MATCHES).associateBy { it.id }
     private val planner by lazy { state.planner(env) }
     private val recurring by lazy { SeriesEngine(env, state.exceptions) }
@@ -351,7 +440,8 @@ internal class AssistantContext(val state: State, val env: Environment, val requ
             t.deadlineMoves.first().from?.let { put("firstDue", it.publicDate()) }
         }
         // For a priority question, a short note can say why a task is waiting ("waiting for client approval").
-        if (t.id in focusIds && t.notes.isNotBlank()) put("notes", t.notes.trim().take(80))
+        if (t.notes.isNotBlank() && (t.id in focusIds || asking && (t.id in exactIds || t.id in chainIds)))
+            put("notes", t.notes.trim().take(120))
         t.repeatRule?.let { rule ->
             put("paused", rule.pauses.any { it.start <= env.today().toString() && (it.end ?: "9999-12-31") >= env.today().toString() })
             put("frequency", rule.frequency)
@@ -427,7 +517,8 @@ internal class AssistantContext(val state: State, val env: Environment, val requ
                         put("time", b.time); put("durationMin", b.durationMin)
                     }
                 }
-                if (selected.any { it.alerts.isNotEmpty() }) putJsonArray("alerts") {
+                // A workload question reads minutes, not reminder settings.
+                if (selected.any { it.alerts.isNotEmpty() } && !(workloadAsked && !alertWords)) putJsonArray("alerts") {
                     for (t in selected) for (a in t.alerts.take(4)) addJsonObject {
                         put("id", a.id); put("taskId", t.id); put("anchor", a.anchor); put("offsetMin", a.offsetMin)
                     }
