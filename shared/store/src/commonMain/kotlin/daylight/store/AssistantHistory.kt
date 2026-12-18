@@ -107,7 +107,7 @@ internal fun Task.historyFacts(zone: TimeZone, today: LocalDate, withMoves: Bool
     if (history.zipWithNext().any { (a, b) -> a.done && !b.done }) put("reopened", true)
     val original = deadlineMoves.firstOrNull()?.from ?: deadline
     put("firstDue", original?.publicDate() ?: JsonNull)
-    original?.let { put("daysSinceOriginalDue", it.localDate(zone).daysUntil(today)) }
+    original?.let { it.localDate(zone).daysUntil(today).takeIf { days -> days >= 0 }?.let { days -> put("daysSinceOriginalDue", days) } }
     val kinds = deadlineMoves.map { it.kind(zone) }
     put("moveCount", deadlineMoves.size)
     put("slipped", deadlineMoves.count { it.isSlip })

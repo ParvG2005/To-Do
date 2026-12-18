@@ -35,6 +35,32 @@ class AssistantInsightsTest {
         assertNull(context("rename Rent claim to Rent reimbursement").tasks().single().jsonObject["notes"])
     }
 
+    @Test fun everydayBlockerWordingFindsThePrerequisite() = scenario {
+        val visa = run(CreateTask("Visa appointment", deadline = Deadline("2026-12-20")))
+        val photos = run(CreateTask("Passport photos", deadline = Deadline("2026-12-17")))
+        run(AddDependency(photos, visa))
+        for (request in listOf("what am i waiting for on the visa appointment", "can i do the visa appointment yet?",
+            "visa appointment ka kya scene hai", "visa appointment kiske wajah se pending hai",
+            "why hasn't visa appointment moved")) {
+            val c = context(request)
+            val byId = c.tasks().associateBy { it.getValue("id").jsonPrimitive.content }
+            assertTrue(photos in byId, request)
+            // The edge and the prerequisite's own state come together.
+            assertEquals("2026-12-17", byId.getValue(photos).getValue("deadline").jsonObject.getValue("date").jsonPrimitive.content, request)
+            assertFalse(byId.getValue(photos).getValue("done").jsonPrimitive.boolean, request)
+            assertTrue(c.getValue("context").jsonObject.getValue("dependencies").jsonArray.any {
+                it.jsonObject.getValue("from").jsonPrimitive.content == photos && it.jsonObject.getValue("to").jsonPrimitive.content == visa
+            }, request)
+            // No note is stated as empty, so it differs from a note left out; a one-off says it does not repeat.
+            assertEquals("", byId.getValue(visa).getValue("notes").jsonPrimitive.content, request)
+            assertEquals(JsonNull, byId.getValue(visa).getValue("repeatRule"), request)
+            assertEquals("none", byId.getValue(visa).getValue("priority").jsonPrimitive.content, request)
+        }
+        // A command still carries none of these stated defaults.
+        val edit = context("rename Visa appointment to Visa interview").tasks().single { it.getValue("id").jsonPrimitive.content == visa }
+        assertNull(edit["notes"]); assertNull(edit["priority"]); assertFalse("repeatRule" in edit)
+    }
+
     @Test fun workloadQuestionsGetMinutesAgainstCapacity() = scenario {
         run(CreateTask("Packing list for Goa"))
         val deck = run(CreateTask("Client deck", block = WorkBlock(date = "2026-12-15", time = "11:00", durationMin = 240)))

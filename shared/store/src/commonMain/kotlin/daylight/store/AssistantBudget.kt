@@ -54,6 +54,13 @@ internal object AssistantBudget {
                 }
             }
         }
+        // Like the fitter, a kept open task keeps its prerequisites, so a blocked task never loses why it is
+        // blocked. A finished task's prerequisites explain nothing.
+        val open = tasks.filter { it["done"]?.jsonPrimitive?.booleanOrNull != true }.mapTo(hashSetOf()) { it.text("id") }
+        do {
+            val size = ids.size
+            for (link in context.rows("dependencies")) if (link.text("to") in ids && link.text("to") in open) ids.add(link.text("from"))
+        } while (ids.size > size)
         if (branchAction.containsMatchIn(query)) {
             // Descendants can be in any order in the ranked retrieval result.
             do {
