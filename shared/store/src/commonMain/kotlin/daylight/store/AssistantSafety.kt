@@ -142,8 +142,11 @@ internal fun AssistantContext.excludedTaskIds(): Set<String> {
     val candidates = state.tasks.values.filter { t ->
         t.deletedAt == null && (t.listId == null || state.lists[t.listId]?.isPrivate == false)
     }
-    val protected = quoted.mapTo(mutableSetOf()) { title ->
-        candidates.single { it.title.equals(title, true) }.id
+    // A quoted phrase that names no task is just quoted text. One that names several tasks is ambiguous,
+    // so nothing may proceed until the user says which.
+    val protected = quoted.mapNotNullTo(mutableSetOf()) { title ->
+        candidates.filter { it.title.equals(title, true) }.also { require(it.size <= 1) { "Ambiguous exception" } }
+            .singleOrNull()?.id
     }
     // Also protect unquoted names, even when the other exceptions were quoted.
     val unquoted = quotedName.replace(tail, " ")

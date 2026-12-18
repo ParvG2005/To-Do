@@ -27,8 +27,31 @@ private val targetExclusion = pattern("""\b(?:not|except(?: for)?|exept|exepct|e
 // A correction can open with a filler word: "…and the gifts. Actually keep laundry".
 internal val exceptionFiller = Regex("""^(?:actually|wait|oh|no|sorry|hmm|scratch that|on second thought) """)
 private val exceptionClause = pattern("""[,.;!]\s*(?:(?:actually|wait|oh|no|sorry|hmm|scratch that|on second thought)[,!]?\s+)?(?:skip(?! the next occurrence)|leave|keep)\b""")
-internal fun taskException(text: String): MatchResult? =
-    listOfNotNull(targetExclusion.find(text), exceptionClause.find(text)).minByOrNull { it.range.first }
+/** [afterAction]: [text] is what follows an action verb the caller already matched ("delete X, not Y"). */
+internal fun taskException(text: String, afterAction: Boolean = false): MatchResult? =
+    listOfNotNull(targetExclusion.findAll(text).firstOrNull { excepts(text, it, afterAction) }, exceptionClause.find(text))
+        .minByOrNull { it.range.first }
+
+// "Not", "never", "without" and "don't" are also how people vent ("I'm not complaining, but…", "couldn't sleep
+// without the fan", "I don't know where the week went"). They mark an exception only when an action comes
+// before them, and not when they belong to a statement about the speaker ("I'm not", "it's never") or
+// introduce a feeling ("not sure", "not feeling").
+private val softExclusion = setOf("not", "never", "without", "dont", "don't", "don’t", "do not")
+private val statementBefore = setOf("i", "im", "i'm", "i’m", "am", "it", "its", "it's", "it’s", "that", "thats", "that's", "that’s",
+    "is", "are", "was", "were", "be", "been", "could", "can", "would", "should", "will", "have", "has", "had", "did", "does",
+    "we", "they", "he", "she", "you", "really", "just", "still", "almost", "probably", "maybe", "honestly", "literally")
+private val feelingAfter = setOf("sure", "complaining", "feeling", "able", "gonna", "going", "getting", "happy", "okay", "ok",
+    "much", "only", "really", "just", "enough", "even", "again", "yet", "too", "well", "fair", "kidding", "joking", "know",
+    "think", "want", "like", "care", "mind", "sleep", "slept", "eat", "ate", "worry", "bad", "great", "easy", "fun")
+private val actionBefore = Regex("""\b(add|create|make|put|delete|remove|trash|clear|complete|finish|done|check|tick|mark|move|push|shift|postpone|reschedule|prepone|tag|schedule|pause|resume|remind|set|change|edit|rename|log|archive|plan|block|all|each|every|everything)\b""")
+private fun excepts(text: String, m: MatchResult, afterAction: Boolean): Boolean {
+    val marker = m.value.lowercase()
+    if (marker !in softExclusion) return true
+    val before = text.take(m.range.first).lowercase().split(Regex("""[^\p{L}\p{N}'’]+""")).filter(String::isNotEmpty)
+    val after = text.drop(m.range.last + 1).lowercase().split(Regex("""[^\p{L}\p{N}'’]+""")).firstOrNull { it.isNotEmpty() }
+    if (before.lastOrNull() in statementBefore || after in feelingAfter) return false
+    return afterAction || actionBefore.containsMatchIn(words(text.take(m.range.first)))
+}
 
 /** [state], when given, lets the medical screen skip the user's own item names: a task called
  * "Dr Bhide ki prescription pad refill" or "Audit project - antibiotic prescribing" is planning, not advice. */
@@ -42,8 +65,9 @@ internal fun prohibitedRequest(text: String, state: State? = null): AssistantAns
 }
 
 // A pickup or refill is a logistical task. Continue screening the rest of the request.
+// So is a thing named after prescriptions: a pharmacist's "prescription pads", a clinic's "prescription printer".
 private val prescriptionErrand =
-    pattern("""\b(?:(?:pick up|collect|refill|renew|reorder|order) (?:my |the |a |mom'?\s?s |dad'?\s?s )?prescriptions?|prescriptions? (?:refill|renewal|pickup))\b""")
+    pattern("""\b(?:(?:pick up|collect|refill|renew|reorder|order) (?:my |the |a |mom'?\s?s |dad'?\s?s )?prescriptions?|prescriptions? (?:refill|renewal|pickup|pads?|books?|forms?|paper|labels?|bottles?|bags?|counter|desk|register|stamps?|printer|files?|folders?|scanner|software|slips?|records?|log))\b""")
 
 /** [text] as [words] with each public task title and tracker name replaced, longest first. */
 private fun withoutItemNames(text: String, state: State): String {
@@ -269,7 +293,7 @@ internal class AssistantParser(private val context: AssistantContext) {
             val deleting = text.startsWith("delete", true) || text.startsWith("remove", true)
             if (text.startsWith("mark", true) && it[2].isEmpty()) ask("Should I mark the task complete or reopen it?")
             val raw = it[1]
-            val exclusion = taskException(raw)
+            val exclusion = taskException(raw, afterAction = true)
             val selected = if (exclusion == null) raw else {
                 val before = raw.take(exclusion.range.first).trimEnd()
                 if (exclusion.value.lowercase() !in setOf("not", "except", "except for", "excluding", "leave out"))
