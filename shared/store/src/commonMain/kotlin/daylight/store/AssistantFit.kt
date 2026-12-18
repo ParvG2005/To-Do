@@ -17,6 +17,18 @@ internal object AssistantFit {
 
     private fun JsonObject.text(key: String) = get(key)?.jsonPrimitive?.contentOrNull.orEmpty()
 
+    /** Stated defaults go first (a neutral priority, no repeat rule, an empty note), then the move list and
+     * creation time; the counts, first goal and completion stay to the last level. */
+    private fun slim(task: JsonObject, n: Int): JsonObject = JsonObject(task.filter { (key, value) ->
+        when (key) {
+            "priority" -> value.jsonPrimitive.content != "none"
+            "repeatRule" -> value !is JsonNull
+            "notes" -> value.jsonPrimitive.content.isNotEmpty()
+            "deadlineMoves", "createdAt", "daysSinceOriginalDue" -> n < 2
+            else -> true
+        }
+    })
+
     fun fit(input: String, request: String, level: Int): String {
         if (level <= 0 || input == "{}") return input
         val root = codec.parseToJsonElement(input).jsonObject
@@ -45,7 +57,7 @@ internal object AssistantFit {
             for ((key, value) in context) {
                 val array = value as? JsonArray
                 val out: JsonElement = when (key) {
-                    "tasks" -> JsonArray(kept)
+                    "tasks" -> JsonArray(kept.map { slim(it, n) })
                     "alerts", "blocks", "occurrences" -> JsonArray(rows(key).filter { it.text("taskId") in ids })
                     "dependencies" -> JsonArray(rows(key).filter { it.text("from") in ids && it.text("to") in ids })
                     "entries" -> JsonArray(rows(key).take(keepEntries[n]))
@@ -75,7 +87,14 @@ internal object AssistantFit {
                     })) else if (key == "workload" && n >= 2) put(key, value.jsonObject.let { w ->
                         // Today and the next two days answer "how packed"; the named items go first.
                         JsonObject(w - "today" + ("days" to JsonArray(w.getValue("days").jsonArray.take(if (n >= MAX_LEVEL) 1 else 3))))
-                    }) else if (key == "week" && n >= 2)
+                    }) else if (key == "review" && n >= 2) put(key, JsonObject(value.jsonObject.mapValues { (_, period) ->
+                        JsonObject(period.jsonObject.filterKeys { !it.endsWith("Ids") }) // Counts stay; the id lists go.
+                    })) else if (key == "occurrenceHistory") put(key, JsonArray(value.jsonArray.filter {
+                        it.jsonObject.text("taskId") in ids // Like recurrence, it follows the tasks kept.
+                    }.map { if (n >= 2) JsonObject(it.jsonObject - "occurrences") else it }))
+                    // A period review answers the week question too, so at the last level the weekly summary goes.
+                    else if (key == "week" && n >= MAX_LEVEL && "review" in observations) Unit
+                    else if (key == "week" && n >= 2)
                         put(key, JsonObject(value.jsonObject - "months" - (if (n >= MAX_LEVEL) "lastWeek" else "")))
                     else put(key, value)
                 }

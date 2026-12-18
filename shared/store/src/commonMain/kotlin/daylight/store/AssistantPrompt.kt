@@ -121,6 +121,8 @@ internal fun AssistantContext.project(raw: String): String {
     review()?.let { observations["week"] = it }
     trackerHistory()?.let { observations["trackerHistory"] = it }
     workload()?.let { observations["workload"] = it }
+    periodSummary()?.let { observations["review"] = it }
+    occurrenceSummary()?.let { observations["occurrenceHistory"] = it }
     // Mention deleted trackers only for an explicit deletion by name. They
     // remain outside the set of writable tracker targets.
     if (Regex("""\b(delete|remove|trash|discard)\b""").containsMatchIn(query)) {

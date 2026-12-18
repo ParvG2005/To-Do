@@ -89,9 +89,12 @@ internal class AssistantContext(val state: State, val env: Environment, val requ
     }
     // "Rent claim's stuck, what can I do" names the blocked task, not what blocks it. Bring in its
     // prerequisites (two levels up) and what it holds up, so the model can see the actual blocker.
-    private val stuckAsked = Regex("""\b(stuck|blocked|blocking|blockers?|waiting|wait on|held up|holding( up)?|hold up|prerequisites?|depends?( on)?|dependenc(y|ies)|why can t|why cant|what can i|atk\w*|ruk\w*|on me)\b""")
+    private val stuckAsked = Regex("""\b(stuck|blocked|blocking|blockers?|waiting|wait on|waiting (for|on)|held up|holding( up)?|hold up|prerequisites?|depends?( on)?|dependenc(y|ies)|why can t|why cant|what can i|can i (do|start) (this|it|that)( yet)?|yet|hasn t moved|hasnt moved|not moving|kya scene|scene kya|kiske wajah|kis wajah|kiski wajah|pending kyu\w*|kab hoga|atk\w*|ruk\w*|on me)\b""")
         .containsMatchIn(query)
-    private val chain: List<Task> = if (!stuckAsked) emptyList() else {
+    private val questionWords = Regex("""^(what|why|how|which|when|where|who|is|are|can|could|should|do|does|did|was|were|have|has|kya|kyu|kyun|kaise|kab|kitna|kitne|kitni|maine)\b""")
+    // Any question about a named open task brings its open prerequisites, without "blocker" being said.
+    private val chain: List<Task> = if (!stuckAsked && !('?' in request || questionWords.containsMatchIn(query)) ||
+        !stuckAsked && exact.none { !it.done }) emptyList() else {
         val seeds = exact.ifEmpty { direct.take(3) }.mapTo(hashSetOf()) { it.id }
         val ids = linkedSetOf<String>()
         var frontier: Set<String> = seeds
@@ -105,8 +108,8 @@ internal class AssistantContext(val state: State, val env: Environment, val requ
     private val chainIds = chain.mapTo(hashSetOf()) { it.id }
     private val exactIds = exact.mapTo(hashSetOf()) { it.id }
     // A question about a named task ("why is X stuck", "kya hua X ka") can turn on its note.
-    private val asking = stuckAsked || '?' in request ||
-        Regex("""^(what|why|how|which|when|where|who|is|are|can|could|should|do|does|did|kya|kyu|kyun|kaise|kab|kitna|kitne)\b""").containsMatchIn(query)
+    private val asking = stuckAsked || '?' in request || questionWords.containsMatchIn(query) ||
+        Regex("""\b(kya|kyu|kyun|kaise|kitni baar|hua tha|ho gaya tha|tell me|show me)\b""").containsMatchIn(query)
     private val related = pool.filter { t ->
         namedLists.any { it.id == t.listId } || t.parentId != null && direct.any { it.id == t.parentId } ||
             direct.any { it.parentId == t.id }
@@ -326,15 +329,79 @@ internal class AssistantContext(val state: State, val env: Environment, val requ
         }
     }
     // Priority order beats date order: in "what's overdue and what should I do first", the ranked list leads.
+    // "Did I finish that on time", "maine kitni baar postpone kiya", "what did I keep pushing last week": a question
+    // about what happened. Tasks that moved, finished or were made in the named period come in (6 at most), most
+    // slipped first, so a finished task is found even when today's list no longer shows it.
+    private val taskHistoryWords = Regex("""\b(push\w*|mov(e|ed|ing)|postpon\w*|delay\w*|slip\w*|avoid\w*|late|on time|time pe|time par|early|earlier|forward|finish\w*|finally|got done|get done|done|complete\w*|drop\w*|sacrific\w*|kept|keep|again|kitni baar|how many times|hua|ho gaya|kiya|productive)\b""")
+    // "What's due this week" and "anything overdue" look ahead; only a past marker turns such a lookup into history.
+    private val lookAhead = Regex("""\b(due|left|bacha|baaki|upcoming|coming up|next|overdue|aane wala)\b""")
+    private val pastMarker = Regex("""\b(did|was|were|had|have i|kiya|kiye|hua|hue|tha|thi|the|last|pichle|pichhle|yesterday|ago|so far|ab tak|\w+ed)\b""")
+    private val historyIntent by lazy {
+        (asking && taskHistoryWords.containsMatchIn(query) || reviewing.containsMatchIn(query)) &&
+            (!lookAhead.containsMatchIn(query) || pastMarker.containsMatchIn(query))
+    }
+    private val moveDetail by lazy {
+        Regex("""\b(how many times|kitni baar|which|when|kab|why|again|forward|earlier|bring|brought|pull\w*|move history|moves)\b""").containsMatchIn(query)
+    }
+    private val comparing by lazy { Regex("""\b(more|less|better|worse|than|compared?|vs|versus|improv\w*|pehle se)\b""").containsMatchIn(query) }
+    private val firstWeekday by lazy { state.preferences.firstWeekday.takeIf { it > 0 } ?: env.systemFirstWeekday() }
+    val period: Period? by lazy {
+        if (!historyIntent && !historyAsked.containsMatchIn(query) && !occurrenceRequested) null
+        else requestedPeriod(query, env.today(), firstWeekday, past = historyIntent)
+    }
+    private val oneOffPublic by lazy { pool.filter { it.deletedAt == null && it.repeatRule == null } }
+    private val historyTasks: List<Task> by lazy {
+        // A priority question ("what have I been avoiding") is answered by the focus ranking unless it names a period.
+        if (!historyIntent || focus.isNotEmpty() && period == null) return@lazy emptyList()
+        val zone = env.zone()
+        val window = period ?: Period(env.today().shift(-14), env.today(), false)
+        val start = window.from.atStartOfDayIn(zone).toEpochMilliseconds()
+        val range = start until window.to.shift(1).atStartOfDayIn(zone).toEpochMilliseconds()
+        fun active(t: Task) = t.completedAt?.let { it in range } == true || t.createdAt in range ||
+            t.deadlineMoves.any { it.at in range } || t.deadline?.let { it.localDate(zone) in window.from..window.to } == true
+        val dropping = Regex("""\b(drop\w*|clear\w*|remove\w*|gave up|chhod\w*)\b""").containsMatchIn(query)
+        oneOffPublic.filter(::active).sortedWith(compareByDescending<Task> { t -> t.deadlineMoves.count { it.at in range && it.isSlip } }
+            .thenByDescending { t -> dropping && t.deadline == null && t.deadlineMoves.isNotEmpty() }
+            .thenByDescending { maxOf(it.completedAt ?: 0, it.deadlineMoves.lastOrNull()?.at ?: 0, it.createdAt) })
+            .take(6)
+    }
+    private val historyIds by lazy { historyTasks.mapTo(hashSetOf()) { it.id } }
+    /** Counts for the period a history question names, and the one before it when the question compares. */
+    fun periodSummary(): JsonObject? {
+        val p = period ?: return null
+        if (!historyIntent) return null
+        val which = Regex("""\b(which|what|list|konse|kaunse|kya kya)\b""").containsMatchIn(query)
+        val zone = env.zone()
+        val now = env.now().toEpochMilliseconds()
+        fun shown(review: JsonObject) = JsonObject(review.mapValues { (key, value) ->
+            if (!key.endsWith("Ids")) value else JsonArray(value.jsonArray.filter { it.jsonPrimitive.content in tasks })
+        }.filterValues { it !is JsonArray || it.isNotEmpty() })
+        return buildJsonObject {
+            put("period", shown(periodReview(oneOffPublic, p, zone, now, which)))
+            if (comparing) put("previous", periodReview(oneOffPublic, p.previous(), zone, now, false))
+        }
+    }
+    /** What happened to the named repeating tasks' occurrences in the named period ("how many classes did I skip"). */
+    fun occurrenceSummary(): JsonArray? {
+        val p = period ?: return null
+        if (!historyIntent && !occurrenceRequested && !historyAsked.containsMatchIn(query)) return null
+        val today = env.today()
+        // Only series the request names or matches; a loose word match is not a question about its history.
+        val series = (exact + direct).distinctBy { it.id }.filter { it.repeatRule != null && it.deletedAt == null }.take(3)
+        if (series.isEmpty() || p.from > today) return null
+        return buildJsonArray {
+            for (t in series) add(occurrenceHistory(t, recurring.between(t, p.from, p.to), env.zone(), env.now(), today, p.days <= 14))
+        }
+    }
     private val workloadTasks by lazy {
         if (!workloadAsked) emptyList() else state.planner(env).plan(env.today(), env.today(), null, null, false).days.first().events
             .filter { !it.locked && !it.done }.sortedByDescending { it.minutes }.mapNotNull { e -> pool.firstOrNull { it.id == e.taskId } }
             .distinctBy { it.id }.take(5)
     }
     private val loose = if (workloadAsked) exact else direct
-    private val kept = (exact + chain + exactItems + workloadTasks + focus + dated + alternatives + loose + related).distinctBy { it.id }
+    private val kept = (exact + chain + exactItems + workloadTasks + focus + historyTasks + dated + alternatives + loose + related).distinctBy { it.id }
         .take(MAX_MATCHES).mapTo(hashSetOf()) { it.id }
-    private val selected = (exact + chain + workloadTasks + focus + dated + alternatives + loose + related + exactItems).distinctBy { it.id }
+    private val selected = (exact + chain + workloadTasks + focus + historyTasks + dated + alternatives + loose + related + exactItems).distinctBy { it.id }
         .filter { it.id in kept }
     val tasks = selected.associateBy { it.id }
     val lists = (namedLists + publicLists.filter { l -> selected.any { it.listId == l.id } } + listOrder)
@@ -427,21 +494,29 @@ internal class AssistantContext(val state: State, val env: Environment, val requ
         if (t.parentId in tasks) put("parentId", t.parentId)
         put("done", task.done); put("deadline", task.deadline?.publicDate() ?: JsonNull)
         if (t.trashRoot) put("deleted", true)
-        if (t.priority != "none") put("priority", t.priority)
+        // A question compares tasks, so a neutral priority is stated rather than left out.
+        if (t.priority != "none" || asking) put("priority", t.priority)
         if (t.tags.isNotEmpty()) put("tags", codec.encodeToJsonElement(t.tags))
         if (ordering && t.deletedAt == null) {
             val siblings = groups.getValue(t.listId to t.parentId).sortedBy { it.order }
             put("rank", siblings.indexOf(t)); put("siblingCount", siblings.size)
         }
         if (t.readyToStart) put("readyToStart", true)
-        // How often an open task's deadline was pushed later or dropped, and the first goal it was set for.
-        if (!task.done && t.slips.isNotEmpty()) {
+        // A history question gets the task's full record, zeros included; otherwise just how often an open
+        // task's deadline was pushed later or dropped, and the first goal it was set for.
+        if (historyIntent && t.repeatRule == null) {
+            for ((k, v) in t.historyFacts(env.zone(), env.today(), moveDetail || t.id in exactIds)) put(k, v)
+        } else if (!task.done && t.slips.isNotEmpty()) {
             put("slipped", t.slips.size)
             t.deadlineMoves.first().from?.let { put("firstDue", it.publicDate()) }
         }
         // For a priority question, a short note can say why a task is waiting ("waiting for client approval").
-        if (t.notes.isNotBlank() && (t.id in focusIds || asking && (t.id in exactIds || t.id in chainIds)))
+        // A named or blocking task's note is shown even when empty, so "no note" differs from "not shown".
+        if (asking && (t.id in exactIds || t.id in chainIds)) put("notes", t.notes.trim().take(120))
+        else if (t.notes.isNotBlank() && (t.id in focusIds || asking && t.id in historyIds && t.slips.isNotEmpty()))
             put("notes", t.notes.trim().take(120))
+        // "Will it show up again tomorrow?" needs to know a one-off from a series.
+        if (asking && t.repeatRule == null) put("repeatRule", JsonNull)
         t.repeatRule?.let { rule ->
             put("paused", rule.pauses.any { it.start <= env.today().toString() && (it.end ?: "9999-12-31") >= env.today().toString() })
             put("frequency", rule.frequency)
