@@ -14,7 +14,8 @@ val localProperties = Properties().apply {
 // Daylight Local (variant B) runs the Flash model on the phone with llama.cpp. Both inputs live outside the repo and
 // are named in local.properties (git-ignored), never committed:
 //   daylight.llamaAndroid=/path/to/native-llama/out/android   (prebuilt b13385: jniLibs/<abi>/*.so and include/)
-//   daylight.localModel=/path/to/flash-q8_0-4993.gguf          (bundled into release builds only)
+//   daylight.localModel=/path/to/flash-q8_0-4993.gguf          (release builds pin its size and SHA-256; the file
+//                                                               itself is shared with testers apart from the APK)
 fun localPath(key: String, what: String): File {
     val value = localProperties.getProperty(key)?.trim()?.takeIf { it.isNotEmpty() }
         ?: throw GradleException("Daylight Local needs $key in local.properties: $what")
@@ -24,53 +25,14 @@ val llamaAndroid: File = localPath("daylight.llamaAndroid", "the prebuilt llama.
 if (!llamaAndroid.resolve("include/llama.h").isFile || !llamaAndroid.resolve("jniLibs/arm64-v8a/libllama.so").isFile)
     throw GradleException("daylight.llamaAndroid ($llamaAndroid) must contain include/llama.h and jniLibs/arm64-v8a/libllama.so")
 
-/**
- * Splits the model into uncompressed asset parts of at most [partSize] bytes (one asset can't exceed 2 GiB, and
- * the model is larger) and writes model/flash.manifest with each part, the total size and the SHA-256 the app
- * checks after joining them on the phone.
- */
-abstract class SplitModel : DefaultTask() {
-    @get:InputFile @get:PathSensitive(PathSensitivity.NONE) abstract val model: RegularFileProperty
-    @get:Input abstract val partSize: Property<Long>
-    @get:OutputDirectory abstract val outputDir: DirectoryProperty
-
-    @TaskAction fun split() {
-        val source = model.get().asFile
-        val out = outputDir.get().asFile.resolve("model")
-        outputDir.get().asFile.deleteRecursively()
-        out.mkdirs()
-        val digest = MessageDigest.getInstance("SHA-256")
-        val parts = mutableListOf<String>()
+/** SHA-256 of [file], hex. Release builds pin it so the app can tell the tester they picked the right model file. */
+fun sha256(file: File): String {
+    val digest = MessageDigest.getInstance("SHA-256")
+    file.inputStream().buffered(8 shl 20).use { input ->
         val buffer = ByteArray(8 shl 20)
-        source.inputStream().buffered(buffer.size).use { input ->
-            var index = 0
-            var eof = false
-            while (!eof) {
-                val name = "model/flash-%02d.ggufpart".format(index)
-                var written = 0L
-                out.resolve(name.substringAfter('/')).outputStream().use { part ->
-                    while (written < partSize.get()) {
-                        val n = input.read(buffer, 0, minOf(buffer.size.toLong(), partSize.get() - written).toInt())
-                        if (n < 0) { eof = true; break }
-                        part.write(buffer, 0, n)
-                        digest.update(buffer, 0, n)
-                        written += n
-                    }
-                }
-                if (written == 0L) out.resolve(name.substringAfter('/')).delete()
-                else { parts += "$name:$written"; index++ }
-            }
-        }
-        val sha = digest.digest().joinToString("") { "%02x".format(it) }
-        out.resolve("flash.manifest").writeText(buildString {
-            appendLine("name=${source.name}")
-            appendLine("size=${source.length()}")
-            appendLine("sha256=$sha")
-            appendLine("parts=${parts.size}")
-            parts.forEachIndexed { i, part -> appendLine("part.$i=$part") }
-        })
-        logger.lifecycle("Model ${source.name}: ${source.length()} bytes in ${parts.size} parts, sha256 $sha")
+        while (true) { val n = input.read(buffer); if (n < 0) break; digest.update(buffer, 0, n) }
     }
+    return digest.digest().joinToString("") { "%02x".format(it) }
 }
 
 android {
@@ -86,6 +48,11 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Testers get the assistant without the Pro demo: it is what this build is for.
         buildConfigField("boolean", "ASSISTANT_FOR_TESTERS", "true")
+        // The model testers choose in the app. Empty in debug builds (any GGUF is accepted there); release builds fill
+        // these from daylight.localModel below.
+        buildConfigField("String", "MODEL_NAME", "\"\"")
+        buildConfigField("long", "MODEL_SIZE", "0L")
+        buildConfigField("String", "MODEL_SHA256", "\"\"")
         ndk { abiFilters += "arm64-v8a" }
         externalNativeBuild {
             cmake {
@@ -102,8 +69,6 @@ android {
     }
     // The prebuilt llama.cpp libraries are packed from outside the repo.
     sourceSets["main"].jniLibs.directories += llamaAndroid.resolve("jniLibs").absolutePath
-    // Model parts are stored, not deflated: the phone joins them with a plain read.
-    androidResources { noCompress += "ggufpart" }
     signingConfigs {
         val filePath = providers.environmentVariable("DAYLIGHT_KEYSTORE").orNull
         if (!filePath.isNullOrBlank()) create("upload") {
@@ -140,14 +105,15 @@ android {
     }
 }
 
-// Release builds carry the model; debug builds stay small (a model can be pushed for development, see LocalFlash).
+// The model is not in the APK (it would make it 2.2 GB and every update need that much free space again). Testers get
+// the GGUF as a separate file and choose it in the assistant; release builds pin its name, size and SHA-256.
 androidComponents {
     onVariants(selector().withBuildType("release")) { variant ->
-        val split = tasks.register<SplitModel>("split${variant.name.replaceFirstChar { it.uppercase() }}Model") {
-            model.fileProvider(provider { localPath("daylight.localModel", "the Flash GGUF bundled into release builds") })
-            partSize.set(1L shl 29)  // 512 MiB, well under the 2 GiB asset limit
-        }
-        variant.sources.assets?.addGeneratedSourceDirectory(split, SplitModel::outputDir)
+        val model = provider { localPath("daylight.localModel", "the Flash GGUF testers are given with release builds") }
+        val fields = variant.buildConfigFields ?: return@onVariants
+        fields.put("MODEL_NAME", model.map { com.android.build.api.variant.BuildConfigField("String", "\"${it.name}\"", null) })
+        fields.put("MODEL_SIZE", model.map { com.android.build.api.variant.BuildConfigField("long", "${it.length()}L", null) })
+        fields.put("MODEL_SHA256", model.map { com.android.build.api.variant.BuildConfigField("String", "\"${sha256(it)}\"", null) })
     }
 }
 

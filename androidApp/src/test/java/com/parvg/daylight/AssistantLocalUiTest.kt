@@ -87,9 +87,10 @@ class AssistantLocalUiTest {
             assertEquals(AssistantTier.FLASH, model.store.assistantTier)
             assertEquals(AssistantModel.SMALL.requestLimit, model.assistant.limit)
         }
-        // A unit-test build bundles no model: the window says so instead of a setup bar.
-        assertEquals(LocalFlash.Setup.NotBundled, model.assistant.flash.setup.value)
+        // No model file has been added: the window asks for it and offers the file picker.
+        assertEquals(LocalFlash.Setup.NeedsFile, model.assistant.flash.setup.value)
         ui.onNodeWithTag("assistant-flash-status").assertIsDisplayed()
+        ui.onNodeWithTag("assistant-flash-choose").assertIsDisplayed()
     }
 
     @Test fun requestsGoStraightToTheLocalModelWithNoPrivacyNotice() {

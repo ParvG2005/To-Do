@@ -228,6 +228,10 @@ internal class AssistantSession(private val model: Planner) {
     }
     val setup by session.flash.setup.collectAsState()
     val load by session.flash.load.collectAsState()
+    val added by session.flash.added.collectAsState()
+    // The model is a separate file the tester was given: they choose it once here, from Downloads or Drive.
+    val pick = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri -> uri?.let(session.flash::importFrom) }
     ModalBottomSheet(onDismissRequest = model::dismiss, sheetState = state, sheetMaxWidth = 600.dp,
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
         containerColor = colors.surface, contentColor = colors.onSurface, scrimColor = colors.background.copy(alpha = .76f),
@@ -255,7 +259,8 @@ internal class AssistantSession(private val model: Planner) {
                 Text("Assistant", Modifier.weight(1f).semantics { heading() }, style = type.headlineSmall)
                 Action(Icons.Rounded.Close, "Close Assistant", model::dismiss)
             }
-            FlashStatus(setup, load, session.busy, session.flash::startSetup, Modifier.padding(bottom = 4.dp))
+            // While changes are shown for review, the "add the model" prompt waits: it would push them out of view.
+            FlashStatus(setup, load, added, session.busy, preview == null, { pick.launch(arrayOf("*/*")) }, Modifier.padding(bottom = 4.dp))
             Column(Modifier.weight(1f, fill = false).verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (preview == null && !session.busy) {
                     Text("What can I help you plan?", style = type.headlineMedium, modifier = Modifier.padding(top = 16.dp))
@@ -367,8 +372,8 @@ internal class AssistantSession(private val model: Planner) {
 
 /** Which model answers, and where it is: always Flash, on this phone. Below it, setup or loading when either is
  * under way, and a retry when setup could not finish. */
-@Composable private fun FlashStatus(setup: LocalFlash.Setup, load: LocalFlash.Load, busy: Boolean, retry: () -> Unit,
-                                    modifier: Modifier = Modifier) {
+@Composable private fun FlashStatus(setup: LocalFlash.Setup, load: LocalFlash.Load, added: Boolean, busy: Boolean,
+                                    prompt: Boolean, choose: () -> Unit, modifier: Modifier = Modifier) {
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(Modifier.testTag("assistant-model").semantics(mergeDescendants = true) {},
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -377,32 +382,37 @@ internal class AssistantSession(private val model: Planner) {
         }
         val line: String?
         var progress: Float? = null
-        var canRetry = false
+        var canChoose = false
         when (setup) {
-            is LocalFlash.Setup.Waiting -> { line = "Setting up Flash…"; progress = 0f }
-            is LocalFlash.Setup.Copying -> { line = "Setting up Flash… ${(setup.fraction * 100).toInt()}%"; progress = setup.fraction }
-            is LocalFlash.Setup.Checking -> { line = "Setting up Flash… ${(setup.fraction * 100).toInt()}%"; progress = setup.fraction }
-            is LocalFlash.Setup.NoSpace -> {
-                line = "Flash needs ${gigabytes(setup.neededBytes)} free to set up. Free up space and try again. " +
-                    "Until then, simple answers only."
-                canRetry = true
+            LocalFlash.Setup.NeedsFile -> {
+                line = "Flash is off. Add the model file you were sent."
+                canChoose = true
             }
-            is LocalFlash.Setup.Failed -> { line = setup.message + " Until then, simple answers only."; canRetry = true }
-            LocalFlash.Setup.NotBundled -> line = "This build has no on-device model. Simple answers only."
+            is LocalFlash.Setup.Copying -> { line = "Adding Flash… ${(setup.fraction * 100).toInt()}%"; progress = setup.fraction }
+            is LocalFlash.Setup.NoSpace -> {
+                line = "Flash needs ${gigabytes(setup.neededBytes)} free and this phone has ${gigabytes(setup.freeBytes)}. " +
+                    "Free up space, then choose the file again. Until then, simple answers only."
+                canChoose = true
+            }
+            is LocalFlash.Setup.Failed -> { line = setup.message + " Until then, simple answers only."; canChoose = true }
             LocalFlash.Setup.Ready -> line = when (load) {
                 LocalFlash.Load.LOADING -> if (busy) null else "Loading Flash…"
                 LocalFlash.Load.FAILED -> "Flash couldn’t load. Simple answers until it can."
-                else -> null
+                // The app keeps its own copy, so the one the tester downloaded is no longer needed.
+                else -> if (added) "Flash is ready. You can delete the downloaded model file to free space." else null
             }
         }
-        if (line != null) {
-            Text(line, Modifier.testTag("assistant-flash-status").semantics { liveRegion = LiveRegionMode.Polite },
-                style = type.bodySmall, color = colors.secondary)
+        if (line != null && (prompt || !canChoose)) {
+            // The button sits beside the line, not under it, so a missing model doesn't push the conversation down.
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(line, Modifier.weight(1f).testTag("assistant-flash-status").semantics { liveRegion = LiveRegionMode.Polite },
+                    style = type.bodySmall, color = colors.secondary)
+                if (canChoose) TextButton(choose, Modifier.heightIn(min = 48.dp).testTag("assistant-flash-choose")) { Text("Choose file") }
+            }
             when {
                 progress != null -> LinearProgressIndicator({ progress }, Modifier.fillMaxWidth())
                 setup == LocalFlash.Setup.Ready && load == LocalFlash.Load.LOADING -> LinearProgressIndicator(Modifier.fillMaxWidth())
             }
-            if (canRetry) TextButton(retry, Modifier.heightIn(min = 48.dp).testTag("assistant-flash-retry")) { Text("Try again") }
         }
     }
 }
