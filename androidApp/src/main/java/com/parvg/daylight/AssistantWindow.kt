@@ -35,8 +35,10 @@ import kotlinx.serialization.json.*
 internal data class ChangeCard(
     val title: String, val meta: String, val glyph: String, val destructive: Boolean, val items: List<String>
 )
+internal data class Destination(val screen: String, val id: String, val period: String, val date: String)
 internal data class Proposal(
-    val raw: String, val request: String, val outcome: String, val message: String, val cards: List<ChangeCard>
+    val raw: String, val request: String, val outcome: String, val message: String, val cards: List<ChangeCard>,
+    val destination: Destination? = null
 ) {
     val destructive get() = cards.any { it.destructive }
     val deletionCount get() = cards.singleOrNull()?.takeIf {
@@ -59,9 +61,12 @@ internal fun proposal(raw: String): Proposal {
             card["destructive"]?.jsonPrimitive?.booleanOrNull == true,
             card["items"]?.jsonArray.orEmpty().map { it.jsonPrimitive.content })
     }
-    require(outcome in setOf("propose", "clarify", "refuse", "unchanged"))
+    val destination = (data["destination"] as? JsonObject)?.let {
+        Destination(it.text("screen"), it.text("id"), it.text("period"), it.text("date"))
+    }?.takeIf { it.screen.isNotBlank() }
+    require(outcome in setOf("propose", "clarify", "refuse", "unchanged", "answer", "navigate"))
     require(if (outcome == "propose") cards.isNotEmpty() && data.text("token").isNotBlank() else cards.isEmpty())
-    return Proposal(raw, data.text("request"), outcome, data.text("message"), cards)
+    return Proposal(raw, data.text("request"), outcome, data.text("message"), cards, destination)
 }
 
 /** Kept only in the activity ViewModel. Never serialize requests, recognition text or preview tokens to disk. */
@@ -106,8 +111,15 @@ internal class AssistantSession(private val model: Planner) {
             try {
                 val proposal = withContext(Dispatchers.Default) { proposal(create()) }
                 if (model.pro.assistantEnabled && model.modal == "assistant") {
-                    pending = proposal
-                    input = ""
+                    val target = proposal.destination
+                    if (proposal.outcome == "navigate" && target != null) {
+                        input = ""
+                        model.dismiss()
+                        model.openDestination(target.screen, target.id, target.period, target.date)
+                    } else {
+                        pending = proposal
+                        input = ""
+                    }
                 }
             } catch (cancel: CancellationException) {
                 throw cancel
@@ -132,6 +144,7 @@ internal class AssistantSession(private val model: Planner) {
             return
         }
         model.dismiss()
+        current.destination?.let { model.openDestination(it.screen, it.id, it.period, it.date) }
         model.refresh()
         DaylightAlerts.refresh(model.app)
         SurfaceServices.afterCommit(model.app)

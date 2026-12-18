@@ -19,9 +19,14 @@ struct AssistantProposal: Decodable {
             }
         }
     }
+    /// A screen to open: at once for a `navigate` reply, after the changes apply for a `propose` one.
+    struct Destination: Decodable, Equatable {
+        let screen, id, period, date: String
+    }
     let outcome, message, request: String
     let requiresConfirmation: Bool
     let cards: [Card]
+    let destination: Destination?
     var canApply: Bool { outcome == "propose" && !cards.isEmpty }
     var needsReview: Bool { requiresConfirmation || cards.contains(where: \.destructive) }
     private var deletedTaskCards: [Card] {
@@ -290,7 +295,13 @@ private struct AssistantWindow: View {
                 HStack(spacing: 16) {
                     Spacer(minLength: 0)
                     Button("Cancel", action: close).foregroundStyle(Color.muted).frame(minHeight: 44)
-                    Button { if session.confirm(model: model) { close() } } label: {
+                    Button {
+                        let destination = proposal.destination
+                        if session.confirm(model: model) {
+                            close()
+                            if let destination { model.open(destination) }
+                        }
+                    } label: {
                         Text(proposal.actionLabel).padding(.horizontal, 20).frame(minHeight: 44)
                             .foregroundStyle(proposal.needsReview ? Color.paper : .white)
                             .background(proposal.needsReview ? Color.ink : Color.action, in: Capsule())
@@ -406,6 +417,16 @@ private struct AssistantWindow: View {
         focused = false
         input = ""
         session.ask(text, model: model)
+        openIfNavigating()
+    }
+
+    /// A reply that only navigates needs no review: close the sheet and open the screen.
+    /// The sheet closes itself on a tab or page change, but not when the screen is already showing.
+    private func openIfNavigating() {
+        guard let proposal = session.proposal, proposal.outcome == "navigate", let destination = proposal.destination else { return }
+        session.reset()
+        close()
+        model.open(destination)
     }
 }
 

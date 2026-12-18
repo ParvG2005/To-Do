@@ -12,12 +12,14 @@ import kotlin.uuid.Uuid
 
 @Serializable internal data class AssistantPreview(
     val request: String, val outcome: String, val message: String = "",
-    val requiresConfirmation: Boolean = false, val cards: List<AssistantCard> = emptyList(), val token: String = ""
+    val requiresConfirmation: Boolean = false, val cards: List<AssistantCard> = emptyList(), val token: String = "",
+    val destination: AssistantDestination? = null
 )
 
 private data class PendingAssistant(
     val request: String, val calls: Map<Int, AssistantCall>, val version: Int, val confirmation: Boolean,
-    val encoded: String, val revision: List<Pair<Long, Long>>, val expires: Long, val zone: String
+    val encoded: String, val revision: List<Pair<Long, Long>>, val expires: Long, val zone: String,
+    val destination: AssistantDestination?
 )
 
 private data class StagedAssistant(
@@ -152,18 +154,20 @@ internal class AssistantSession(private val store: DaylightStore) {
     @OptIn(ExperimentalUuidApi::class)
     private fun stage(
         scope: AssistantContext, before: Map<String, String>, calls: Map<Int, AssistantCall>,
-        version: Int, confirmation: Boolean, dropping: Boolean = false
+        version: Int, confirmation: Boolean, dropping: Boolean = false, destination: AssistantDestination? = null
     ): String {
         val history = operations()
         val staged = simulate(scope, before, calls, history, version, confirmation, dropping)
         val cards = staged.cards.values.toList()
         if (cards.isEmpty() || staged.after == before) return codec.encodeToString(
-            AssistantPreview(scope.request, "unchanged", if (dropping) "No changes selected." else "There’s nothing to change."))
+            // Nothing to change, but the screen asked for can still open.
+            if (destination != null && !dropping) AssistantPreview(scope.request, "navigate", destination = destination)
+            else AssistantPreview(scope.request, "unchanged", if (dropping) "No changes selected." else "There’s nothing to change."))
         val preview = AssistantPreview(scope.request, "propose", requiresConfirmation = cards.any { it.destructive },
-            cards = cards, token = Uuid.random().toString())
+            cards = cards, token = Uuid.random().toString(), destination = destination)
         val encoded = codec.encodeToString(preview)
         pending.value = PendingAssistant(scope.request, calls.filterKeys { it in staged.cards }, version, confirmation,
-            encoded, history.revision(), now() + 5 * 60_000L, env.zone().id)
+            encoded, history.revision(), now() + 5 * 60_000L, env.zone().id, destination)
         return encoded
     }
 
@@ -189,13 +193,25 @@ internal class AssistantSession(private val store: DaylightStore) {
                 }
                 if (answer.outcome == "propose") {
                     require(!medicalRecommendation.containsMatchIn(request))
-                    require(answer.message.isEmpty() && answer.commands.size in 1..16)
-                    stage(scope, rows, answer.commands.withIndex().associate { it.index + 1 to it.value }, version,
-                        answer.requiresConfirmation)
+                    require(answer.message.isEmpty() && answer.commands.size in 1..17)
+                    // At most one navigate, and only last: the screen opens once the changes before it are done.
+                    val last = answer.commands.last()
+                    require(answer.commands.dropLast(1).none { it.tool == AssistantNavigation.TOOL })
+                    val destination = if (last.tool != AssistantNavigation.TOOL) null else {
+                        requirePromptTargets(publicInput(scope, operations()), listOf(last))
+                        AssistantNavigation.destination(last, scope)
+                    }
+                    val changes = if (destination == null) answer.commands else answer.commands.dropLast(1)
+                    require(changes.size <= 16)
+                    if (changes.isEmpty()) codec.encodeToString(AssistantPreview(request, "navigate", destination = destination))
+                    else stage(scope, rows, changes.withIndex().associate { it.index + 1 to it.value }, version,
+                        answer.requiresConfirmation, destination = destination)
                 } else {
-                    require(answer.outcome in listOf("refuse", "clarify", "unchanged"))
+                    require(answer.outcome in listOf("refuse", "clarify", "unchanged", "answer"))
                     require(answer.commands.isEmpty() && !answer.requiresConfirmation && answer.message.isNotBlank())
-                    codec.encodeToString(AssistantPreview(request, answer.outcome, answer.message.take(300)))
+                    // An answer reads the user's data back to them, so it gets the longer reply the grammar allows.
+                    val limit = if (answer.outcome == "answer") 600 else 300
+                    codec.encodeToString(AssistantPreview(request, answer.outcome, answer.message.take(limit)))
                 }
             }
         } catch (_: Exception) {
@@ -215,7 +231,8 @@ internal class AssistantSession(private val store: DaylightStore) {
             val prior = redeem(proposal)
             val key = prior.calls.keys.elementAt(index)
             val rows = store.readRows()
-            stage(context(prior.request, rows), rows, prior.calls - key, prior.version, prior.confirmation, dropping = true)
+            stage(context(prior.request, rows), rows, prior.calls - key, prior.version, prior.confirmation, dropping = true,
+                destination = prior.destination)
         }
     } catch (_: Exception) {
         codec.encodeToString(AssistantPreview("", "clarify", "Please review the request again. Nothing changed."))

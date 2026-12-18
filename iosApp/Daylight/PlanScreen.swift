@@ -67,9 +67,18 @@ struct PlanScreen: View {
                 Button("Today") { date = model.now; choosingDate = false }.fullButton()
             }.padding().presentationDetents([.medium,.large])
         }
+        .onAppear(perform:takeFocus)
+        .onChange(of:model.planFocus) { takeFocus() }
         .onChange(of:model.state.ranges.map(\.id)) {
             if let id = range?.id, !id.isEmpty, !model.state.ranges.contains(where:{$0.id == id}) { range = nil }
         }
+    }
+    /// Shows the period and day an assistant reply asked for, once.
+    private func takeFocus() {
+        guard let focus = model.planFocus else { return }
+        model.planFocus = nil
+        if let p = focus.period { period = p }
+        if let d = focus.date { date = cal.isDate(d,inSameDayAs:model.now) ? nil : d }
     }
     func metric(_ number:String,_ title:String,_ tint:Color = .ink) -> some View {
         VStack(alignment:.leading,spacing:6) {

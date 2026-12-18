@@ -92,6 +92,21 @@ class Planner @JvmOverloads constructor(val app:Application, val store:daylight.
     }
     fun open(route:String){ selection=emptySet(); destinations.trySend(route) }
     fun back(){ if(modal!=null)dismiss() else open("back") }
+    // One-shot Plan mode (0 Day, 1 Week, 2 Month) that PlanScreen consumes after an assistant navigation.
+    var planMode by mutableStateOf<Int?>(null)
+    /** Opens an assistant destination through the same channel the tabs and detail links use. Unknown or id-less targets are ignored. */
+    fun openDestination(screen:String,id:String="",period:String="",date:String=""){
+        val route=when(screen){
+            "today","inbox","lists","track","plan","search","settings","trash","archive","templates","tags","memory"->screen
+            "list","task","tracker"->if(id.isBlank())return else "$screen/$id"
+            else->return
+        }
+        if(screen=="plan"){
+            runCatching{java.time.LocalDate.parse(date)}.getOrNull()?.let{selectedDate=it}
+            planMode=when(period){"day"->0;"week"->1;"month"->2;else->null}
+        }
+        open(route)
+    }
     fun sheet(route:String){modal=route}
     fun dismiss(){
         if (modal == "assistant") assistant.clear()

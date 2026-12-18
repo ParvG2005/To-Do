@@ -47,14 +47,17 @@ internal class AssistantGrammar private constructor(private val ids: List<String
     private val objects = HashMap<Obj, Named>()
 
     private fun reply(): G {
-        val command = Named("command", Alt(TOOLS.map { (name, args) ->
+        fun tool(name: String, args: Obj) =
             Named("tool-$name", Seq(listOf(Lit("{\"arguments\":"), value(args), Lit(",\"tool\":\"$name\"}"))))
-        }))
+        val command = Named("command", Alt(TOOLS.map { (name, args) -> tool(name, args) }))
+        // Navigation changes nothing, so it is only ever the last command: alone, or after up to 15 changes.
+        val navigate = tool(AssistantNavigation.TOOL, NAVIGATE)
+        val changes = Seq(listOf(command, Rep(Seq(listOf(Lit(","), command)), 15), Opt(Seq(listOf(Lit(","), navigate)))))
         return Alt(listOf(
             Seq(listOf(Lit("{\"commands\":[],\"message\":"), MESSAGE,
-                Lit(",\"outcome\":\""), Alt(listOf(Lit("clarify"), Lit("refuse"), Lit("unchanged"))),
+                Lit(",\"outcome\":\""), Alt(listOf(Lit("answer"), Lit("clarify"), Lit("refuse"), Lit("unchanged"))),
                 Lit("\",\"requiresConfirmation\":false}"))),
-            Seq(listOf(Lit("{\"commands\":["), command, Rep(Seq(listOf(Lit(","), command)), 15),
+            Seq(listOf(Lit("{\"commands\":["), Alt(listOf(changes, navigate)),
                 Lit("],\"message\":\"\",\"outcome\":\"propose\",\"requiresConfirmation\":"), BOOL, Lit("}"))),
         ))
     }
@@ -254,6 +257,10 @@ internal class AssistantGrammar private constructor(private val ids: List<String
             "tagTasks" to obj(req("ids", idList), req("tags", tags)),
             "undo" to obj(),
         )
+
+        /** Opens a screen. Not a store command, so it is kept apart from [TOOLS]. */
+        private val NAVIGATE = obj(req("screen", enum(*AssistantNavigation.screens.toTypedArray())), opt("id", id),
+            opt("period", enum(*AssistantNavigation.periods.toTypedArray())), opt("date", date))
 
         /** The tool and argument names, for checking against the command codec. */
         internal val toolFields: Map<String, Set<String>> get() = TOOLS.associate { (n, o) -> n to o.fields.mapTo(hashSetOf()) { it.name } }

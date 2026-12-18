@@ -54,6 +54,35 @@ class AssistantGrammarTest {
         for (reply in refused) assertFalse(regex.matches(reply), reply)
     }
 
+    @Test fun answersAndNavigationHaveTheirOwnShapes() = scenario {
+        val folder = run(CreateList("Errands"))
+        val stamps = run(CreateTask("Buy stamps", listId = folder))
+        val regex = Regex(store.assistantModelGrammar(store.assistantModelMessages("open Errands", 192) { 1 }, "regex"))
+        val f = short(folder)
+        fun propose(commands: String) =
+            """{"commands":[$commands],"message":"","outcome":"propose","requiresConfirmation":false}"""
+        val go = """{"arguments":{"id":"$f","screen":"list"},"tool":"navigate"}"""
+        val plan = """{"arguments":{"date":"2026-12-15","period":"day","screen":"plan"},"tool":"navigate"}"""
+        val create = """{"arguments":{"listId":"$f","title":"Milk"},"tool":"createTask"}"""
+
+        assertTrue(regex.matches("""{"commands":[],"message":"Buy stamps is due today.","outcome":"answer","requiresConfirmation":false}"""))
+        assertTrue(regex.matches(propose(go)))
+        assertTrue(regex.matches(propose(plan)))
+        assertTrue(regex.matches(propose("$create,$go")))
+        assertTrue(regex.matches(propose(List(16) { create }.joinToString(",") + ",$go")))
+        val refused = listOf(
+            """{"commands":[$go],"message":"","outcome":"answer","requiresConfirmation":false}""", // an answer changes nothing
+            """{"commands":[],"message":"","outcome":"answer","requiresConfirmation":false}""",    // and always says something
+            propose("$go,$create"),                                                               // navigate only last
+            propose("$go,$go"),                                                                   // and once
+            propose(go.replace("\"list\"", "\"lock\"")),                                         // a screen the app doesn't offer
+            propose(plan.replace("\"day\"", "\"year\"")),
+            propose(go.replace(f, "0123456789")),                                                  // an ID the prompt never showed
+        )
+        for (reply in refused) assertFalse(regex.matches(reply), reply)
+        assertTrue(stamps.isNotEmpty())
+    }
+
     @Test fun gbnfDefinesEveryRuleItUsesExactlyOnce() = scenario {
         run(CreateTask("Buy stamps"))
         val gbnf = store.assistantModelGrammar(store.assistantModelMessages("mark Buy stamps done", 192) { 1 }, "gbnf")

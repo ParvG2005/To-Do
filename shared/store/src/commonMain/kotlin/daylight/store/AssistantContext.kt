@@ -82,9 +82,32 @@ internal class AssistantContext(val state: State, val env: Environment, val requ
     // items rank right after the exact matches. They decide what fits, not the order tasks are shown in.
     private val exactItems = pool.filter { t -> t.deletedAt == null && exact.any { it.id == t.parentId } }
         .sortedWith(compareBy({ it.done }, { it.order }))
-    private val kept = (exact + exactItems + alternatives + direct + related).distinctBy { it.id }
+    // "What's left today", "kya overdue hai", "what's due this week": a lookup names a time, not a title,
+    // so word matching finds nothing. Bring in the open tasks due then (and the overdue ones when asked
+    // what's left or pending), soonest first. Recurring tasks are found through their occurrences instead.
+    private val dated: List<Task> = run {
+        val today = env.today()
+        // A question about state, not an edit: "add X due Friday" must not pull in everything due Friday.
+        val question = Regex("""\b(what|whats|which|show|list|any|anything|how many|kya|kaun|kitne|kitna|tell me)\b""")
+        val status = Regex("""\b(left|pending|remaining|due|overdue|agenda|on|todo|to do|planned|scheduled|upcoming|baaki|baki|bacha|bachi|bache)\b""")
+        if (!question.containsMatchIn(query) || !status.containsMatchIn(query)) return@run emptyList()
+        val days = buildList {
+            if (Regex("""\b(today|tonight|aaj)\b""").containsMatchIn(query)) add(today to today)
+            if (named(query, "tomorrow")) add(today.shift(1) to today.shift(1))
+            if (Regex("""\b(this|next 7|coming) (week|days)\b|\bweek\b""").containsMatchIn(query)) add(today to today.shift(6))
+            requestedDates(today).forEach { add(it to it) }
+        }
+        val overdue = Regex("""\b(overdue|late|missed|left|pending|remaining|baaki|baki|bacha|bachi|bache)\b""").containsMatchIn(query)
+        if (days.isEmpty() && !overdue) return@run emptyList()
+        val zone = env.zone()
+        pool.filter { t -> t.deletedAt == null && !t.done && t.repeatRule == null && t.deadline != null }
+            .map { it to it.deadline!!.localDate(zone) }
+            .filter { (_, day) -> days.any { (from, to) -> day in from..to } || overdue && day < today }
+            .sortedBy { it.second }.map { it.first }
+    }
+    private val kept = (exact + exactItems + dated + alternatives + direct + related).distinctBy { it.id }
         .take(MAX_MATCHES).mapTo(hashSetOf()) { it.id }
-    private val selected = (exact + alternatives + direct + related + exactItems).distinctBy { it.id }
+    private val selected = (exact + dated + alternatives + direct + related + exactItems).distinctBy { it.id }
         .filter { it.id in kept }
     val tasks = selected.associateBy { it.id }
     val lists = (namedLists + publicLists.filter { l -> selected.any { it.listId == l.id } } + listOrder)

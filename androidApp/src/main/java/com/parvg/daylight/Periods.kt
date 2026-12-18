@@ -90,6 +90,7 @@ fun PlanScreen(model: Planner, initialMode: Int = 1, provided: Plan? = null) {
     var list by rememberSaveable { mutableStateOf<String?>(null) }
     var tag by rememberSaveable { mutableStateOf<String?>(null) }
     var dialog by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(model.planMode) { model.planMode?.let { mode = it; model.planMode = null } }
     val selected = model.selectedDate
     val first = model.state.settings.firstWeekday
     val active = model.state.ranges.find { it.id == savedId }

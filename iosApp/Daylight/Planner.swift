@@ -141,6 +141,13 @@ enum Modal: Identifiable {
 }
 enum SectionTab: String, CaseIterable { case today = "Today", inbox = "Inbox", lists = "Lists", plan = "Plan", track = "Track" }
 
+/// A one-time request for the Plan tab to show a period and day, set by navigation and consumed by PlanScreen.
+struct PlanFocus: Equatable {
+    let id = UUID()
+    let period: PlanPeriod?
+    let date: Date?
+}
+
 @Observable @MainActor final class Planner {
     let store: DaylightStore
     let searchPublisher = SearchPublisher()
@@ -152,9 +159,41 @@ enum SectionTab: String, CaseIterable { case today = "Today", inbox = "Inbox", l
     var state = LibraryState()
     var tab: SectionTab = .today
     var path = [Page]()
+    var planFocus: PlanFocus?
     /// Back label for screens opened from more than one place (Archived, Recently Deleted, Templates):
     /// the screen underneath, Settings when it sits on the stack, otherwise the current tab.
     var backTitle: String { path.dropLast().last == .settings ? "Settings" : tab.rawValue }
+
+    /// Opens the screen an assistant reply names. The shared store has already checked that a list,
+    /// task or tracker exists, is public and was shown to the model; one gone since then is skipped.
+    func open(_ destination: AssistantProposal.Destination) {
+        func go(_ section: SectionTab, _ pages: [Page] = []) { tab = section; path = pages }
+        switch destination.screen {
+        case "today": go(.today)
+        case "inbox": go(.inbox)
+        case "lists": go(.lists)
+        case "track": go(.track)
+        case "plan":
+            go(.plan)
+            planFocus = PlanFocus(period: PlanPeriod.allCases.first { $0.rawValue.lowercased() == destination.period },
+                                  date: destination.date.planDate)
+        case "list":
+            guard state.folder(destination.id) != nil else { return }
+            go(.lists, [.folder(destination.id)])
+        case "task":
+            guard state.item(destination.id) != nil else { return }
+            path = [.item(destination.id)]
+        case "tracker": go(.track, [.tracker(destination.id)])
+        case "settings": path = [.settings]
+        case "trash": path = [.trash]
+        case "archive": path = [.archive]
+        case "templates": path = [.templates]
+        case "tags": path = [.tags]
+        case "memory": path = [.memory]
+        case "search": path = [.search]
+        default: return
+        }
+    }
     var modal: Modal?
     var error: String?
     var toast: String?

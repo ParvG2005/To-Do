@@ -324,11 +324,48 @@ internal class AssistantParser(private val context: AssistantContext) {
         return false
     }
 
+    /** "Open my Groceries list", "take me to settings", "point me to today's tasks": one screen, no changes. */
+    private fun navigation(text: String): AssistantCall? {
+        val verb = Regex("""^(?:open|go to|goto|take me to|point me to|show me|switch to|jump to|bring up)\s+(?:the |my )?(.+?)(?:\s+(?:tab|screen|page|view))?$""")
+        val target = verb.matchEntire(words(text))?.groupValues?.get(1) ?: return null
+        val today = context.env.today()
+        fun plan(period: String, date: kotlinx.datetime.LocalDate? = null) =
+            AssistantNavigation.call("plan", period = period, date = date?.toString().orEmpty())
+        return when {
+            Regex("""^(today s|todays|today) (tasks?|task list|plan|schedule|agenda)$|^tasks? for today$""").matches(target) -> plan("day", today)
+            Regex("""^(tomorrow s|tomorrows|tomorrow)( (tasks?|task list|plan|schedule|agenda))?$""").matches(target) -> plan("day", today.shift(1))
+            Regex("""^(this )?week( s)?( (plan|schedule|tasks))?$|^weekly plan$""").matches(target) -> plan("week", today)
+            Regex("""^(this )?month( s)?( (plan|schedule|tasks))?$""").matches(target) -> plan("month", today)
+            Regex("""^(plan|planner|calendar)$""").matches(target) -> AssistantNavigation.call("plan")
+            target == "today" -> AssistantNavigation.call("today")
+            target == "inbox" -> AssistantNavigation.call("inbox")
+            Regex("""^(all )?lists$""").matches(target) -> AssistantNavigation.call("lists")
+            Regex("""^(track|tracking|trackers|habits)$""").matches(target) -> AssistantNavigation.call("track")
+            target == "settings" -> AssistantNavigation.call("settings")
+            Regex("""^(trash|bin|recently deleted)$""").matches(target) -> AssistantNavigation.call("trash")
+            Regex("""^(archive|archived( lists)?)$""").matches(target) -> AssistantNavigation.call("archive")
+            target == "templates" -> AssistantNavigation.call("templates")
+            target == "tags" -> AssistantNavigation.call("tags")
+            Regex("""^(memory|suggestions)$""").matches(target) -> AssistantNavigation.call("memory")
+            target == "search" -> AssistantNavigation.call("search")
+            else -> {
+                val name = target.removeSuffix(" list").removeSuffix(" tracker")
+                fun exact(n: String) = words(n) == name || words(n) == target
+                context.lists.values.singleOrNull { !it.isPrivate && it.deletedAt == null && exact(it.name) }
+                    ?.let { AssistantNavigation.call("list", id = it.id) }
+                    ?: context.trackers.values.singleOrNull { exact(it.name) }?.let { AssistantNavigation.call("tracker", id = it.id) }
+                    ?: context.tasks.values.singleOrNull { it.deletedAt == null && exact(it.title) }
+                        ?.let { AssistantNavigation.call("task", id = it.id) }
+            }
+        }
+    }
+
     fun answer(): AssistantAnswer {
         return try {
             val text = correctedCreation(context.request.trim().trimEnd('.', '!').replaceFirst(pattern("""^please\s+"""), ""))
             if (medicalRecommendation.containsMatchIn(text))
                 return noAction("refuse", "I can't give medical advice. I can help you plan, capture and track things in Daylight.")
+            navigation(text)?.let { return AssistantAnswer("propose", listOf(it), false, "") }
             val bare = pattern("""\bat\s+(1[0-2]|[1-9])\b(?!:|\s*[ap]\.?m\b)""").find(text)
             if (bare != null) ask("Do you mean ${bare.groupValues[1]} AM or ${bare.groupValues[1]} PM?")
             if (pattern("""\b(evening|later|this weekend|afternoon)\b""").containsMatchIn(text)) ask("What date and time should I use?")
