@@ -1,0 +1,93 @@
+package daylight.store
+
+import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
+import daylight.core.*
+import daylight.db.DaylightDatabase
+import kotlinx.datetime.Instant
+import kotlinx.serialization.json.*
+import kotlin.test.*
+
+/** A one-off task remembers each time its deadline slips, so "what should I do first" can put it first. */
+class DeadlineMovesTest {
+    private fun scenario(test: Rig.() -> Unit) {
+        val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
+        try {
+            DaylightDatabase.Schema.create(driver)
+            Rig(DaylightDatabase(driver)).test() // 10:00 on Tuesday 15 December 2026, Kolkata
+        } finally { driver.close() }
+    }
+
+    @Test fun reschedulingLogsEachMove() = scenario {
+        now = Instant.parse("2026-12-08T04:30:00Z")
+        val report = run(CreateTask("Sprint report", deadline = Deadline("2026-12-08", "18:00")))
+        now = Instant.parse("2026-12-08T17:00:00Z")
+        run(ScheduleTasks(listOf(report), Deadline("2026-12-09", "18:00")))
+        now = Instant.parse("2026-12-10T03:00:00Z")
+        run(EditTask(report, deadline = Deadline("2026-12-12")))
+        // Changing something else, or setting the same deadline again, is not a move.
+        run(EditTask(report, priority = "high"))
+        run(ScheduleTasks(listOf(report), Deadline("2026-12-12")))
+        val moves = task(report).deadlineMoves
+        assertEquals(listOf("2026-12-08", "2026-12-09"), moves.map { it.from!!.date })
+        assertEquals(listOf("2026-12-09", "2026-12-12"), moves.map { it.to!!.date })
+        assertEquals(Instant.parse("2026-12-08T17:00:00Z").toEpochMilliseconds(), moves.first().at)
+        // Clearing the deadline is a move too: the goal was dropped.
+        run(EditTask(report, clearDeadline = true))
+        assertNull(task(report).deadlineMoves.last().to)
+        // Undo takes the move back with the change.
+        run(Undo)
+        assertEquals(2, task(report).deadlineMoves.size)
+    }
+
+    @Test fun firstDeadlinesRepeatsAndTemplatesStartClean() = scenario {
+        val later = run(CreateTask("Renew bus pass"))
+        run(ScheduleTasks(listOf(later), Deadline("2026-12-20")))
+        assertTrue(task(later).deadlineMoves.isEmpty(), "giving a task its first deadline is not a delay")
+        val gym = run(CreateTask("Gym", deadline = Deadline("2026-12-15", "07:00"),
+            repeatRule = RepeatRule("daily", "2026-12-15")))
+        run(ScheduleTasks(listOf(gym), Deadline("2026-12-16", "07:00")))
+        assertTrue(task(gym).deadlineMoves.isEmpty(), "repeating tasks keep per-occurrence history instead")
+        val trip = run(CreateTask("Trip prep", deadline = Deadline("2026-12-18")))
+        run(ScheduleTasks(listOf(trip), Deadline("2026-12-19")))
+        val template = run(SaveTemplate(trip))
+        val copy = run(ApplyTemplate(template, anchor = "2027-01-05"))
+        assertTrue(task(copy).deadlineMoves.isEmpty())
+        // The log keeps only the latest 20 moves.
+        repeat(25) { run(ScheduleTasks(listOf(trip), Deadline("2026-12-${20 + it % 9}"))) }
+        assertEquals(20, task(trip).deadlineMoves.size)
+    }
+
+    @Test fun priorityQuestionsPutSlippedTasksFirst() = scenario {
+        now = Instant.parse("2026-12-07T04:30:00Z")
+        val slipped = run(CreateTask("Write sprint report", deadline = Deadline("2026-12-07", "18:00")))
+        val overdue = run(CreateTask("Pay hostel fee", deadline = Deadline("2026-12-11")))
+        val urgent = run(CreateTask("Mock interview prep", priority = "high", deadline = Deadline("2026-12-16")))
+        val today = run(CreateTask("Laundry", deadline = Deadline("2026-12-15")))
+        val later = run(CreateTask("Book flights", deadline = Deadline("2026-12-28")))
+        val once = run(CreateTask("Call landlord", deadline = Deadline("2026-12-14")))
+        now = Instant.parse("2026-12-08T16:00:00Z")
+        run(ScheduleTasks(listOf(slipped), Deadline("2026-12-10")))
+        run(ScheduleTasks(listOf(once), Deadline("2026-12-24")))
+        now = Instant.parse("2026-12-11T16:00:00Z")
+        run(ScheduleTasks(listOf(slipped), Deadline("2026-12-17")))
+        now = Instant.parse("2026-12-15T04:30:00Z")
+
+        fun tasks(request: String) = Json.parseToJsonElement(store.assistantContext(request)).jsonObject
+            .getValue("context").jsonObject["tasks"]?.jsonArray.orEmpty().map { it.jsonObject }
+        for (request in listOf("What should I do first today?", "kya priority hai aaj", "what have I been avoiding")) {
+            val ids = tasks(request).map { it.getValue("id").jsonPrimitive.content }
+            // Slipped (oldest original goal first), then high priority due soon, then the rest of today.
+            assertEquals(listOf(slipped, overdue, urgent, today), ids.filter { it in setOf(slipped, overdue, urgent, today) }, request)
+            assertFalse(later in ids, request)
+            assertFalse(once in ids, "moved once to a later date is not slipping: $request")
+        }
+        val report = tasks("what should I do first").single { it.getValue("id").jsonPrimitive.content == slipped }
+        assertEquals(2, report.getValue("moved").jsonPrimitive.int)
+        assertEquals("2026-12-07", report.getValue("firstDue").jsonObject.getValue("date").jsonPrimitive.content)
+        // An edit is not a priority question.
+        assertTrue(tasks("Make Laundry top priority").none { it.getValue("id").jsonPrimitive.content == slipped })
+        // A finished task drops its history from the context.
+        run(CompleteTasks(listOf(slipped), true))
+        assertTrue(tasks("Write sprint report").single().let { "moved" !in it })
+    }
+}

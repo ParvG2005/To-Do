@@ -42,11 +42,21 @@ data class Deadline(
     val versions: List<RuleVersion> = emptyList(), val blockedBy: List<String> = emptyList(),
     val reopenedPrerequisite: Boolean = false, val warning: Boolean = false, val nextOccurrenceId: String? = null,
     val missed: Int = 0, val createdAt: Long = 0,
-    val alerts: List<Alert> = emptyList(), val readyToStart: Boolean = false
+    val alerts: List<Alert> = emptyList(), val readyToStart: Boolean = false,
+    val deadlineMoves: List<DeadlineMove> = emptyList()
 ) {
+    /** Sets the deadline and, when a one-off task's existing deadline changes, logs the move. A first deadline
+     *  is not a move, and repeating tasks keep their own per-occurrence history. The log keeps the latest 20. */
+    fun moveDeadline(to: Deadline?, at: Long): Task =
+        if (to == deadline || deadline == null || repeatRule != null) copy(deadline = to)
+        else copy(deadline = to, deadlineMoves = (deadlineMoves + DeadlineMove(at, deadline, to)).takeLast(20))
+
     fun mark(value: Boolean, at: Long, overrideBlocked: Boolean = false) = if (value == done) this
         else copy(done = value, history = history + Completion(at, value, overrideBlocked))
 }
+
+/** One change to a one-off task's deadline: when it happened, and the deadline before and after (null = cleared). */
+@Serializable data class DeadlineMove(val at: Long, val from: Deadline?, val to: Deadline?)
 
 @Serializable data class Dependency(val from: String, val to: String, val createdAt: Long = 0)
 @Serializable data class Template(

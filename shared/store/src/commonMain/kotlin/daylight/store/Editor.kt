@@ -117,9 +117,8 @@ internal class Editor(private val state: State, private val env: Environment, pr
         val t = task(c.id)
         tasks[t.id] = t.copy(
             title = c.title?.trim() ?: t.title, notes = c.notes ?: t.notes, links = c.links?.clean() ?: t.links,
-            priority = c.priority ?: t.priority, tags = c.tags?.clean() ?: t.tags,
-            deadline = if (c.clearDeadline) null else c.deadline?.resolved(env.zone()) ?: t.deadline
-        )
+            priority = c.priority ?: t.priority, tags = c.tags?.clean() ?: t.tags
+        ).moveDeadline(if (c.clearDeadline) null else c.deadline?.resolved(env.zone()) ?: t.deadline, now)
     }
 
     private fun editList(c: EditList) {
@@ -241,7 +240,7 @@ internal class Editor(private val state: State, private val env: Environment, pr
         val ids = branch.mapTo(mutableSetOf()) { it.id }
         val id = freshId()
         val anchor = root.deadline?.date ?: env.today().toString()
-        val saved = branch.map { it.copy(history = emptyList(), done = false, completed = 0) }
+        val saved = branch.map { it.copy(history = emptyList(), done = false, completed = 0, deadlineMoves = emptyList()) }
         state.templates[id] = Template(id, c.name?.trim() ?: root.title, saved,
             edges.values.filter { it.from in ids && it.to in ids }, anchor, root.listId?.takeIf { lists[it]?.isPrivate == true })
         return id
@@ -266,7 +265,7 @@ internal class Editor(private val state: State, private val env: Environment, pr
             }
             val copy = t.copy(id = mapping.getValue(t.id), listId = owner,
                 parentId = mapping[t.parentId], deadline = deadline, blocks = copyBlocks,
-                repeatRule = copyRule, versions = emptyList(), createdAt = now)
+                repeatRule = copyRule, versions = emptyList(), createdAt = now, deadlineMoves = emptyList())
             val fresh = copy.copyAlertIds(t, oldAnchor.daysUntil(anchor), env.zone())
             if (fresh.parentId == null) insert(listOf(fresh), null, owner, null)
             else tasks[fresh.id] = fresh
@@ -343,7 +342,7 @@ internal class Editor(private val state: State, private val env: Environment, pr
                 state.forgotten.clear()
                 purged.add("memory:")
             }
-            is ScheduleTasks -> c.ids.forEach { tasks[it] = task(it).copy(deadline = c.deadline?.resolved(env.zone())) }
+            is ScheduleTasks -> c.ids.forEach { tasks[it] = task(it).moveDeadline(c.deadline?.resolved(env.zone()), now) }
             is TagTasks -> c.ids.map(::task).forEach { tasks[it.id] = it.copy(tags = (it.tags + c.tags).clean()) }
             is DeleteTasks -> deleteTasks(c.ids)
             is CreateList -> {

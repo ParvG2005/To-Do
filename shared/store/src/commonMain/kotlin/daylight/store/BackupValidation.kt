@@ -64,6 +64,8 @@ private fun checkTask(task: Task, zone: TimeZone) {
     require(!task.trashRoot || task.deletedAt != null)
     require(task.readyToStart == task.alerts.any { it.kind == "ready-to-start" })
     validateDeadline(task.deadline, zone)
+    require(task.deadlineMoves.size <= 20)
+    task.deadlineMoves.forEach { validateDeadline(it.from, zone); validateDeadline(it.to, zone) }
     validateBlocks(task.blocks, zone)
     checkAlerts(task.alerts)
     task.repeatRule?.let { it.validate(); date(it.startDate) }

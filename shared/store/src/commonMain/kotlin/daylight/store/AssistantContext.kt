@@ -105,9 +105,31 @@ internal class AssistantContext(val state: State, val env: Environment, val requ
             .filter { (_, day) -> days.any { (from, to) -> day in from..to } || overdue && day < today }
             .sortedBy { it.second }.map { it.first }
     }
-    private val kept = (exact + exactItems + dated + alternatives + direct + related).distinctBy { it.id }
+    // "What should I do first", "kya priority hai aaj", "what have I been avoiding": a priority question names
+    // no task either. Bring in what has slipped (overdue, or moved twice or more), oldest original goal first,
+    // then high-priority tasks due within two days, then the rest of today. Each carries its move history.
+    private val focus: List<Task> = run {
+        val question = Regex("""\b(what|whats|which|show|list|any|kya|kaun|tell me|where)\b""")
+        val ask = Regex("""\b(priorit\w*|first|focus|important|urgent|avoid\w*|delay\w*|postpon\w*|moving|pushing|pehle|zaroori)\b""")
+        if (!question.containsMatchIn(query) || !ask.containsMatchIn(query)) return@run emptyList()
+        val today = env.today()
+        val zone = env.zone()
+        pool.filter { t -> t.deletedAt == null && !t.done && t.repeatRule == null && t.deadline != null }
+            .mapNotNull { t ->
+                val day = t.deadline!!.localDate(zone)
+                val rank = when {
+                    day < today || t.deadlineMoves.size >= 2 -> 0
+                    t.priority == "high" && day <= today.shift(2) -> 1
+                    day == today -> 2
+                    else -> return@mapNotNull null
+                }
+                Triple(t, rank, (t.deadlineMoves.firstOrNull()?.from ?: t.deadline)!!.localDate(zone))
+            }
+            .sortedWith(compareBy({ it.second }, { it.third })).map { it.first }
+    }
+    private val kept = (exact + exactItems + dated + focus + alternatives + direct + related).distinctBy { it.id }
         .take(MAX_MATCHES).mapTo(hashSetOf()) { it.id }
-    private val selected = (exact + dated + alternatives + direct + related + exactItems).distinctBy { it.id }
+    private val selected = (exact + dated + focus + alternatives + direct + related + exactItems).distinctBy { it.id }
         .filter { it.id in kept }
     val tasks = selected.associateBy { it.id }
     val lists = (namedLists + publicLists.filter { l -> selected.any { it.listId == l.id } } + listOrder)
@@ -199,6 +221,11 @@ internal class AssistantContext(val state: State, val env: Environment, val requ
             put("rank", siblings.indexOf(t)); put("siblingCount", siblings.size)
         }
         if (t.readyToStart) put("readyToStart", true)
+        // How often an open task's deadline has slipped, and the first goal it was set for.
+        if (!task.done && t.deadlineMoves.isNotEmpty()) {
+            put("moved", t.deadlineMoves.size)
+            t.deadlineMoves.first().from?.let { put("firstDue", it.publicDate()) }
+        }
         t.repeatRule?.let { rule ->
             put("paused", rule.pauses.any { it.start <= env.today().toString() && (it.end ?: "9999-12-31") >= env.today().toString() })
             put("frequency", rule.frequency)
