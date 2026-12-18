@@ -44,6 +44,10 @@ class TrackerHistoryTest {
         assertEquals(7, days.getValue("met").jsonArray.size)
 
         assertNotNull(history("gym streak kitne din ka hai"))
+        for (request in listOf("how long have I kept up gym", "what's my best stretch at gym", "longest run of gym days?",
+            "how often do I actually go to the gym", "did I fall off with gym", "am I more consistent at gym now",
+            "gym kitne din se kar raha hu", "gym mein regular ho raha hu kya", "gym pehle se better hai kya"))
+            assertEquals(gym, history(request)?.single()?.jsonObject?.getValue("trackerId")?.jsonPrimitive?.content, request)
         // Logging is not a history question.
         assertNull(history("log gym"))
     }

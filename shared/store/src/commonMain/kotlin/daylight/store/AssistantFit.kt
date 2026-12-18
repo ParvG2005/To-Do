@@ -86,7 +86,7 @@ internal object AssistantFit {
                         JsonObject(it.jsonObject - "days" - "months") // Keep the counts; the day and month lists go first.
                     })) else if (key == "workload" && n >= 2) put(key, value.jsonObject.let { w ->
                         // Today and the next two days answer "how packed"; the named items go first.
-                        JsonObject(w - "today" + ("days" to JsonArray(w.getValue("days").jsonArray.take(if (n >= MAX_LEVEL) 1 else 3))))
+                        JsonObject(w - "today" - "timeline" + ("days" to JsonArray(w.getValue("days").jsonArray.take(if (n >= MAX_LEVEL) 1 else 3))))
                     }) else if (key == "review" && n >= 2) put(key, JsonObject(value.jsonObject.mapValues { (_, period) ->
                         JsonObject(period.jsonObject.filterKeys { !it.endsWith("Ids") }) // Counts stay; the id lists go.
                     })) else if (key == "occurrenceHistory") put(key, JsonArray(value.jsonArray.filter {

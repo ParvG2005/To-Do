@@ -61,6 +61,30 @@ class AssistantInsightsTest {
         assertNull(edit["notes"]); assertNull(edit["priority"]); assertFalse("repeatRule" in edit)
     }
 
+    @Test fun capacityDetailShowsBusyAndFreeTimeWithoutPrivateNames() = scenario {
+        run(CreateTask("Client deck", block = WorkBlock(date = "2026-12-15", time = "11:00", durationMin = 240)))
+        run(CreateTask("Vendor call", block = WorkBlock(date = "2026-12-15", time = "14:00", durationMin = 60)))
+        run(CreateTask("Gym", block = WorkBlock(date = "2026-12-15", time = "18:00", durationMin = 60)))
+        unlock(true)
+        val vault = run(CreateList("Health", isPrivate = true))
+        val therapy = run(CreateTask("Therapy", listId = vault, block = WorkBlock(date = "2026-12-15", time = "16:00", durationMin = 60)))
+        unlock(false)
+        val text = store.assistantContext("am I overbooked today, when am I free?")
+        assertFalse(therapy in text || "Therapy" in text, "a private task gives no details")
+        val load = Json.parseToJsonElement(text).jsonObject.getValue("observations").jsonObject.getValue("workload").jsonObject
+        val day = load.getValue("days").jsonArray.first().jsonObject
+        val minutes = day.getValue("minutes").jsonPrimitive.int
+        val capacity = day.getValue("capacity").jsonPrimitive.int
+        if (minutes > capacity) assertEquals(minutes - capacity, day.getValue("overCapacity").jsonPrimitive.int)
+        else assertEquals(capacity - minutes, day.getValue("remaining").jsonPrimitive.int)
+        val line = load.getValue("timeline").jsonArray.single().jsonObject
+        fun spans(key: String) = line.getValue(key).jsonArray.map { it.jsonObject.let { s -> s.getValue("from").jsonPrimitive.content + "-" + s.getValue("to").jsonPrimitive.content } }
+        // The private hour is busy time with no name; the deck and the call overlap for an hour.
+        assertEquals(listOf("11:00-15:00", "16:00-17:00", "18:00-19:00"), spans("busy"))
+        assertEquals(60, line.getValue("overlapMinutes").jsonPrimitive.int)
+        assertEquals(listOf("10:00-11:00", "15:00-16:00", "17:00-18:00"), spans("free"))
+    }
+
     @Test fun workloadQuestionsGetMinutesAgainstCapacity() = scenario {
         run(CreateTask("Packing list for Goa"))
         val deck = run(CreateTask("Client deck", block = WorkBlock(date = "2026-12-15", time = "11:00", durationMin = 240)))

@@ -255,10 +255,44 @@ internal class AssistantContext(val state: State, val env: Environment, val requ
             putJsonArray("days") {
                 for (d in plan.days) addJsonObject {
                     put("date", d.date); put("minutes", d.minutes); put("capacity", d.capacity)
+                    // Over or left against the day's capacity, so "am I overbooked" needs no arithmetic.
+                    if (d.minutes > d.capacity) put("overCapacity", d.minutes - d.capacity) else put("remaining", d.capacity - d.minutes)
+                    if (d.recurringMinutes > 0) put("recurringMinutes", d.recurringMinutes)
                     if (d.due > 0) put("due", d.due)
                     if (d.closed) put("closed", true)
                 }
             }
+            // Busy and free time on today and any day named in the next week. A Private task's time counts as busy
+            // with no name, as the calendar draws it. Free gaps run from now to the day's last timed item.
+            val named = requestedDates(today).filter { it > today && it <= today.shift(6) }.take(1)
+            val timeline = buildJsonArray {
+                for (d in plan.days.filter { LocalDate.parse(it.date) == today || LocalDate.parse(it.date) in named }) {
+                    val spans = d.events.mapNotNull { e -> e.segmentStart?.let { s -> s to e.segmentEnd!! } }.sortedBy { it.first }
+                    if (spans.isEmpty()) continue
+                    val merged = mutableListOf<LongArray>()
+                    var overlap = 0L
+                    for ((s, e) in spans) {
+                        val last = merged.lastOrNull()
+                        if (last != null && s < last[1]) { overlap += minOf(e, last[1]) - s; last[1] = maxOf(last[1], e) }
+                        else merged += longArrayOf(s, e)
+                    }
+                    val from = if (LocalDate.parse(d.date) == today) env.now().toEpochMilliseconds() else 0L
+                    fun clock(ms: Long) = Instant.fromEpochMilliseconds(ms).toLocalDateTime(env.zone()).time.toString().take(5)
+                    addJsonObject {
+                        put("date", d.date)
+                        putJsonArray("busy") { for (m in merged) addJsonObject { put("from", clock(m[0])); put("to", clock(m[1])) } }
+                        if (overlap > 0) put("overlapMinutes", overlap / 60_000)
+                        putJsonArray("free") {
+                            var cursor = if (from > 0) from else merged.first()[0]
+                            for (m in merged) {
+                                if (m[0] - cursor >= 30 * 60_000) addJsonObject { put("from", clock(cursor)); put("to", clock(m[0])) }
+                                cursor = maxOf(cursor, m[1])
+                            }
+                        }
+                    }
+                }
+            }
+            if (timeline.isNotEmpty()) put("timeline", timeline)
             // Today's biggest items, so "what's eating my day" has names to point at.
             putJsonArray("today") {
                 for (e in plan.days.first().events.filter { !it.locked && it.minutes > 0 && !it.done }
@@ -275,7 +309,7 @@ internal class AssistantContext(val state: State, val env: Environment, val requ
     // Tracker history comes from the same goal math as the tracker screen, so "what's my streak" or "which
     // days did I miss gym" is read, not counted from a handful of entries. Days run back two weeks;
     // met and missed exist only under a daily goal. Health-app entries stay out, as they do from entries.
-    private val historyAsked = Regex("""\b(streak|missed|miss|skip\w*|history|logged|goal|met|break|broke|kitne din|kitni baar|kab kab|chhoot\w*|chhut\w*|how many (days|times)|which days)\b""")
+    private val historyAsked = Regex("""\b(streak|missed|miss|skip\w*|history|logged|goal|met|break|broke|kitne din|kitni baar|kab kab|chhoot\w*|chhut\w*|how many (days|times)|which days|how long have i|kept (it|this|that)? ?up|keep(ing)? (it|this|that) up|best stretch|longest (run|stretch|streak)|how often|fall(en)? off|fell off|falling off|consisten\w*|regular\w*|kitne din se|pehle se better|better than before|on track|slipping)\b""")
     private val longRange = Regex("""\b(january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec|last month|this month|months?|this year|last year|since|ago|back to|before|pehle|mahine?)\b""")
         .containsMatchIn(query)
     fun trackerHistory(): JsonArray? {
