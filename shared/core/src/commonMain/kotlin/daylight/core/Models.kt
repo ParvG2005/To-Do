@@ -46,12 +46,16 @@ data class Deadline(
     val deadlineMoves: List<DeadlineMove> = emptyList()
 ) {
     /** Sets the deadline and, when a one-off task's existing deadline changes, logs the move. A first deadline
-     *  is not a move, and repeating tasks keep their own per-occurrence history. The log keeps the latest 20. */
+     *  is not a move, and repeating tasks keep their own per-occurrence history. The log keeps the first move
+     *  (the original goal) and the latest 19. */
     val slips: List<DeadlineMove> get() = deadlineMoves.filter { it.isSlip }
 
     fun moveDeadline(to: Deadline?, at: Long): Task =
         if (to == deadline || deadline == null || repeatRule != null) copy(deadline = to)
-        else copy(deadline = to, deadlineMoves = (deadlineMoves + DeadlineMove(at, deadline, to)).takeLast(20))
+        else copy(deadline = to, deadlineMoves = (deadlineMoves + DeadlineMove(at, deadline, to)).trimmed())
+
+    // Keep the first move, which holds the original goal, and the latest 19.
+    private fun List<DeadlineMove>.trimmed() = if (size <= 20) this else listOf(first()) + takeLast(19)
 
     fun mark(value: Boolean, at: Long, overrideBlocked: Boolean = false) = if (value == done) this
         else copy(done = value, history = history + Completion(at, value, overrideBlocked))
@@ -60,7 +64,15 @@ data class Deadline(
 /** One change to a one-off task's deadline: when it happened, and the deadline before and after (null = cleared). */
 @Serializable data class DeadlineMove(val at: Long, val from: Deadline?, val to: Deadline?) {
     /** Pushed later or dropped. Pulling a deadline earlier is not slipping. An untimed date counts as end of day. */
-    val isSlip: Boolean get() = from != null && (to == null || to.date + (to.time ?: "24:00") > from.date + (from.time ?: "24:00"))
+    val isSlip: Boolean get() = from != null && (to == null || later(to, from))
+
+    private fun later(a: Deadline, b: Deadline): Boolean {
+        val x = a.epochMillis
+        val y = b.epochMillis
+        // Two timed deadlines compare as instants, so a zone change can't fake a slip.
+        // An untimed date counts as the end of that day.
+        return if (x != null && y != null) x > y else a.date + (a.time ?: "24:00") > b.date + (b.time ?: "24:00")
+    }
 }
 
 @Serializable data class Dependency(val from: String, val to: String, val createdAt: Long = 0)

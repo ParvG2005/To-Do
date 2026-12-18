@@ -55,6 +55,54 @@ class DeadlineMovesTest {
         // The log keeps only the latest 20 moves.
         repeat(25) { run(ScheduleTasks(listOf(trip), Deadline("2026-12-${20 + it % 9}"))) }
         assertEquals(20, task(trip).deadlineMoves.size)
+        assertEquals("2026-12-18", task(trip).deadlineMoves.first().from!!.date, "the original goal survives trimming")
+    }
+
+    @Test fun slipsCompareInstantsAcrossZones() {
+        val ist = Deadline("2026-12-20", "10:00", "Asia/Kolkata").resolved(kotlinx.datetime.TimeZone.UTC)
+        // 07:00 in London is 12:30 in Kolkata: later, though the clock reading is earlier.
+        val london = Deadline("2026-12-20", "07:00", "Europe/London").resolved(kotlinx.datetime.TimeZone.UTC)
+        assertTrue(DeadlineMove(0, ist, london).isSlip)
+        assertFalse(DeadlineMove(0, london, ist).isSlip)
+        assertTrue(DeadlineMove(0, ist, null).isSlip, "dropping a goal is a slip")
+        assertFalse(DeadlineMove(0, Deadline("2026-12-20"), Deadline("2026-12-19")).isSlip)
+    }
+
+    @Test fun priorityEdgeCases() = scenario {
+        now = Instant.parse("2026-12-07T04:30:00Z")
+        val dropped = run(CreateTask("Renew passport", deadline = Deadline("2026-12-08")))
+        run(ScheduleTasks(listOf(dropped), Deadline("2026-12-10")))
+        run(EditTask(dropped, clearDeadline = true))
+        now = Instant.parse("2026-12-15T04:30:00Z") // 10:00 Kolkata
+        val standup = run(CreateTask("Standup", deadline = Deadline("2026-12-15", "07:00")))
+        val late = run(CreateTask("Send invoice", deadline = Deadline("2026-12-15", "08:00")))
+        val second = run(CreateTask("Dentist", deadline = Deadline("2026-12-15", "12:30")))
+        val first = run(CreateTask("HR interview", deadline = Deadline("2026-12-15", "11:00")))
+        val urgent = run(CreateTask("Mock test", priority = "high", deadline = Deadline("2026-12-16")))
+        val shift = run(CreateTask("Night shift", deadline = Deadline("2026-12-15", "20:00"),
+            repeatRule = RepeatRule("daily", "2026-12-01")))
+        val logo = run(CreateTask("Final logo", deadline = Deadline("2026-12-12"), notes = "Waiting for client approval on colours"))
+        val approval = run(CreateTask("Client approves colours"))
+        run(AddDependency(approval, logo))
+        run(CompleteTasks(listOf(standup), true))
+
+        val context = Json.parseToJsonElement(store.assistantContext("what should I do first?")).jsonObject.getValue("context").jsonObject
+        val shown = context["tasks"]!!.jsonArray.map { it.jsonObject }
+        val ids = shown.map { it.getValue("id").jsonPrimitive.content }
+        // Soonest imminent first; then slipped, overdue by hours today included, oldest goal first;
+        // then high priority due soon; then today's repeating obligations.
+        val order = listOf(first, second, dropped, logo, late, urgent, shift)
+        assertEquals(order, ids.filter { it in order })
+        assertTrue(standup !in ids, "done tasks stay out")
+        // The prerequisite follows the task it blocks, the link is shown, and the note says why it waits.
+        assertEquals(ids.indexOf(logo) + 1, ids.indexOf(approval))
+        assertTrue(context["dependencies"]!!.jsonArray.any { it.jsonObject["from"]!!.jsonPrimitive.content == approval })
+        assertEquals("Waiting for client approval on colours",
+            shown.single { it.getValue("id").jsonPrimitive.content == logo }.getValue("notes").jsonPrimitive.content)
+        // Notes stay out of ordinary requests.
+        val plain = Json.parseToJsonElement(store.assistantContext("rename Final logo to Final logo v2")).jsonObject
+            .getValue("context").jsonObject["tasks"]!!.jsonArray.map { it.jsonObject }
+        assertTrue(plain.none { "notes" in it })
     }
 
     @Test fun priorityQuestionsPutSlippedTasksFirst() = scenario {

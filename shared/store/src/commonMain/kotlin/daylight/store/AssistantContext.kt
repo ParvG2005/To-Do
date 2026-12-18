@@ -106,31 +106,46 @@ internal class AssistantContext(val state: State, val env: Environment, val requ
             .sortedBy { it.second }.map { it.first }
     }
     // "What should I do first", "kya priority hai aaj", "what have I been avoiding": a priority question names
-    // no task either. Bring in, in order: anything timed in the next 3 hours (an interview beats old laundry),
-    // what has slipped (overdue, or pushed later twice or more; oldest original goal first), high-priority
-    // tasks due by the end of the day after tomorrow, then the rest of today. Each carries its slip history.
+    // no task either. Bring in, in order: anything timed in the next 3 hours, soonest first (an interview beats
+    // old laundry); what has slipped (overdue, even by minutes, or pushed later or dropped twice or more;
+    // oldest original goal first); high-priority tasks due by the end of the day after tomorrow; repeating
+    // obligations with an open occurrence today (shifts, classes); then the rest of today. An open
+    // prerequisite follows the task it blocks, so the model can see why it can't start yet.
     private val focus: List<Task> = run {
         val question = Regex("""\b(what|whats|which|show|list|any|kya|kaun|tell me|where)\b""")
         val ask = Regex("""\b(priorit\w*|first|focus|important|urgent|avoid\w*|delay\w*|postpon\w*|moving|pushing|pehle|zaroori)\b""")
         if (!question.containsMatchIn(query) || !ask.containsMatchIn(query)) return@run emptyList()
         val today = env.today()
         val zone = env.zone()
-        val now = env.now().toEpochMilliseconds()
-        pool.filter { t -> t.deletedAt == null && !t.done && t.repeatRule == null && t.deadline != null }
-            .mapNotNull { t ->
-                val day = t.deadline!!.localDate(zone)
-                val soon = t.deadline!!.epochMillis?.let { it in now..now + 3 * 3_600_000L } == true
-                val rank = when {
-                    soon -> 0
-                    day < today || t.slips.size >= 2 -> 1
-                    t.priority == "high" && day <= today.shift(2) -> 2
-                    day == today -> 3
-                    else -> return@mapNotNull null
-                }
-                Triple(t, rank, (t.deadlineMoves.firstOrNull()?.from ?: t.deadline)!!.localDate(zone))
+        val instant = env.now()
+        val now = instant.toEpochMilliseconds()
+        val series = SeriesEngine(env, state.exceptions)
+        val open = pool.filter { t -> t.deletedAt == null && !t.done }
+        val ranked = open.mapNotNull { t ->
+            val due = t.deadline
+            if (t.repeatRule != null) {
+                val todays = series.between(t, today, today).filter { it.status == "open" || it.status == "postponed" }
+                return@mapNotNull if (todays.isEmpty()) null else Triple(t, 3, todays.first().start.epochMillis ?: 0L)
             }
-            .sortedWith(compareBy({ it.second }, { it.third })).map { it.first }
+            val goal = (t.deadlineMoves.firstOrNull()?.from ?: due)?.let { it.epochMillis ?: it.localDate(zone).toEpochDays() * 86_400_000L }
+            if (due == null) {
+                // A goal dropped after slipping is still being avoided.
+                return@mapNotNull if (t.slips.size >= 2 && goal != null) Triple(t, 1, goal) else null
+            }
+            val day = due.localDate(zone)
+            when {
+                due.epochMillis?.let { it in now..now + 3 * 3_600_000L } == true -> Triple(t, 0, due.epochMillis)
+                due.isOverdue(instant, zone) || t.slips.size >= 2 -> Triple(t, 1, goal!!)
+                t.priority == "high" && day <= today.shift(2) -> Triple(t, 2, goal!!)
+                day == today -> Triple(t, 4, goal!!)
+                else -> null
+            }
+        }.sortedWith(compareBy({ it.second }, { it.third })).map { it.first }
+        val waitingOn = state.edges.values.groupBy({ it.to }, { it.from })
+        ranked.flatMap { t -> listOf(t) + waitingOn[t.id].orEmpty().mapNotNull { state.tasks[it] }.filter { !it.done && it in open } }
+            .distinctBy { it.id }
     }
+    private val focusIds = focus.mapTo(hashSetOf()) { it.id }
     private val kept = (exact + exactItems + dated + focus + alternatives + direct + related).distinctBy { it.id }
         .take(MAX_MATCHES).mapTo(hashSetOf()) { it.id }
     private val selected = (exact + dated + focus + alternatives + direct + related + exactItems).distinctBy { it.id }
@@ -230,6 +245,8 @@ internal class AssistantContext(val state: State, val env: Environment, val requ
             put("slipped", t.slips.size)
             t.deadlineMoves.first().from?.let { put("firstDue", it.publicDate()) }
         }
+        // For a priority question, a short note can say why a task is waiting ("waiting for client approval").
+        if (t.id in focusIds && t.notes.isNotBlank()) put("notes", t.notes.trim().take(80))
         t.repeatRule?.let { rule ->
             put("paused", rule.pauses.any { it.start <= env.today().toString() && (it.end ?: "9999-12-31") >= env.today().toString() })
             put("frequency", rule.frequency)
