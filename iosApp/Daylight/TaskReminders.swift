@@ -76,6 +76,8 @@ struct ReminderEditor: View {
     @State private var minutes = 10
     @State private var days = 0
     @State private var moment = Date.distantPast
+    @State private var first: [AnyHashable]?
+    private var fields: [AnyHashable] { [anchor, mode, minutes, days, moment] }
     private var owner: Item {
         var root = item
         while root.repeatRule == nil, let parent = root.parentId.flatMap(model.state.item) { root = parent }
@@ -92,7 +94,8 @@ struct ReminderEditor: View {
     }
     var body: some View {
         EditorForm(title: original.id.isEmpty ? "Add alert" : "Edit alert",
-                   enabled: anchor != "none" || moment > model.now, save: save) {
+                   enabled: anchor != "none" || moment > model.now, save: save,
+                   changed: first != nil && fields != first, isPrivate: !model.state.isPublic([item.id])) {
             Section("Remind me") {
                 Picker("Relative to", selection: $anchor) {
                     if !recurring { Text("Specific date and time").tag("none") }
@@ -149,6 +152,7 @@ struct ReminderEditor: View {
             } else if let ms = original.epochMillis { moment = Date(timeIntervalSince1970: Double(ms) / 1000) }
             else if anchor == "none" { moment = model.now.addingTimeInterval(3600) }
             else { moment = Dates.format("HH:mm").date(from: original.time ?? "09:00") ?? model.now }
+            first = fields
         }.onChange(of: anchor) { _, value in
             if value == "none" && moment <= model.now { moment = model.now.addingTimeInterval(3600) }
         }

@@ -3,6 +3,12 @@ package daylight.store
 import daylight.core.*
 import kotlinx.datetime.*
 
+/** Completing was refused because of these open tasks. The apps ask "Complete anyway?" and name them. */
+internal class WaitingTasks(val ids: List<String>) : IllegalArgumentException("Complete anyway?")
+
+/** A title short enough to fit in an error message. */
+internal fun String.short() = if (length <= 40) this else take(39).trimEnd() + "…"
+
 internal class SeriesChanges(private val state: State, private val env: Environment) {
     private val tasks = state.tasks
     private val now = env.now().toEpochMilliseconds()
@@ -12,26 +18,43 @@ internal class SeriesChanges(private val state: State, private val env: Environm
     private fun owner(t: Task): Task? = if (t.repeatRule != null) t else tree.ancestors(t.id)
         .mapNotNull { tasks[it] }.firstOrNull { it.repeatRule != null }
 
+    private fun occurrence(command: CompleteTasks, parent: Task?): Occurrence? = if (parent == null) null else
+        command.occurrenceId?.let { series.find(parent, it) } ?: series.due(parent).first
+
+    /** The open tasks outside [command] that what it completes still waits on: what "Complete anyway?" names. */
+    fun waitingOn(command: CompleteTasks): List<String> {
+        if (!command.done) return emptyList()
+        val branches = tree
+        val items = command.ids.flatMap { branches.branch(it) }.associateBy { it.id }
+        val planner = state.planner(env)
+        return items.values.filter { !it.done }
+            .flatMap { planner.blocking(it, occurrence(command, owner(it))) }.filter { it !in items }.distinct()
+    }
+
+    private fun resting(t: Task) = "“${t.title.short()}” " +
+        if (t.repeatRule?.pausedOn(env.today()) == true) "is paused. Resume it first." else "has no open date left. Change when it repeats."
+
     fun complete(command: CompleteTasks, selected: List<Task>) {
         val branches = tree
         val items = selected.flatMap { branches.branch(it.id) }.associateBy { it.id }
         val pending = items.keys.toMutableSet()
         val affected = mutableMapOf<String, MutableList<String>>()
+        var resting = 0
         while (pending.isNotEmpty()) {
             val id = pending.firstOrNull { id -> state.edges.values.none { it.to == id && it.from in pending } }
             requireNotNull(id) { "Dependency cycle" }
             val current = tasks.getValue(id)
             val parent = owner(current)
-            val occurrence = if (parent == null) null else {
-                command.occurrenceId?.let { series.find(parent, it) } ?: series.due(parent).first
-            }
+            val occurrence = occurrence(command, parent)
             val blocked = command.done && !current.done && state.planner(env).blocking(current, occurrence).any { it !in items }
-            require(!blocked || command.overrideBlocked) { "Complete anyway?" }
-            if (parent == null) {
+            if (blocked && !command.overrideBlocked) throw WaitingTasks(waitingOn(command))
+            if (parent != null && occurrence == null) {
+                // One paused or finished repeat must not stop the rest of a bulk change.
+                if (++resting == items.size) throw IllegalArgumentException(resting(parent))
+            } else if (parent == null) {
                 tasks[id] = current.mark(command.done, now, blocked)
             } else {
-                requireNotNull(occurrence) { "No open occurrence" }
-                affected.getOrPut(occurrence.id) { mutableListOf() }.add(id)
+                affected.getOrPut(occurrence!!.id) { mutableListOf() }.add(id)
             }
             pending.remove(id)
         }
@@ -76,19 +99,83 @@ internal class SeriesChanges(private val state: State, private val env: Environm
         val already = if (rule.count == null) 0 else Recurrence.expand(id, rule, first, date.shift(-1), location).size
         return copy(versions = if (delta == 0) versions else versions + version,
             repeatRule = rule.copy(startDate = date.toString(), count = rule.count?.minus(already)),
-            blocks = blocks.map { it.shifted(delta, location) },
-            deadline = deadline?.let { it.copy(date = LocalDate.parse(it.date).shift(delta).toString()).validStart(location) })
+            blocks = shifted(delta, location).blocks, deadline = shifted(delta, location).deadline)
+    }
+
+    private fun Task.shifted(days: Int, zone: TimeZone) = copy(
+        blocks = blocks.map { it.shifted(days, zone) },
+        deadline = deadline?.let { it.copy(date = LocalDate.parse(it.date).shift(days).toString()).validStart(zone) })
+
+    private fun Task.zone() = repeatRule?.zone?.let { TimeZone.of(it) } ?: env.zone()
+
+    /** A series keeps its deadline and blocks as if for its start date; each occurrence shifts them by its own
+     * distance from there. A date picked for the task belongs to the latest occurrence on or before it, or to the
+     * first one, so this is how far to move it for storage. A deadline that falls ahead of its occurrence ([lead])
+     * belongs to the next one instead. Zero for a task that doesn't repeat. */
+    fun toSeries(t: Task, date: String, lead: Boolean = false): Int {
+        val rule = t.repeatRule ?: return 0
+        val start = LocalDate.parse(rule.startDate)
+        val picked = LocalDate.parse(date)
+        fun next(from: LocalDate) = Recurrence.expand(t.id, rule, from, from.shift(400), t.zone()).minOfOrNull { it.original.date }
+        fun last() = if (picked < start) null else Recurrence.expand(t.id, rule, start, picked, t.zone()).maxOfOrNull { it.original.date }
+        val occurrence = (if (lead) next(maxOf(start, picked)) else null) ?: last() ?: next(start)
+        return occurrence?.let { LocalDate.parse(it).daysUntil(start) } ?: 0
+    }
+
+    /** [due], as picked for the occurrence on screen, in the form the task stores. */
+    fun deadline(t: Task, due: Deadline?): Deadline? {
+        val placed = due?.resolved(env.zone()) ?: return null
+        val rule = t.repeatRule ?: return placed
+        // Saving the date already shown changes nothing.
+        val shown = series.due(t).first.let { if (it == null) t.deadline else it.deadline }
+        if (shown != null && shown.date == placed.date && shown.time == placed.time) return t.deadline
+        val days = toSeries(t, placed.date, lead = t.deadline?.let { it.date < rule.startDate } == true)
+        return if (days == 0) placed else placed.copy(date = LocalDate.parse(placed.date).shift(days).toString()).validStart(t.zone())
+    }
+
+    fun block(t: Task, block: WorkBlock): WorkBlock {
+        val placed = block.resolved(env.zone())
+        val days = toSeries(t, placed.date)
+        return if (days == 0) placed else placed.shifted(days, t.zone())
     }
 
     fun setRule(t: Task, c: SetRepeat) {
-        val base = if (c.scope == "future") t.split(series.find(t, requireNotNull(c.occurrenceId))) else t
+        val old = t.repeatRule
+        val split = if (c.scope == "future") series.find(t, requireNotNull(c.occurrenceId)) else null
+        val until = c.repeatRule?.until
+        if (split != null && old != null && until != null && until < split.original.date) {
+            // It ends before the next occurrence: there is no future part, so the series itself ends there.
+            require(until >= old.startDate) { "The end date must be after the start date" }
+            tasks[t.id] = t.copy(repeatRule = old.copy(until = until, count = null))
+            state.exceptions.entries.removeAll { (_, occ) -> occ.taskId == t.id && occ.active && occ.original.date > until }
+            return
+        }
+        val base = when {
+            split != null -> t.split(split)
+            old == null -> t
+            else -> {
+                // Moving the start of the whole series moves what is counted from it. Without a repeat, the task
+                // keeps the dates of the occurrence on screen, not those of the first one.
+                val from = LocalDate.parse(old.startDate)
+                val to = c.repeatRule?.startDate ?: series.due(t).first?.original?.date ?: old.startDate
+                val days = from.daysUntil(LocalDate.parse(to))
+                if (days == 0) t else t.shifted(days, t.zone())
+            }
+        }
         val newRule = c.repeatRule?.let { rule ->
-            if (c.scope == "future") rule.copy(startDate = requireNotNull(base.repeatRule).startDate) else rule
+            if (split == null) rule else {
+                // An untouched "after 10 times" counts what already happened, so only the rest is left.
+                val rest = requireNotNull(base.repeatRule)
+                rule.copy(startDate = rest.startDate, count = if (rule.count == old?.count) rest.count else rule.count)
+            }
         }
         newRule?.validate()
         tasks[t.id] = base.copy(repeatRule = newRule, versions = if (c.scope == "all") emptyList() else base.versions)
+        val today = env.today().toString()
         state.exceptions.entries.removeAll { (_, occ) ->
-            occ.taskId == t.id && occ.status != "done" && (c.scope == "all" || occ.original.date >= base.repeatRule!!.startDate)
+            // Finished history stays: done, and what was skipped or deleted before today.
+            val past = occ.status in setOf("skipped", "canceled") && occ.original.date < today
+            occ.taskId == t.id && occ.status != "done" && !past && (c.scope == "all" || occ.original.date >= base.repeatRule!!.startDate)
         }
     }
 

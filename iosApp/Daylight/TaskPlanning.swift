@@ -29,6 +29,7 @@ struct BlockEditor: View {
     var original:WorkBlock?
     var occurrence:String?
     @State private var block = WorkBlock.new(Date())
+    @State private var first:WorkBlock?
     @State private var scope = false
     @State private var deleting = false
     var existing:Bool { original?.id.isEmpty == false }
@@ -47,7 +48,7 @@ struct BlockEditor: View {
             deleting = false
             if occurrence != nil { scope = true; return false }
             return commit("all")
-        }) {
+        },changed:first != nil && block != first,isPrivate:!model.state.isPublic(ids)) {
             Section("Work block") { BlockFields(block:$block) }
             if warning { Label("A prerequisite is scheduled to finish after this starts.",systemImage:"link").foregroundStyle(Color.signal) }
             if existing {
@@ -57,7 +58,7 @@ struct BlockEditor: View {
                     else if commit("all") { dismiss() }
                 }
             }
-        }.onAppear { block = original ?? .new(model.now.addingTimeInterval(3600)) }
+        }.onAppear { block = original ?? .new(model.now.addingTimeInterval(3600)); first = block }
         .confirmationDialog("Change repeating task",isPresented:$scope,titleVisibility:.visible) {
             Button("This one") { if commit("one") { dismiss() } }
             Button("This and future") { if commit("future") { dismiss() } }
@@ -77,14 +78,15 @@ struct PostponeEditor: View {
     @Environment(Planner.self) var model
     let event:PlanEvent
     @State var date = Date()
+    @State private var first:Date?
     var body: some View {
         EditorForm(title:"Postpone",enabled:true,save:{
             model.changeOccurrence(event,status:"postponed",start:Dates.due(date,timed:event.start.time != nil))
             return model.error == nil
-        }) {
+        },changed:first != nil && date != first,isPrivate:!model.state.isPublic([event.taskId])) {
             DatePicker("Move to",selection:$date,displayedComponents:event.start.time == nil ? [.date] : [.date,.hourAndMinute])
                 .clockFormat(model.state.settings.timeFormat)
-        }.onAppear { date = Self.defaultDate(for:event.start.localDate,now:model.now) }
+        }.onAppear { date = Self.defaultDate(for:event.start.localDate,now:model.now); first = date }
         .presentationDetents([.medium])
     }
     /// A missed occurrence (before today) moves to tomorrow at its own time of day; otherwise to the next day.
@@ -100,6 +102,14 @@ struct TaskPlanning: View {
     @Environment(Planner.self) var model
     let item:Item
     var body: some View {
+        if model.state.repeatingParent(item.id) == nil { schedule }
+        if item.warning { Label("Scheduled before a prerequisite finishes",systemImage:"exclamationmark.triangle").foregroundStyle(Color.signal) }
+        if item.reopenedPrerequisite { Label("A prerequisite was reopened",systemImage:"link").foregroundStyle(Color.muted) }
+        TaskReminders(item: item)
+        relationship(true)
+        relationship(false)
+    }
+    @ViewBuilder var schedule: some View {
         Text("Schedule").sectionLabel()
         VStack(spacing:0) {
             ForEach(item.blocks) { block in
@@ -131,11 +141,6 @@ struct TaskPlanning: View {
                 }
             }
         }.padding(.horizontal,14).surface().disabled(model.isArchived)
-        if item.warning { Label("Scheduled before a prerequisite finishes",systemImage:"exclamationmark.triangle").foregroundStyle(Color.signal) }
-        if item.reopenedPrerequisite { Label("A prerequisite was reopened",systemImage:"link").foregroundStyle(Color.muted) }
-        TaskReminders(item: item)
-        relationship(true)
-        relationship(false)
     }
     @ViewBuilder func relationship(_ upstream:Bool) -> some View {
         let edges = model.state.dependencies.filter { upstream ? $0.to == item.id : $0.from == item.id }
@@ -176,10 +181,14 @@ struct LinkEditor: View {
     @State private var query = ""
     var body: some View {
         NavigationStack {
-            List(model.state.visible.filter { $0.id != id && (query.isEmpty || $0.title.localizedStandardContains(query)) }) { task in
-                Button {
-                    if model.send("addDependency",["from":prerequisites ? task.id : id,"to":prerequisites ? id : task.id],toast:"Link added") { dismiss() }
-                } label: { VStack(alignment:.leading) { Text(task.title); Text(model.state.folder(task.listId)?.name ?? "Inbox").foregroundStyle(Color.muted).font(.bodyText(13)) }.multilineTextAlignment(.leading) }
+            let tasks = model.state.linkable(to:id,matching:query)
+            List {
+                if tasks.isEmpty { Text("No matching tasks").foregroundStyle(Color.muted) }
+                ForEach(tasks) { task in
+                    Button {
+                        if model.send("addDependency",["from":prerequisites ? task.id : id,"to":prerequisites ? id : task.id],toast:"Link added") { dismiss() }
+                    } label: { VStack(alignment:.leading) { Text(task.title); Text(model.state.folder(task.listId)?.name ?? "Inbox").foregroundStyle(Color.muted).font(.bodyText(13)) }.multilineTextAlignment(.leading) }
+                }
             }.navigationTitle(prerequisites ? "Blocked by" : "Blocks").searchable(text:$query)
                 .toolbar { Button("Cancel") { dismiss() } }
         }
@@ -189,14 +198,12 @@ struct BlockedDialog: View {
     @Environment(Planner.self) var model
     let action:BlockedAction
     var body: some View {
-        let task = action.ids.compactMap { model.state.item($0) }.first(where:{!$0.blockedBy.isEmpty})
-        let blocker = task?.blockedBy.first(where:{!action.ids.contains($0)}).flatMap { model.state.item($0)?.title } ?? "A prerequisite"
         ZStack {
             Color.black.opacity(0.34).ignoresSafeArea().onTapGesture { model.blockedAction = nil }
             VStack(spacing:13) {
                 Image(systemName:"link").foregroundStyle(Color.muted)
                 Text("Complete anyway?").font(.head(22))
-                Text("“\(blocker)” is still open. \(task?.title ?? "This task") depends on it.").multilineTextAlignment(.center)
+                Text(action.reason(model.state)).multilineTextAlignment(.center)
                 Text("The override is saved in your history.").font(.bodyText(14)).foregroundStyle(Color.muted)
                 Divider()
                 HStack {

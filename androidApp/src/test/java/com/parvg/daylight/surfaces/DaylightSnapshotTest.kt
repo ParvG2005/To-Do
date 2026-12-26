@@ -92,7 +92,7 @@ class DaylightSnapshotTest {
             save(CreateTask("Call with Priya", listId = list, block = block("10:30", 40)))
             save(CreateTask("Book train tickets", listId = list, block = block("13:00", 35), tags = listOf("travel")))
             save(CreateTask("Pay rent", listId = errands, block = block("15:00", 40)))
-            save(CreateTask("Mum’s birthday", repeatRule = RepeatRule("yearly", day)))
+            val birthday = save(CreateTask("Mum’s birthday", repeatRule = RepeatRule("yearly", day)))
             save(CreateTask("Call mum"))
             save(CreateTask("Pick a gift idea"))
             save(CreateTask("Send for review", prerequisites = listOf("Draft slides")))
@@ -133,7 +133,7 @@ class DaylightSnapshotTest {
                 "trash", "backup", "memory", "health", "notifications", "templates", "tags", "capacity",
                 "list/$list", "task/$task", "tracker/$water", "lock", "picker")
             val sheets = listOf("exact-alerts", "allow-notifications", "capture", "newList", "editList/$list", "move", "bulkTags", "addStep/$task", "trackLog/$water", "trackNew", "trackEdit/$water",
-                "trackExcuse/$water", "schedule/$task", "deadline/$task", "repeat/$task", "alerts/$task", "edit/$task")
+                "trackExcuse/$water", "schedule/$task", "deadline/$task", "repeat/$birthday", "alerts/$task", "edit/$task")
             val routes = if (full) pages + sheets else listOf("today", "health", "picker")
             val selected = if (!full) devices.take(1) else devices.filter { profile == null || it.name == profile }
             assertTrue("Unknown DAYLIGHT_SNAPSHOT_PROFILE", selected.isNotEmpty())

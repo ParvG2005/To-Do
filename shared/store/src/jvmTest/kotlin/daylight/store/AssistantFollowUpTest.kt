@@ -171,4 +171,104 @@ class AssistantFollowUpTest {
         assertTrue("Pizza money" in shown)
         assertFalse("Pizza money" in titles("add pay the overdue bill"))
     }
+
+    private fun cards(preview: String) = Json.parseToJsonElement(preview).jsonObject.getValue("cards").jsonArray.map { it.jsonObject }
+    private fun JsonObject.needsOk() = getValue("requiresConfirmation").jsonPrimitive.boolean
+
+    @Test fun aWaitingTaskCanBeCompletedAnyway() = scenario {
+        val cut = run(CreateTask("Final cut"))
+        val captions = run(CreateTask("Check captions"))
+        run(AddDependency(cut, captions))
+        val request = "mark check captions done"
+        val card = preview(request, propose("completeTasks", """{"done":true,"ids":["${shortId(request, captions)}"]}"""))
+        assertEquals("propose", outcome(card), card)
+        assertEquals("Complete anyway? Still open: Final cut", cards(card).single().text("meta"))
+        assertTrue(Json.parseToJsonElement(card).jsonObject.needsOk())
+        assertEquals("true", confirm(card))
+        assertTrue(task(captions).done)
+        assertFalse(task(cut).done)
+    }
+
+    @Test fun finishingBothAtOnceAsksNothing() = scenario {
+        val cut = run(CreateTask("Final cut"))
+        val captions = run(CreateTask("Check captions"))
+        run(AddDependency(cut, captions))
+        val request = "mark final cut and check captions done"
+        val card = preview(request, propose("completeTasks",
+            """{"done":true,"ids":["${shortId(request, captions)}","${shortId(request, cut)}"]}"""))
+        assertFalse(Json.parseToJsonElement(card).jsonObject.needsOk(), card)
+        assertEquals("true", confirm(card))
+    }
+
+    @Test fun aPrivateTaskItWaitsOnIsNotNamed() = scenario {
+        unlock(true)
+        val hidden = run(CreateList("Secret", isPrivate = true))
+        val cut = run(CreateTask("Hidden errand", listId = hidden))
+        val captions = run(CreateTask("Check captions"))
+        run(AddDependency(cut, captions))
+        unlock(false)
+        val request = "mark check captions done"
+        val card = preview(request, propose("completeTasks", """{"done":true,"ids":["${shortId(request, captions)}"]}"""))
+        assertEquals("Complete anyway? Still open: 1 task", cards(card).single().text("meta"))
+        assertFalse("Hidden" in card || "Secret" in card)
+    }
+
+    @Test fun aWaitingRepeatCanBeCompletedAnyway() = scenario {
+        val cut = run(CreateTask("Final cut"))
+        val gym = run(CreateTask("Weekly upload", repeatRule = RepeatRule("daily", "2026-12-15")))
+        run(AddDependency(cut, gym))
+        val request = "mark weekly upload done today"
+        val id = shortId(request, gym)
+        val card = preview(request, propose("completeTasks", """{"done":true,"ids":["$id"],"occurrenceId":"$id@2026-12-15"}"""))
+        assertEquals("propose", outcome(card), card)
+        assertEquals("Complete anyway? Still open: Final cut", cards(card).single().text("meta"))
+        assertEquals("true", confirm(card), card)
+    }
+
+    @Test fun aTaskIsCompletedWithItsOpenSteps() = scenario {
+        val rules = run(CreateTask("Sign off routing rules"))
+        val step = run(CreateTask("Ask the vendor", parentId = rules))
+        val request = "mark sign off routing rules done"
+        val card = preview(request, propose("completeTasks", """{"done":true,"ids":["${shortId(request, rules)}"]}"""))
+        assertEquals("propose", outcome(card), card)
+        assertTrue(Json.parseToJsonElement(card).jsonObject.needsOk())
+        assertEquals("true", confirm(card))
+        assertTrue(task(step).done)
+    }
+
+    @Test fun anExistingLinkDoesNotBlockTheRest() = scenario {
+        val approve = run(CreateTask("Get trip approved"))
+        val book = run(CreateTask("Book return flight"))
+        run(AddDependency(approve, book))
+        val request = "get trip approved has to happen before book return flight, and make book return flight high priority"
+        val a = shortId(request, approve); val b = shortId(request, book)
+        val link = """{"arguments":{"from":"$a","to":"$b"},"tool":"addDependency"}"""
+        val both = preview(request, """{"commands":[$link,{"arguments":{"id":"$b","priority":"high"},"tool":"editTask"}],""" +
+            """"message":"","outcome":"propose","requiresConfirmation":false}""")
+        assertEquals("propose", outcome(both), both)
+        assertEquals(1, cards(both).size)
+        assertEquals("true", confirm(both))
+        assertEquals("high", task(book).priority)
+        val again = preview(request, propose("addDependency", """{"from":"$a","to":"$b"}"""))
+        assertEquals("unchanged", outcome(again), again)
+    }
+
+    @Test fun whatIsMissingIsSaidPlainly() = scenario {
+        run(SaveTracker(starters.single { it.starterKind == "sleep" }))
+        val sleep = snapshot().tracking!!.trackers.single().id
+        val request = "log sleep from 2 am"
+        val card = preview(request, propose("logEntry",
+            """{"trackerId":"${shortId(request, sleep)}","values":[{"fieldId":"bed","value":"02:00"}]}"""))
+        assertEquals("clarify", outcome(card))
+        assertEquals("I also need “Wake time” to log this.", Json.parseToJsonElement(card).jsonObject.text("message"))
+        assertEquals(listOf("Sleep"), trackers("woke up at 9"))
+    }
+
+    @Test fun aLinkThatCannotWorkSaysWhy() = scenario {
+        val trip = run(CreateTask("Amma coming to stay"))
+        val sheets = run(CreateTask("Find clean sheets", parentId = trip))
+        val request = "find clean sheets has to be done before amma coming to stay"
+        val card = preview(request, propose("addDependency", """{"from":"${shortId(request, sheets)}","to":"${shortId(request, trip)}"}"""))
+        assertEquals("A task can’t wait on its own steps, or a step on its own task.", Json.parseToJsonElement(card).jsonObject.text("message"))
+    }
 }

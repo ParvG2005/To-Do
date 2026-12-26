@@ -17,6 +17,12 @@ struct DestinationPicker: View {
         }
     }
 }
+struct OpenSettingsButton: View {
+    var body: some View {
+        Button("Open Settings") { if let url = URL(string:UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }
+            .font(.bodyText(14,bold:true)).frame(minHeight:44)
+    }
+}
 struct PriorityPicker: View {
     @Binding var value: String
     var body: some View {
@@ -79,6 +85,7 @@ struct CaptureSheet: View {
     @State private var block: WorkBlock?
     @State private var rule: RepeatRule?
     @State private var showingRepeat = false
+    @State private var newList = false
     @State private var previousTitle = ""
     @State private var previousList: String?
     @State private var manualPlan = false
@@ -103,6 +110,9 @@ struct CaptureSheet: View {
     var canAdd: Bool { parsedInput.text == title ? !actualTitle.isEmpty : !title.clean.isEmpty }
     var planBlock:WorkBlock? { manualPlan ? block : parsed.block }
     var planRule:RepeatRule? { manualPlan ? rule : parsed.repeatRule }
+    /// Prerequisite lines that would not become a link.
+    var unmatched:[String] { model.state.unmatchedPrerequisites(prerequisites.nonemptyLines,parent:parent) }
+    var isPrivate:Bool { parent.map { !model.state.isPublic([$0]) } ?? !model.state.isPublicList(list) }
     func editPlan() { if !manualPlan { block = parsed.block; rule = parsed.repeatRule; manualPlan = true } }
     var body: some View {
         VStack(spacing:12) {
@@ -129,6 +139,7 @@ struct CaptureSheet: View {
                         }
                     }.frame(minHeight:44)
                     if let message = model.speech.message { Text(message).font(.bodyText(13)).foregroundStyle(Color.signal) }
+                    if model.speech.denied { OpenSettingsButton() }
                     if let due {
                         Button { manual = nil; ignoreDate = true } label: {
                             HStack { Image(systemName:"calendar"); Text(due.label(model.now,model.state.settings.timeFormat)); Image(systemName:"xmark") }.chip(active:true)
@@ -155,7 +166,10 @@ struct CaptureSheet: View {
                     ScrollView(.horizontal,showsIndicators:false) {
                         HStack(spacing:18) {
                             if parent == nil {
-                                Menu { DestinationPicker(selection:$list) } label: { Label(model.state.folder(list)?.name ?? "Inbox",systemImage:"tray") }
+                                Menu {
+                                    DestinationPicker(selection:$list)
+                                    Button("New list",systemImage:"plus") { focused = false; newList = true }
+                                } label: { Label(model.state.folder(list)?.name ?? "Inbox",systemImage:"tray") }
                             }
                             Menu { PriorityPicker(value:$priority) } label: { Label(priority == "none" ? "Priority":priority.capitalized,systemImage:"flag") }
                             Button { editPlan(); focused = false; showingRepeat = true } label: { Label("Repeat",systemImage:"repeat") }
@@ -173,6 +187,10 @@ struct CaptureSheet: View {
                                 BlockFields(block:Binding(get:{b},set:{editPlan(); block = $0}))
                             }
                             TextField("Prerequisites, one title per line",text:$prerequisites,axis:.vertical)
+                            if !unmatched.isEmpty {
+                                Text("No open task matches " + unmatched.map { "“\($0)”" }.joined(separator:", ") + ".")
+                                    .font(.bodyText(13)).foregroundStyle(Color.muted).frame(maxWidth:.infinity,alignment:.leading)
+                            }
                             Divider()
                             TextField("Tags, separated by commas",text:$tags)
                             Divider()
@@ -189,7 +207,7 @@ struct CaptureSheet: View {
             }.scrollDismissesKeyboard(.interactively)
         }.padding(.horizontal,20).padding(.top,24)
         .presentationDetents([.height(320),.large],selection:$detent)
-        .interactiveDismissDisabled(!title.isEmpty || expanded)
+        .draft(!title.isEmpty || expanded || rule != nil,isPrivate:isPrivate)
         .onAppear { if mic { listen() } else { focused = true } }
         // End the keyboard transition before the sheet is suspended. Keep the draft in place.
         .onChange(of: phase) {
@@ -208,8 +226,9 @@ struct CaptureSheet: View {
         }
         .onDisappear { model.speech.stop() }
         .sheet(isPresented:$showingRepeat) {
-            RepeatEditor(title:actualTitle,initial:rule,anchor:planBlock?.start.localDate ?? due?.localDate ?? model.now) { value in rule = value; return true }
+            RepeatEditor(title:actualTitle,initial:rule,anchor:planBlock?.start.localDate ?? due?.localDate ?? model.now,isPrivate:isPrivate) { value in rule = value; return true }
         }
+        .sheet(isPresented:$newList) { FolderEditor(id:nil) { list = $0 } }
     }
     @ViewBuilder var suggestions: some View {
         if matched { Button("Revert suggestion") { revertSuggestion() } }
@@ -293,7 +312,8 @@ struct CaptureSheet: View {
         fields["prerequisites"] = prerequisites.nonemptyLines
         fields["block"] = planBlock?.payload
         fields["repeatRule"] = planRule?.payload
-        if model.send("createTask",fields,toast:"Task added") {
+        let skipped = unmatched.count
+        if model.send("createTask",fields,toast:skipped == 0 ? "Task added" : "Task added · \(skipped) not linked") {
             dismiss()
         } else {
             submitting = false
@@ -305,6 +325,8 @@ struct EditorForm<Content: View>: View {
     var title: String
     var enabled: Bool
     var save: () -> Bool
+    var changed = false
+    var isPrivate = true
     @ViewBuilder var content: () -> Content
     var body: some View {
         NavigationStack {
@@ -315,17 +337,19 @@ struct EditorForm<Content: View>: View {
                     ToolbarItem(placement:.cancellationAction) { Button("Cancel") { dismiss() } }
                     ToolbarItem(placement:.confirmationAction) { Button("Save") { if save() { dismiss() } }.disabled(!enabled) }
                 }
-        }
+        }.draft(changed,isPrivate:isPrivate)
     }
 }
 struct FolderEditor: View {
     @Environment(Planner.self) var model
     var id: String?
+    /// Called with the new list's ID, for a form that files into it.
+    var created: (String) -> Void = { _ in }
     @State private var name = ""
     @State private var isPrivate = false
     @State private var color = "blue"
     var body: some View {
-        EditorForm(title:id == nil ? "New list" : "Edit list",enabled:!name.clean.isEmpty,save:save) {
+        EditorForm(title:id == nil ? "New list" : "Edit list",enabled:!name.clean.isEmpty,save:save,changed:changed,isPrivate:isPrivate || model.state.folder(id)?.isPrivate == true) {
             TextField("List name",text:$name)
             Picker("Colour",selection:$color) {
                 ForEach(["blue","moss","plum","slate"],id:\.self) { Text($0.capitalized).tag($0) }
@@ -339,10 +363,17 @@ struct FolderEditor: View {
             if let current = model.state.folder(id) { name = current.name; color = current.color; isPrivate = current.isPrivate }
         }
     }
+    private var changed: Bool {
+        let old = model.state.folder(id)
+        return name != (old?.name ?? "") || color != (old?.color ?? "blue") || isPrivate != (old?.isPrivate ?? false)
+    }
     func save() -> Bool {
         var args: [String:Any] = ["name":name.clean,"color":color,"isPrivate":isPrivate]
         args["id"] = id
-        return model.send(id == nil ? "createList":"editList",args)
+        let known = Set(model.state.lists.map(\.id))
+        guard model.send(id == nil ? "createList":"editList",args) else { return false }
+        if id == nil, let new = model.state.lists.first(where:{ !known.contains($0.id) }) { created(new.id) }
+        return true
     }
 }
 struct EditItemSheet: View {
@@ -355,10 +386,10 @@ struct EditItemSheet: View {
     @State private var priority = "none"
     @State private var due: Due?
     var body: some View {
-        EditorForm(title:"Edit task",enabled:!title.clean.isEmpty,save:save) {
+        EditorForm(title:"Edit task",enabled:!title.clean.isEmpty,save:save,changed:changed,isPrivate:!model.state.isPublic([item.id])) {
             TextField("Title",text:$title,axis:.vertical)
             PriorityPicker(value:$priority)
-            Section { DeadlineControls(due:$due) }
+            if model.state.repeatingParent(item.id) == nil { Section { DeadlineControls(due:$due) } }
             Section("Tags") { TextField("Separate with commas",text:$tags) }
             Section("Notes") { TextField("Add notes",text:$notes,axis:.vertical).lineLimit(3...10) }
             Section("Links") { TextField("One link per line",text:$links,axis:.vertical).textInputAutocapitalization(.never).autocorrectionDisabled() }
@@ -367,9 +398,16 @@ struct EditItemSheet: View {
             notes = item.notes; priority = item.priority; due = item.deadline
         }
     }
+    private var changed: Bool {
+        title != item.title || notes != item.notes || priority != item.priority || due != item.deadline ||
+            tags != item.tags.joined(separator:", ") || links != item.links.joined(separator:"\n")
+    }
     func save() -> Bool {
-        var args:[String:Any] = ["id":item.id,"title":title.clean,"notes":notes,"priority":priority,"tags":tags.wordsByComma,"links":links.nonemptyLines,"clearDeadline":due == nil]
-        args["deadline"] = due?.fields
+        var args:[String:Any] = ["id":item.id,"title":title.clean,"notes":notes,"priority":priority,"tags":tags.wordsByComma,"links":links.nonemptyLines]
+        if due != item.deadline {
+            args["clearDeadline"] = due == nil
+            args["deadline"] = due?.fields
+        }
         return model.send("editTask",args)
     }
 }

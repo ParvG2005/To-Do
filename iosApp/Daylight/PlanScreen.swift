@@ -168,8 +168,13 @@ struct RangeEditor: View {
     @State private var end = Date()
     @State private var rolling = false
     @State private var length = 7
+    private var changed:Bool {
+        let dates = period.dates(model.now)
+        return name != period.name || tag != (period.tag ?? "") || list != period.listId || rolling != (period.rollingDays != nil) ||
+            (rolling ? length != (period.rollingDays ?? 7) : [start,end].map(Dates.day) != [dates.0,dates.1].map(Dates.day))
+    }
     var body: some View {
-        EditorForm(title:period.id.isEmpty ? "Save range" : "Edit range",enabled:!name.clean.isEmpty,save:save) {
+        EditorForm(title:period.id.isEmpty ? "Save range" : "Edit range",enabled:!name.clean.isEmpty,save:save,changed:changed,isPrivate:!model.state.isPublicList(list)) {
             TextField("Name",text:$name)
             Toggle("Start today and roll forward",isOn:$rolling)
             if rolling { Stepper("\(length) days",value:$length,in:2...92) }

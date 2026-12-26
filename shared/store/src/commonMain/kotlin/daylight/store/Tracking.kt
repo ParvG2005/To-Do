@@ -30,22 +30,25 @@ internal class TrackEditor(private val s: State, private val env: Environment, p
     private fun save(t: Tracker): String {
         val old = if (t.id.isEmpty()) null else read(t.id, true)
         if (t.isPrivate) unlock()
-        require(t.name.isNotBlank() && t.icon.isNotBlank() && t.checkIn in setOf("auto", "pinned", "hidden"))
+        require(t.name.isNotBlank()) { "Name this tracker" }
+        require(t.icon.isNotBlank() && t.checkIn in setOf("auto", "pinned", "hidden"))
         require(t.color in setOf("blue", "moss", "purple", "rose", "teal", "slate", "olive"))
         require(t.fields.any { !it.hidden && it.type != "derived" }) { "Add a field" }
         require(t.fields.map { it.id }.distinct().size == t.fields.size)
-        require(t.fields.count { it.type == "derived" && !it.hidden } <= 1)
+        require(t.fields.count { it.type == "derived" && !it.hidden } <= 1) { "Use only one calculated field" }
         require(t.starterKind == null || TrackStarters.all(today).any { it.starterKind == t.starterKind })
         require(old == null || old.starterKind == t.starterKind)
         require(!(t.healthRead || t.healthWrite) || t.starterKind in setOf("fitness", "period", "water", "sleep"))
         val fields = t.fields.map { f ->
-            require(f.name.isNotBlank() && f.id.isNotBlank() && f.type in setOf("number", "duration", "time", "yesNo", "count", "scale", "single", "multi", "text", "derived"))
-            require(f.options.all { it.name.isNotBlank() && it.id.isNotBlank() } && f.options.map { it.id }.distinct().size == f.options.size)
+            require(f.name.isNotBlank()) { "Name every field" }
+            require(f.id.isNotBlank() && f.type in setOf("number", "duration", "time", "yesNo", "count", "scale", "single", "multi", "text", "derived"))
+            require(f.options.all { it.name.isNotBlank() }) { "Name every option" }
+            require(f.options.all { it.id.isNotBlank() } && f.options.map { it.id }.distinct().size == f.options.size)
             TrackMath.convert(1.0, f.unit, f.displayUnit)
             if (f.type == "derived" && !f.hidden) {
                 val types = f.inputs.map { input -> t.fields.firstOrNull { !it.hidden && it.id == input }?.type }
                 require((f.formula == "elapsed" && types == listOf("time", "time")) ||
-                    (f.formula == "sum" && types.size >= 2 && types.all { it == "number" })) { "Check derived inputs" }
+                    (f.formula == "sum" && types.size >= 2 && types.all { it == "number" })) { "Choose which fields to calculate from" }
                 require(f.inputs.distinct() == f.inputs)
             }
             val prior = old?.fields?.find { it.id == f.id }
@@ -55,7 +58,8 @@ internal class TrackEditor(private val s: State, private val env: Environment, p
             }
         } + old?.fields.orEmpty().filter { prior -> t.fields.none { it.id == prior.id } }.map { it.copy(hidden = true) }
         t.goal?.let { g ->
-            require(g.period in setOf("day", "week", "month", "custom") && g.target.isFinite() && (g.target > 0 || g.atMost && g.target == 0.0))
+            require(g.period in setOf("day", "week", "month", "custom") && g.target.isFinite())
+            require(g.target > 0 || g.atMost && g.target == 0.0) { "Enter a goal above 0" }
             if (g.fieldId != null) require(fields.any { !it.hidden && it.id == g.fieldId && it.type in setOf("count", "number", "duration", "derived") }) { "Choose a goal field" }
             if (g.period == "custom") {
                 if (g.rangeId != null) require(g.rangeId in s.ranges)
@@ -80,7 +84,12 @@ internal class TrackEditor(private val s: State, private val env: Environment, p
             order = old?.let { t.order } ?: s.trackers.size, revisions = revisions)
         for (link in s.trackLinks.values.filter { it.trackerId == id }) {
             val editable = link.values.filter { v -> fields.any { it.id == v.fieldId && !it.hidden && it.type != "derived" } }
-            s.trackLinks[link.taskId] = link.copy(values = TrackMath.values(stored, editable))
+            val values = try { TrackMath.values(stored, editable) } catch (e: IllegalArgumentException) {
+                val task = s.tasks[link.taskId]
+                val name = if (task == null || s.lists[task.listId]?.isPrivate == true) "A linked task" else "“${task.title.short()}”"
+                throw IllegalArgumentException("$name logs here when done. ${e.message}: add a default value, or unlink it.")
+            }
+            s.trackLinks[link.taskId] = link.copy(values = values)
         }
         s.trackers[id] = stored
         return id

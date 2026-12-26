@@ -162,7 +162,7 @@ struct EventRow: View {
             .confirmationDialog("Delete repeating task",isPresented:$deleting,titleVisibility:.visible) {
                 Button("This one",role:.destructive) { model.changeOccurrence(event,status:"canceled") }
                 Button("This and future",role:.destructive) {
-                    if let key = event.occurrenceId { model.send("setRepeat",["id":task.id,"scope":"future","occurrenceId":key],toast:"Future occurrences removed") }
+                    if let key = event.occurrenceId { model.endSeries(task.id,from:key) }
                 }
                 Button("All",role:.destructive) { model.send("deleteTasks",["ids":[task.id]],toast:"Task deleted") }
             }

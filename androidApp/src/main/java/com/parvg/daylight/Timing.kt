@@ -55,10 +55,24 @@ import androidx.compose.ui.text.input.KeyboardType
         Text(label,Modifier.weight(1f));Switch(on,change)
     }
 }
-@Composable fun RuleEditor(initial:RepeatRule?,model:Planner?=null,onSave:(RepeatRule?)->Unit) {
+@Composable fun RuleEditor(initial:RepeatRule?,model:Planner?=null,times:List<String> = emptyList(),onSave:(RepeatRule?)->Unit) {
     var show by rememberSaveable { mutableStateOf(false) }
     Line("Repeat",initial?.frequency?.replaceFirstChar{it.uppercase()}?:"Never",Icons.Rounded.Repeat){show=true}
-    if(show) RuleDialog(initial,{show=false},model){show=false;onSave(it)}
+    if(show) RuleDialog(initial,{show=false},model,times){show=false;onSave(it)}
+}
+
+/** 09:00, or the next hour that is not in the rule yet. */
+internal fun nextTime(times:List<String>):String =
+    (0 until 1440).map{LocalTime.of(9,0).plusMinutes(it*60L+it/24).toString()}.first{it !in times}
+
+/** Names the field to correct, or null when the rule can be saved. */
+internal fun ruleProblem(rule:RepeatRule):String? = when {
+    rule.interval !in 1..9999 -> "“Every” must be a number from 1 to 9,999."
+    rule.count?.let{it<1}==true -> "“Occurrences” must be 1 or more."
+    rule.until?.let{LocalDate.parse(it)<LocalDate.parse(rule.startDate)}==true -> "“Ends” can’t be before “Starts”."
+    rule.times.distinct().size<rule.times.size -> "Each “Time” must be different."
+    runCatching{rule.validate()}.isFailure -> "Check the dates, interval and times."
+    else -> null
 }
 
 /**
@@ -71,12 +85,13 @@ internal fun postponeDefault(start:Deadline,today:LocalDate):Deadline {
     return start.copy(date=next.toString(),epochMillis=null)
 }
 
-@Composable internal fun RuleDialog(initial:RepeatRule?,close:()->Unit,model:Planner?=null,save:(RepeatRule?)->Unit){
+@Composable internal fun RuleDialog(initial:RepeatRule?,close:()->Unit,model:Planner?=null,times:List<String> = emptyList(),save:(RepeatRule?)->Unit){
     val context=LocalContext.current
+    val today=model?.today?:LocalDate.now()
     val saver=remember { Saver<RepeatRule,String>(
         save={codec.encodeToString(RepeatRule.serializer(),it)},
         restore={codec.decodeFromString<RepeatRule>(it)}) }
-    var rule by rememberSaveable(stateSaver=saver){mutableStateOf(initial?:RepeatRule("daily",LocalDate.now().toString()))}
+    var rule by rememberSaveable(stateSaver=saver){mutableStateOf(initial?:RepeatRule("daily",today.toString(),times=times))}
     var interval by rememberSaveable {mutableStateOf(rule.interval.toString())}
     var count by rememberSaveable {mutableStateOf(rule.count?.toString()?:"")}
     var problem by rememberSaveable {mutableStateOf<String?>(null)}
@@ -84,7 +99,7 @@ internal fun postponeDefault(start:Deadline,today:LocalDate):Deadline {
     val dates by produceState<List<String>>(emptyList(),candidate) {
         value=withContext(Dispatchers.Default) {
             val json=codec.encodeToString(RepeatRule.serializer(),candidate)
-            codec.decodeFromString<List<String>>(openStore(context).preview(json))
+            codec.decodeFromString<List<String>>((model?.store?:openStore(context)).preview(json))
         }
     }
     AlertDialog(onDismissRequest=close,title={Text("Repeat")},text={
@@ -126,18 +141,17 @@ internal fun postponeDefault(start:Deadline,today:LocalDate):Deadline {
                     Action(Icons.Rounded.Close,"Remove time"){rule=rule.copy(times=rule.times.filterIndexed{j,_->i!=j})}
                 }
             }
-            TextButton({rule=rule.copy(times=rule.times+"09:00")}){Text("+ Add time")}
+            TextButton({rule=rule.copy(times=rule.times+nextTime(rule.times))}){Text("+ Add time")}
             Option("Device local time",rule.zone==null){rule=rule.copy(zone=if(it)null else ZoneId.systemDefault().id)}
             rule.zone?.let { tz -> ZoneChoice(tz){rule=rule.copy(zone=it)} }
             Strip {
                 Chip("Never ends",rule.until==null && count.isEmpty()){count="";rule=rule.copy(until=null,count=null)}
-                Chip("Until",rule.until!=null){count="";rule=rule.copy(count=null,until=rule.until?:rule.startDate)}
+                Chip("Until",rule.until!=null){count="";rule=rule.copy(count=null,until=rule.until?:maxOf(rule.startDate,today.toString()))}
                 Chip("After",count.isNotEmpty()){count="10";rule=rule.copy(until=null,count=10)}
             }
             rule.until?.let{end->PickDate("Ends",end){rule=rule.copy(until=it)}}
             if(rule.count!=null)NumberField("Occurrences",count){count=it}
             if(initial!=null){
-                val today=LocalDate.now()
                 val pause=rule.pauses.lastOrNull { it.end==null || it.end.orEmpty()>=today.toString() }
                 Option("Pause series",pause!=null){enabled->
                     rule=rule.copy(pauses=if(enabled)rule.pauses+PauseRange(today.toString()) else
@@ -158,8 +172,8 @@ internal fun postponeDefault(start:Deadline,today:LocalDate):Deadline {
             problem?.let{Text(it,color=colors.error)}
         }
     },confirmButton={TextButton({
-        val result=candidate
-        if(runCatching{result.validate()}.isSuccess)save(result) else problem="Check the dates, interval and times."
+        problem=ruleProblem(candidate)
+        if(problem==null)save(candidate)
     }){Text("Save")}},dismissButton={TextButton(close){Text("Cancel")}})
 }
 
@@ -187,7 +201,9 @@ internal fun postponeDefault(start:Deadline,today:LocalDate):Deadline {
         Strip { listOf("one" to "This one","future" to "This and future","all" to "All").filterNot{it.first=="one" && kind=="repeat"}.forEach{(key,title)->Chip(title,key==scope){scope=key}} }
     }
     if(kind=="repeat"){
-        RuleEditor(task?.repeatRule,model){submit(SetRepeat(id,it,occurrence,scope))}
+        fun save(rule:RepeatRule?)=submit(SetRepeat(id,rule,occurrence,scope))
+        // Nothing to review yet: go straight to the rule, and Cancel closes the sheet with it.
+        if(task?.repeatRule==null)RuleDialog(null,model::dismiss,model){save(it)} else RuleEditor(task.repeatRule,model){save(it)}
         return
     }
     Strip {

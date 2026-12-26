@@ -415,6 +415,9 @@ fun BulkBar(model: Planner) {
 fun ListsScreen(model: Planner) {
     var filter by rememberSaveable { mutableStateOf("") }
     var expanded by rememberSaveable { mutableStateOf<String?>(null) }
+    var using by rememberSaveable { mutableStateOf<String?>(null) }
+    OnRelock(model) { filter = "" }
+    model.state.templates.find { it.id == using }?.let { UseTemplate(model, it) { using = null } }
     val visible = model.visible
     val tags = visible.flatMap { it.tags }.distinct().sorted()
     val end = planWeek(model.today, model.state.settings.firstWeekday).plusDays(6)
@@ -503,10 +506,7 @@ fun ListsScreen(model: Planner) {
                     Section("Templates")
                     Panel {
                         model.state.templates.take(3).forEach { entry ->
-                            Line(entry.name, "${entry.count} steps", Icons.Rounded.ContentCopy) {
-                                if (model.send(ApplyTemplate(entry.id, anchor = model.today.toString()), "Template applied"))
-                                    model.lastId?.let { model.open("task/$it") }
-                            }
+                            Line(entry.name, "${entry.count} steps", Icons.Rounded.ContentCopy) { using = entry.id }
                         }
                         Line("All templates") { model.open("templates") }
                     }
@@ -547,6 +547,7 @@ fun SearchScreen(model: Planner) {
     var from by rememberSaveable { mutableStateOf<String?>(null) }
     var through by rememberSaveable { mutableStateOf<String?>(null) }
     var dates by rememberSaveable { mutableStateOf(false) }
+    OnRelock(model) { text = ""; tag = null }
     // Opening Search puts the cursor (and keyboard) in the field once; coming back from a result does not.
     val field = remember { androidx.compose.ui.focus.FocusRequester() }
     var focused by rememberSaveable { mutableStateOf(false) }
@@ -681,6 +682,7 @@ fun LibrarySheet(model: Planner, route: String) {
                     }
                     Section("All lists")
                 }
+                var naming by rememberSaveable { mutableStateOf(false) }
                 Panel {
                     Line("Inbox", icon = Icons.Rounded.Inbox) { move(null) }
                     model.lists.forEach { list ->
@@ -688,6 +690,10 @@ fun LibrarySheet(model: Planner, route: String) {
                             if (list.isPrivate) model.unlock { move(list.id) } else move(list.id)
                         }
                     }
+                    Line("New list", icon = Icons.Rounded.Add) { naming = true }
+                }
+                if (naming) Prompt("New list", submit = "Create", close = { naming = false }) {
+                    if (model.send(CreateList(it, "blue"))) move(model.lastId)
                 }
                 Section("Make a step of")
                 OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth(), singleLine = true,
@@ -717,6 +723,7 @@ fun LibrarySheet(model: Planner, route: String) {
                 Primary("Add tags", tags.isNotEmpty() && ids.isNotEmpty()) { finish(TagTasks(ids, tags), "Tags added") }
             }
             else -> {
+                HoldDraft(model) { isPrivate || edit?.isPrivate == true }
                 Section("Name")
                 OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth(), singleLine = true,
                     placeholder = { Text("List name") }, shape = shape)

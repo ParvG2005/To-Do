@@ -1,10 +1,10 @@
 import SwiftUI
 
-struct TrackOption: Codable, Identifiable {
+struct TrackOption: Codable, Identifiable, Equatable {
     var id = UUID().uuidString
     var name: String
 }
-struct TrackField: Codable, Identifiable {
+struct TrackField: Codable, Identifiable, Equatable {
     var id = UUID().uuidString
     var name: String, type: String
     var required = true, unit = "", displayUnit = ""
@@ -15,6 +15,11 @@ struct TrackField: Codable, Identifiable {
     var defaultValue: String?
     static let types = ["number","duration","time","yesNo","scale","single","multi","text","count","derived"]
     static let labels = ["Number + unit","Duration","Time of day","Yes / No","1–5 scale","Choice","Multiple choice","Text","Count","Derived"]
+    /// A new field that can be saved as it is: named after its type, with the unit and formula that type needs.
+    static func fresh(_ type:String) -> TrackField {
+        let unit = type == "duration" ? "min" : ""
+        return TrackField(name:labels[types.firstIndex(of:type) ?? 0],type:type,unit:unit,displayUnit:unit,formula:type == "derived" ? "sum" : nil)
+    }
     var label: String { Self.labels[Self.types.firstIndex(of:type) ?? 0] }
     var units: [String] {
         [["kg","lb"],["in","cm"],["glasses","ml","oz"]].first { $0.contains(unit) } ?? [unit]
@@ -31,13 +36,13 @@ struct TrackField: Codable, Identifiable {
         return shown.formatted(.number.precision(.fractionLength(0...(displayUnit == "ml" ? 0 : (displayUnit == "oz" || displayUnit == "glasses" ? 1 : 2))))) + (unit.isEmpty ? "" : " " + unit)
     }
 }
-struct TrackGoal: Codable {
+struct TrackGoal: Codable, Equatable {
     var period = "day", target = 1.0
     var fieldId: String?
     var atMost = false
     var start, end, rangeId: String?
 }
-struct TrackValue: Codable {
+struct TrackValue: Codable, Equatable {
     var fieldId: String, value = "", choices = [String]()
 }
 struct TrackLink: Codable {
@@ -56,7 +61,7 @@ struct TrackEntry: Decodable, Identifiable {
     var date: Date { Date(timeIntervalSince1970:Double(at)/1000) }
     func value(_ key:String) -> String? { values.first { $0.fieldId == key }?.value }
 }
-struct Tracker: Codable, Identifiable {
+struct Tracker: Codable, Identifiable, Equatable {
     var id, name: String
     var fields: [TrackField]
     var starterKind: String?
@@ -69,6 +74,49 @@ struct Tracker: Codable, Identifiable {
     var healthRead, healthWrite, archived: Bool
     var order: Int
     var deletedAt: Int64?
+    /// What gets saved: new options left blank are dropped, and a dose typed as "2,5" becomes "2.5".
+    func cleaned(saved:Tracker?) -> Tracker {
+        var t = self
+        for i in t.fields.indices {
+            let kept = Set(saved?.fields.first { $0.id == t.fields[i].id }?.options.map(\.id) ?? [])
+            t.fields[i].options.removeAll { $0.name.clean.isEmpty && !kept.contains($0.id) }
+            if t.starterKind == "medication" && t.fields[i].id == "dose" {
+                t.fields[i].defaultValue = t.fields[i].defaultValue?.clean.replacingOccurrences(of:",",with:".")
+            }
+        }
+        return t
+    }
+    /// The first thing that keeps this tracker from being saved; nil when it is ready.
+    var missing: String? {
+        let medicine = starterKind == "medication"
+        if name.clean.isEmpty { return medicine ? "Enter the medicine name." : "Enter a tracker name." }
+        if !fields.contains(where:{ !$0.hidden && $0.type != "derived" }) { return "Add at least one visible field that isn’t Derived." }
+        if fields.contains(where:{ $0.name.clean.isEmpty }) { return "Give every field a name." }
+        if let f = fields.first(where:{ $0.options.contains { $0.name.clean.isEmpty } }) { return "Give every option in “\(f.name)” a name." }
+        let derived = fields.filter { !$0.hidden && $0.type == "derived" }
+        if derived.count > 1 { return "Keep only one visible Derived field." }
+        if let f = derived.first {
+            let types = f.inputs.map { input in fields.first { !$0.hidden && $0.id == input }?.type }
+            if f.formula == "elapsed" { if types != ["time","time"] { return "Choose a start and an end time for “\(f.name)”." } }
+            else if types.count < 2 || types.contains(where:{ $0 != "number" }) { return "Choose two or more number fields for “\(f.name)”." }
+        }
+        if medicine {
+            let dose = fields.first { $0.id == "dose" }
+            guard let amount = Double(dose?.defaultValue ?? ""), amount > 0, amount.isFinite, dose?.unit.clean.isEmpty == false else {
+                return "Enter your prescribed dose and its unit."
+            }
+            if repeatRule?.times.isEmpty != false { return "Choose at least one dose time." }
+        }
+        if let repeatRule, repeatRule.times.isEmpty { return "Choose a reminder time." }
+        if let goal {
+            if !goal.target.isFinite || goal.target < 0 || goal.target == 0 && !goal.atMost { return "Check the goal amount." }
+            if let id = goal.fieldId, !fields.contains(where:{ $0.id == id && !$0.hidden && ["count","number","duration","derived"].contains($0.type) }) {
+                return "Choose a goal target."
+            }
+            if goal.period == "custom", goal.rangeId == nil, (goal.start ?? "") > (goal.end ?? "") { return "Check the goal dates." }
+        }
+        return nil
+    }
     var active: Bool { !archived && deletedAt == nil }
     var locked: Bool { isPrivate && fields.isEmpty }
     var tint: Color { Self.tint(color) }
@@ -216,7 +264,8 @@ extension Planner {
             if quick && t.quick && !t.isPrivate {
                 send("logEntry",["trackerId":ownerId,"occurrenceId":occurrenceId,"alertId":alertId,"quick":true],toast:"Entry logged")
             } else {
-                modal = .trackLog(LogContext(tracker:t,occurrenceId:occurrenceId,alertId:alertId))
+                let sheet = Modal.trackLog(LogContext(tracker:t,occurrenceId:occurrenceId,alertId:alertId))
+                leaveDraft(for:sheet) { self.modal = sheet }
             }
         }
     }

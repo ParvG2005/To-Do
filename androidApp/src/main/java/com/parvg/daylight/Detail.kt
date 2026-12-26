@@ -60,10 +60,10 @@ fun DetailScreen(model: Planner, id: String) {
     var notes by rememberSaveable(id, task.notes) { mutableStateOf(task.notes) }
     var tags by rememberSaveable(id, task.tags) { mutableStateOf(task.tags.joinToString(", ")) }
     var links by rememberSaveable(id, task.links) { mutableStateOf(task.links.joinToString("\n")) }
-    val changed = title != task.title || notes != task.notes || tags != task.tags.joinToString(", ") ||
+    fun changed() = title != task.title || notes != task.notes || tags != task.tags.joinToString(", ") ||
         links != task.links.joinToString("\n")
     fun save(): Boolean {
-        if (!changed || readOnly) return true
+        if (!changed() || readOnly) return true
         if (title.isBlank()) { model.error = "Enter a task title."; return false }
         val destinations = links.lines().map(String::trim).filter(String::isNotBlank).distinct()
         val labels = tags.split(',', '\n').map { it.trim().removePrefix("#").trim() }.filter(String::isNotBlank).distinct()
@@ -76,7 +76,11 @@ fun DetailScreen(model: Planner, id: String) {
         }
         return ok
     }
-    fun close() { if (save()) model.back() }
+    fun close() {
+        // Leaving with the title cleared keeps the old title and saves the rest.
+        if (title.isBlank()) title = task.title
+        if (save()) model.back()
+    }
     fun sheet(route: String) { if (save()) model.sheet(route) }
     fun delete() {
         model.ask("Delete task?", "The task and its steps will stay in Recently Deleted for 30 days.", "Delete") {
@@ -88,7 +92,7 @@ fun DetailScreen(model: Planner, id: String) {
         model.selection = setOf(id)
         model.sheet("move")
     }
-    BackHandler(changed && model.modal == null) { close() }
+    BackHandler(changed() && model.modal == null) { close() }
     Column(Modifier.fillMaxSize()) {
         Header(folder?.name ?: "Inbox", ::close) {
             if (!readOnly) {
@@ -250,7 +254,7 @@ fun DetailScreen(model: Planner, id: String) {
                             dismiss()
                             val boundary = LocalDate.parse(occurrence.original.date).minusDays(1)
                             if (boundary < LocalDate.parse(rule.startDate)) delete()
-                            else if (model.send(SetRepeat(id, rule.copy(count = null, until = boundary.toString())),
+                            else if (model.send(SetRepeat(id, rule.copy(count = null, until = boundary.toString()), occurrence.id, "future"),
                                 "Series ended")) chosen = null
                         }
                         Line("Entire series", alert = true) { dismiss(); delete() }

@@ -215,7 +215,7 @@ struct ReminderReport: Decodable {
             }
         } else if action == UNNotificationDefaultActionIdentifier {
             if item.isPrivate && !model.state.unlocked { guard await model.unlock() else { return } }
-            if model.state.item(item.ownerId) != nil { model.modal = nil; model.path = [.item(item.ownerId)] }
+            if model.state.item(item.ownerId) != nil { model.leaveDraft { model.modal = nil; model.path = [.item(item.ownerId)] } }
         } else {
             _ = engine?.respond(payload: raw, action: action, authenticated: authenticated)
             model.reload()

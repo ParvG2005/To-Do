@@ -48,15 +48,19 @@ struct DetailScreen: View {
                         if item.priority != "none" { PriorityBars(value:item.priority); Text(item.priority.capitalized) }
                     }
                     if !item.tags.isEmpty { Text(item.tags.map {"#" + $0}.joined(separator:"   ")).foregroundStyle(Color.muted) }
-                    Text("Deadline").sectionLabel()
-                    Button { model.modal = .deadline([id]) } label: {
-                        HStack {
-                            Image(systemName:"flag")
-                            Text(item.deadline?.label(model.now,model.state.settings.timeFormat) ?? "Set deadline")
-                            Spacer()
-                            if !model.isArchived { Image(systemName:"chevron.right") }
-                        }.padding().surface()
-                    }.disabled(model.isArchived)
+                    if model.state.repeatingParent(id) != nil {
+                        Label("The repeating task sets the dates of its steps.",systemImage:"repeat").font(.bodyText(14)).foregroundStyle(Color.muted)
+                    } else {
+                        Text("Deadline").sectionLabel()
+                        Button { model.modal = .deadline([id]) } label: {
+                            HStack {
+                                Image(systemName:"flag")
+                                Text(item.deadline?.label(model.now,model.state.settings.timeFormat) ?? "Set deadline")
+                                Spacer()
+                                if !model.isArchived { Image(systemName:"chevron.right") }
+                            }.padding().surface()
+                        }.disabled(model.isArchived)
+                    }
                     TaskPlanning(item:item)
                     TrackerTaskLink(taskId:id)
                     let children = model.state.children(id)
@@ -103,6 +107,7 @@ struct ActionSheetContent: View {
     @State private var list: String?
     @State private var parent: String?
     @State private var due: Due?
+    @State private var firstDue: Due?
     @State private var anchor: Date?
     @State private var tags = ""
     @State private var query = ""
@@ -116,21 +121,26 @@ struct ActionSheetContent: View {
                     var fields:[String:Any] = ["ids":ids]
                     fields["deadline"] = due?.fields
                     return model.send("scheduleTasks",fields,toast:due == nil ? "Deadline cleared":"Deadline updated")
-                }) { DeadlineControls(due:$due) }
-                .onAppear { due = (ids.count == 1 ? model.state.item(ids[0])?.deadline : nil) ?? Dates.due(model.now,timed:false) }
+                },changed:firstDue != nil && due != firstDue,isPrivate:!model.state.isPublic(ids)) { DeadlineControls(due:$due) }
+                .onAppear {
+                    due = (ids.count == 1 ? model.state.item(ids[0])?.deadline : nil) ?? Dates.due(model.now,timed:false)
+                    firstDue = due
+                }
             case .tags(let ids):
                 EditorForm(title:"Add tags",enabled:!tags.wordsByComma.isEmpty,save:{
                     model.send("tagTasks",["ids":ids,"tags":tags.wordsByComma],toast:"Tags added")
-                }) { TextField("Separate with commas",text:$tags) }
+                },changed:!tags.clean.isEmpty,isPrivate:!model.state.isPublic(ids)) { TextField("Separate with commas",text:$tags) }
             case .move(let ids):
                 // Save only when something would change: saving the current list and parent as-is did nothing.
                 let moves = ids.contains { id in model.state.item(id).map { $0.listId != list || $0.parentId != parent } ?? false }
+                // The suggestions name lists too, so a Private one among them makes this draft Private.
+                let shown = [list] + suggested.map { Optional($0.id) }
                 EditorForm(title:"File or nest",enabled:moves,save:{
                     var fields:[String:Any] = ["ids":ids]
                     fields["listId"] = list
                     fields["parentId"] = parent
                     return model.send("moveTasks",fields,toast:"Tasks moved")
-                }) {
+                },changed:moves,isPrivate:!model.state.isPublic(ids) || !shown.allSatisfy(model.state.isPublicList)) {
                     if !suggested.isEmpty {
                         Section("Suggested") {
                             ForEach(suggested) { option in
@@ -147,6 +157,7 @@ struct ActionSheetContent: View {
                     }
                     // A parent from another list can't stay; the one set on open (same list) must survive.
                     DestinationPicker(selection:$list).onChange(of:list) { if let p = parent, model.state.item(p)?.listId != list { parent = nil } }
+                    Button("New list") { newList = true }
                     Picker("Parent task",selection:$parent) {
                         Text("Top level").tag(nil as String?)
                         ForEach(model.state.visible.filter { $0.listId == list && !ids.contains($0.id) }) { item in
@@ -156,7 +167,8 @@ struct ActionSheetContent: View {
                     if model.state.folders.contains(where: { $0.isPrivate }) && !model.state.unlocked {
                         Button("Unlock private lists") { Task { await model.unlock() } }
                     }
-                }.onAppear {
+                }.sheet(isPresented:$newList) { FolderEditor(id:nil) { list = $0 } }
+                .onAppear {
                     let first = ids.first.flatMap { model.state.item($0) }
                     list = first?.listId
                     parent = ids.count == 1 ? first?.parentId : nil
@@ -182,13 +194,13 @@ struct ActionSheetContent: View {
                         return true
                     }
                     return false
-                }) {
+                },changed:list != nil || anchor != nil,isPrivate:true) {
                     Text(recipe.name).font(.head(24))
                     DestinationPicker(selection:$list)
                     Button("New list") { newList = true }
                     DatePicker("Anchor date",selection:Binding(get:{ anchor ?? model.now },set:{anchor = $0}),displayedComponents:.date)
                     Text("Deadlines move with this date. Each step starts unchecked.").font(.bodyText(14)).foregroundStyle(Color.muted)
-                }.sheet(isPresented:$newList) { FolderEditor(id:nil) }
+                }.sheet(isPresented:$newList) { FolderEditor(id:nil) { list = $0 } }
             default: EmptyView()
             }
         }.presentationDetents([.medium,.large])

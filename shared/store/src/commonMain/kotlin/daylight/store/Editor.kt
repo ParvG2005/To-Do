@@ -118,13 +118,13 @@ internal class Editor(private val state: State, private val env: Environment, pr
         tasks[t.id] = t.copy(
             title = c.title?.trim() ?: t.title, notes = c.notes ?: t.notes, links = c.links?.clean() ?: t.links,
             priority = c.priority ?: t.priority, tags = c.tags?.clean() ?: t.tags
-        ).moveDeadline(if (c.clearDeadline) null else c.deadline?.resolved(env.zone()) ?: t.deadline, now)
+        ).moveDeadline(if (c.clearDeadline) null else c.deadline?.let { series.deadline(t, it) } ?: t.deadline, now)
     }
 
     private fun editList(c: EditList) {
         val item = list(c.id, true)
         if (c.isPrivate == true) requireUnlocked()
-        require(!item.archived || c.archived == false) { "Unarchive the list first" }
+        require(!item.archived || c.archived == false) { "That list is archived. Unarchive it first." }
         lists[c.id] = item.copy(name = c.name?.trim() ?: item.name, icon = c.icon ?: item.icon,
             color = c.color ?: item.color, isPrivate = c.isPrivate ?: item.isPrivate, archived = c.archived ?: item.archived)
         c.index?.let { index ->
@@ -165,7 +165,7 @@ internal class Editor(private val state: State, private val env: Environment, pr
         val selected = roots(c.ids, tree)
         for (root in selected) {
             val branch = tree.branch(root.id)
-            require(branch.none { it.id == c.parentId }) { "Cannot move a task inside itself" }
+            require(branch.none { it.id == c.parentId }) { "A task can’t be moved inside itself." }
             branch.forEach { tasks[it.id] = it.copy(listId = owner) }
         }
         insert(selected, c.parentId, owner, c.index)
@@ -200,8 +200,14 @@ internal class Editor(private val state: State, private val env: Environment, pr
             lists[id] = l.copy(deletedAt = null)
         } else {
             require(root != null && root.trashRoot) { "Task is not in trash" }
-            root.listId?.let { list(it) }
-            root.parentId?.let { task(it) }
+            root.listId?.let { id ->
+                val home = requireNotNull(lists[id]) { "Unknown list" }
+                if (home.isPrivate) requireUnlocked()
+                require(home.deletedAt == null) { "Restore the list “${home.name.short()}” first" }
+            }
+            root.parentId?.let { tasks[it] }?.let { parent ->
+                require(parent.deletedAt == null) { "Restore “${parent.title.short()}” first" }
+            }
         }
         tasks.values.filter { it.deletedBy == id }.forEach {
             tasks[it.id] = it.copy(deletedAt = null, deletedBy = null, trashRoot = false)
@@ -239,7 +245,7 @@ internal class Editor(private val state: State, private val env: Environment, pr
         val branch = Tree(tasks).branch(root.id)
         val ids = branch.mapTo(mutableSetOf()) { it.id }
         val id = freshId()
-        val anchor = root.deadline?.date ?: env.today().toString()
+        val anchor = root.deadline?.date ?: root.repeatRule?.startDate ?: env.today().toString()
         val saved = branch.map { it.copy(history = emptyList(), done = false, completed = 0, deadlineMoves = emptyList()) }
         state.templates[id] = Template(id, c.name?.trim() ?: root.title, saved,
             edges.values.filter { it.from in ids && it.to in ids }, anchor, root.listId?.takeIf { lists[it]?.isPrivate == true })
@@ -310,7 +316,7 @@ internal class Editor(private val state: State, private val env: Environment, pr
             is MoveTasks -> move(c)
             is CompleteTasks -> series.complete(c, roots(c.ids, Tree(tasks)))
             is ScheduleBlocks -> c.ids.map(::task).forEach {
-                val block = c.block.copy(id = freshId()).resolved(env.zone())
+                val block = series.block(it, c.block.copy(id = freshId()))
                 tasks[it.id] = it.copy(blocks = it.blocks + block)
             }
             is EditBlock -> series.block(task(c.id), c.block.id, c.block, c.occurrenceId, c.scope)
@@ -342,7 +348,7 @@ internal class Editor(private val state: State, private val env: Environment, pr
                 state.forgotten.clear()
                 purged.add("memory:")
             }
-            is ScheduleTasks -> c.ids.forEach { tasks[it] = task(it).moveDeadline(c.deadline?.resolved(env.zone()), now) }
+            is ScheduleTasks -> c.ids.forEach { tasks[it] = task(it).let { t -> t.moveDeadline(series.deadline(t, c.deadline), now) } }
             is TagTasks -> c.ids.map(::task).forEach { tasks[it.id] = it.copy(tags = (it.tags + c.tags).clean()) }
             is DeleteTasks -> deleteTasks(c.ids)
             is CreateList -> {
@@ -377,7 +383,7 @@ internal class Editor(private val state: State, private val env: Environment, pr
                 task(c.from); task(c.to)
                 Tree(tasks).checkDependency(c.from, c.to, edges.values)
                 val key = c.from + "/" + c.to
-                require(key !in edges) { "Dependency already exists" }
+                require(key !in edges) { "These tasks are already linked" }
                 edges[key] = Dependency(c.from, c.to, now)
             }
             is RemoveDependency -> {
@@ -402,7 +408,7 @@ internal class Editor(private val state: State, private val env: Environment, pr
         for (item in tasks.values.filter { it.deletedAt == null && it.parentId != null &&
             (it.deadline != null || it.repeatRule != null || it.blocks.isNotEmpty()) }) {
             require(tree.ancestors(item.id).none { tasks[it]?.repeatRule != null }) {
-                "A repeating task owns the dates of its steps"
+                "Steps of a repeating task can’t have their own dates. Remove the date from “${item.title.short()}” first."
             }
         }
         when (c) {
