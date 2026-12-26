@@ -19,7 +19,9 @@ import kotlin.uuid.Uuid
 private data class PendingAssistant(
     val request: String, val calls: Map<Int, AssistantCall>, val version: Int, val confirmation: Boolean,
     val encoded: String, val revision: List<Pair<Long, Long>>, val expires: Long, val zone: String,
-    val destination: AssistantDestination?, val message: String = ""
+    val destination: AssistantDestination?, val message: String = "",
+    /** The conversation the proposal was made in, so confirming it reads the request the same way. */
+    val turns: List<AssistantTurn> = emptyList()
 )
 
 private data class StagedAssistant(
@@ -39,11 +41,11 @@ internal class AssistantSession(private val store: DaylightStore) {
     private val env get() = store.env
     private fun now() = env.now().toEpochMilliseconds()
     private fun operations() = store.db.recordsQueries.history(now() - 30 * DAY).executeAsList()
-    private fun context(request: String, rows: Map<String, String>): AssistantContext {
+    private fun context(request: String, rows: Map<String, String>, said: List<AssistantTurn>? = null): AssistantContext {
         require(request.isNotBlank() && request.length <= 2000)
         val state = State(rows)
         require(!AssistantPrivacy(state).mentions(request))
-        return AssistantContext(state, env, request, recentTurns(state))
+        return AssistantContext(state, env, request, if (said == null) recentTurns(state) else said.public(state))
     }
 
     // The conversation so far. A turn is shown again only while the conversation is active and while
@@ -52,9 +54,11 @@ internal class AssistantSession(private val store: DaylightStore) {
     private fun recentTurns(state: State): List<AssistantTurn> {
         val all = turns.value
         if (all.isEmpty() || now() - all.last().at > AssistantTurn.QUIET_MS) return emptyList()
+        return all.public(state).takeLast(AssistantTurn.kept(store.assistantModel))
+    }
+    private fun List<AssistantTurn>.public(state: State): List<AssistantTurn> {
         val privacy = AssistantPrivacy(state)
-        return all.filterNot { t -> privacy.mentions(t.request) || privacy.mentions(t.message) || t.changes.any(privacy::mentions) }
-            .takeLast(AssistantTurn.kept(store.assistantModel))
+        return filterNot { t -> privacy.mentions(t.request) || privacy.mentions(t.message) || t.changes.any(privacy::mentions) }
     }
     private fun record(turn: AssistantTurn) = turns.update { (it + turn.copy(at = now())).takeLast(4) }
     private fun settle(status: String, taskIds: Set<String> = emptySet(), changes: List<String>? = null) = turns.update { list ->
@@ -189,7 +193,7 @@ internal class AssistantSession(private val store: DaylightStore) {
             cards = cards, token = Uuid.random().toString(), destination = destination)
         val encoded = codec.encodeToString(preview)
         pending.value = PendingAssistant(scope.request, calls.filterKeys { it in staged.cards }, version, confirmation,
-            encoded, history.revision(), now() + 5 * 60_000L, env.zone().id, destination, message)
+            encoded, history.revision(), now() + 5 * 60_000L, env.zone().id, destination, message, scope.turns)
         return encoded
     }
 
@@ -267,7 +271,7 @@ internal class AssistantSession(private val store: DaylightStore) {
             val prior = redeem(proposal)
             val key = prior.calls.keys.elementAt(index)
             val rows = store.readRows()
-            stage(context(prior.request, rows), rows, prior.calls - key, prior.version, prior.confirmation, dropping = true,
+            stage(context(prior.request, rows, prior.turns), rows, prior.calls - key, prior.version, prior.confirmation, dropping = true,
                 destination = prior.destination, message = prior.message)
         }.also { staged ->
             val cards = runCatching { codec.decodeFromString<AssistantPreview>(staged).cards.map { it.title } }.getOrNull()
@@ -281,7 +285,7 @@ internal class AssistantSession(private val store: DaylightStore) {
         store.writeTransaction {
             val prior = redeem(proposal)
             val before = store.readRows()
-            val scope = context(prior.request, before)
+            val scope = context(prior.request, before, prior.turns)
             val result = simulate(scope, before, prior.calls, operations(), prior.version, prior.confirmation, false)
             require(result.cards.values.toList() == codec.decodeFromString<AssistantPreview>(prior.encoded).cards)
             require(before != result.after)

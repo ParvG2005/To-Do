@@ -123,7 +123,9 @@ internal fun modelAnswer(response: String): AssistantAnswer {
 
 // Use the original snapshot for every command, including commands bound to
 // earlier results. Never allow an earlier rename to bypass an explicit exception.
-internal fun AssistantContext.excludedTaskIds(): Set<String> {
+internal fun AssistantContext.excludedTaskIds(): Set<String> = said.flatMapTo(mutableSetOf()) { excludedTaskIds(it) }
+
+private fun AssistantContext.excludedTaskIds(request: String): Set<String> {
     val clause = taskException(request) ?: return emptySet()
     val head = request.take(clause.range.first)
     val suffix = request.drop(clause.range.last + 1)
@@ -163,8 +165,10 @@ internal fun AssistantContext.checkTarget(
         val t = tasks[id] ?: return
         val matches = tasks.values.filter { it.title.equals(t.title, true) }
         if (matches.size > 1) {
-            val namedList = lists[t.listId]?.let { named(request, it.name) } ?: named(request, "Inbox")
-            require(namedList && matches.count { it.listId == t.listId } == 1)
+            // The latest words win: "no, the Travel one" overrides a list named earlier.
+            fun names(text: String, t: Task) = lists[t.listId]?.let { named(text, it.name) } ?: named(text, "Inbox")
+            val latest = said.lastOrNull { text -> matches.any { names(text, it) } }
+            require(latest != null && names(latest, t) && matches.count { it.listId == t.listId } == 1)
         }
     }
     fun list(id: String?) { if (id != null) require(id in lists || id in created && id in working.lists) }
@@ -175,7 +179,7 @@ internal fun AssistantContext.checkTarget(
     }
     // Scope synonyms to their object: cancelling a reminder cannot authorize
     // deleting the task. A negative instruction always needs clarification.
-    val wording = words(request)
+    val wording = words(said.joinToString(" . "))
     val negative = Regex("""\b(do not|don t|dont|never|without|avoid|not to) (?:\w+ ){0,2}(delet\w*|remov\w*|trash\w*|clear\w*|discard\w*|eras\w*|cancel\w*|drop\w*|unsav\w*|free\w*|turn\w* off|get\w* rid)\b""")
     val explicit = Regex("""\b(delete|remove|trash|clear|discard|erase|get rid of|(?:into|to) recently deleted)\b""")
     val scoped = when (c) {
@@ -205,8 +209,8 @@ internal fun AssistantContext.checkTarget(
         is DeleteTasks -> {
             require(delete)
             c.ids.forEach(::task)
-            taskException(request)?.let { clause ->
-                val positive = request.take(clause.range.first)
+            for (text in said) taskException(text)?.let { clause ->
+                val positive = text.take(clause.range.first)
                 require(excluded.isNotEmpty())
                 val bulk = Regex("""\b(?:all|each|every|everything)\b""", RegexOption.IGNORE_CASE).containsMatchIn(positive)
                 for (id in c.ids) {

@@ -41,7 +41,10 @@ internal object AssistantFit {
         val tasks = rows("tasks")
         // A follow-up refers to what the last exchange changed, so those titles count as named too.
         val conversation = root["conversation"]?.jsonArray?.map { it.jsonObject }.orEmpty()
-        val followed = conversation.lastOrNull()?.get("changes")?.jsonArray?.joinToString(" ") { it.jsonPrimitive.content }.orEmpty()
+        // An open question named its tasks in the request or in the question itself.
+        val open = conversation.takeLastWhile { it.text("outcome") == "clarify" }
+        val followed = (conversation.lastOrNull()?.get("changes")?.jsonArray.orEmpty().map { it.jsonPrimitive.content } +
+            open.flatMap { listOf(it.text("request"), it.text("message")) }).joinToString(" . ")
         val strong = tasks.filter { named(request, it.text("title")) || named(followed, it.text("title")) }
             .mapTo(mutableSetOf()) { it.text("id") }
         strong += tasks.filter { it.text("id") in strong }.map { it.text("parentId") }.filter { it.isNotEmpty() }
@@ -81,10 +84,11 @@ internal object AssistantFit {
         val observations = root["observations"]?.jsonObject
         return buildJsonObject {
             root.forEach { (key, value) -> put(key, value) }
-            // Level 2 keeps only the last exchange; the last level keeps its words and outcome, not the details.
-            if (conversation.isNotEmpty() && n >= 2) put("conversation", JsonArray(listOf(conversation.last().let { turn ->
+            // Level 2 keeps only the last exchange, or every question still open; the last level keeps their words
+            // and outcome, not the details.
+            if (conversation.isNotEmpty() && n >= 2) put("conversation", JsonArray(open.ifEmpty { conversation.takeLast(1) }.map { turn ->
                 if (n >= MAX_LEVEL) JsonObject(turn - "message" - "changes") else turn
-            })))
+            }))
             put("context", trimmed)
             if (observations != null) put("observations", buildJsonObject {
                 for ((key, value) in observations) {
