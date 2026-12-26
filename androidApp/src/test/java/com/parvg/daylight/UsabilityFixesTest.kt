@@ -43,17 +43,17 @@ class UsabilityFixesTest {
             now = { kotlinx.datetime.Instant.fromEpochMilliseconds(now.toInstant().toEpochMilli()) },
             zone = { kotlinx.datetime.TimeZone.UTC }, systemFirstWeekday = { 2 })))
         model.secure = true
+        model.clock = { now }
         model.now = now
         model.selectedDate = now.toLocalDate()
     }
     @After fun restore() = TimeZone.setDefault(zone)
 
-    private fun unlock() { model.store.setUnlocked(true); model.refresh(); model.now = now }
+    private fun unlock() { model.store.setUnlocked(true); model.refresh() }
     private fun save(command: Command): String {
         val reply = model.store.command(command)
         assertTrue(reply.toString(), reply.succeeded)
         model.refresh()
-        model.now = now
         return reply.resultId.orEmpty()
     }
     private fun task(title: String) = model.state.tasks.single { it.title == title }
@@ -69,9 +69,13 @@ class UsabilityFixesTest {
         }
         ui.waitForIdle()
     }
-    /** A command refreshes the model with the real clock; put it back on the fixed day. */
-    private fun settle() { ui.runOnIdle { model.now = now }; ui.waitForIdle() }
-    private fun tap(text: String) { ui.onNodeWithText(text).performClick(); settle() }
+    /** Lists load in the background, so wait for the item before touching it. */
+    private fun find(what: SemanticsMatcher, unmerged: Boolean = false): SemanticsNodeInteraction {
+        ui.waitUntil(5000L) { ui.onAllNodes(what, unmerged).fetchSemanticsNodes().isNotEmpty() }
+        return ui.onAllNodes(what, unmerged).onFirst()
+    }
+    private fun press(description: String) { find(hasContentDescription(description)).performClick(); ui.waitForIdle() }
+    private fun tap(text: String) { find(hasText(text)).performClick(); ui.waitForIdle() }
     private fun waitFor(text: String) = ui.waitUntil(5000L) { ui.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
     private fun capture(title: String) {
         model.sheet("capture")
@@ -83,15 +87,11 @@ class UsabilityFixesTest {
         save(CreateTask("Send invoice", deadline = Deadline(day)))
         save(CreateTask("Hand in essay", deadline = Deadline(day, "14:00")))
         show("today")
-        // Undated work blocks are also listed under Unscheduled, so take the first of each.
-        ui.onAllNodesWithContentDescription("Complete Send invoice").onFirst().performClick()
-        settle()
-        ui.onAllNodesWithContentDescription("Complete Hand in essay").onFirst().performClick()
-        settle()
+        press("Complete Send invoice")
+        press("Complete Hand in essay")
         assertTrue(task("Send invoice").done)
         assertTrue(task("Hand in essay").done)
-        ui.onAllNodesWithContentDescription("Reopen Send invoice").onFirst().performClick()
-        settle()
+        press("Reopen Send invoice")
         assertFalse(task("Send invoice").done)
     }
 
@@ -99,23 +99,23 @@ class UsabilityFixesTest {
         val essay = save(CreateTask("Essay", deadline = Deadline(day)))
         save(CreateTask("Yoga", repeatRule = RepeatRule("daily", day)))
         show("today")
-        ui.onNodeWithText("Essay due", useUnmergedTree = true).performTouchInput { longClick() }
+        find(hasText("Essay due"), true).performTouchInput { longClick() }
         ui.onNodeWithText("Skip this occurrence").assertDoesNotExist()
         tap("Change deadline")
         assertEquals("deadline/$essay", model.modal)
         model.dismiss()
-        ui.onNodeWithText("Yoga", useUnmergedTree = true).performTouchInput { longClick() }
+        find(hasText("Yoga"), true).performTouchInput { longClick() }
         ui.onNodeWithText("Change deadline").assertDoesNotExist()
         ui.onNodeWithText("Postpone").assertExists()
         tap("Skip this occurrence")
         assertEquals("Occurrence skipped", model.notice)
-        ui.onNodeWithContentDescription("Complete Yoga").assertDoesNotExist()
+        ui.waitUntil(5000L) { ui.onAllNodesWithContentDescription("Complete Yoga").fetchSemanticsNodes().isEmpty() }
     }
 
     @Test fun overdueOneOffOffersChangeDeadline() {
         val rent = save(CreateTask("Pay rent", deadline = Deadline("2026-12-14")))
         show("today")
-        ui.onNodeWithText("Pay rent").performTouchInput { longClick() }
+        find(hasText("Pay rent")).performTouchInput { longClick() }
         tap("Change deadline")
         assertEquals("deadline/$rent", model.modal)
     }
