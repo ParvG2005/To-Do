@@ -163,7 +163,8 @@ class SeriesEngine(val env: Environment, val exceptions: Map<String, Occurrence>
         val span = when (rule.frequency) {
             "daily" -> 1
             "weekly" -> 7
-            "monthly" -> 62
+            // A fifth weekday or a 31st can be several months away.
+            "monthly" -> if (rule.nth == 5 || (rule.monthDay ?: LocalDate.parse(rule.startDate).dayOfMonth) > 28) 400 else 62
             else -> 1461
         }
         val horizon = next.shift(maxOf(32, span * rule.interval + 7))

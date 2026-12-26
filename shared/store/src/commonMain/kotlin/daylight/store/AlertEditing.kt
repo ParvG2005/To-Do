@@ -25,7 +25,7 @@ private fun State.resolveAlert(task: Task, input: Alert): Alert {
     } else null
     if (input.anchor == "deadline") require((owner ?: task).deadline != null) { "Choose a deadline" }
     if (input.anchor == "occurrence") require(owner != null) { "Choose a repeat rule" }
-    if (input.anchor == "none") require(owner == null || task.id == owner.id) { "Steps repeat with their parent" }
+    if (input.anchor == "none") require(owner == null || task.id == owner.id) { "A step repeats with its task. Set the repeat on the task instead." }
     return input.copy(id = input.id.ifEmpty { alertId() }, blockId = block?.id)
 }
 
@@ -39,7 +39,7 @@ internal fun State.setAlert(task: Task, input: Alert) {
     }
     // An explicit alert replaces the default on the same anchor; defaults never stack (04).
     if (value.anchor != "none") values.removeAll { it.isDefault && it.id != value.id && it.anchor == value.anchor && it.blockId == value.blockId }
-    require(values.map { it.copy(id = "", isDefault = false) }.distinct().size == values.size) { "This alert already exists" }
+    require(values.map { it.copy(id = "", isDefault = false) }.distinct().size == values.size) { "That reminder is already set." }
     tasks[task.id] = task.withAlerts(values)
 }
 

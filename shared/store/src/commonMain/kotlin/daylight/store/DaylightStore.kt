@@ -181,7 +181,8 @@ class DaylightStore @JvmOverloads internal constructor(
 
     /** Returns {"ok","id","error"}. When the command left dependent tasks with no open prerequisite, the
      * result also carries "unblocked":[{"id","title","readyToStart"}]; the key is absent otherwise. Locked
-     * Private tasks are never listed. */
+     * Private tasks are never listed. When it was refused with "Complete anyway?", "waitingOn" names the open
+     * tasks in the way. */
     fun execute(command: String): String = try {
         val json = codec.parseToJsonElement(command).jsonObject
         val typed = codec.decodeFromJsonElement(Command.serializer(), json)
@@ -209,9 +210,26 @@ class DaylightStore @JvmOverloads internal constructor(
         if (unblocked.isEmpty()) codec.encodeToString(Response(true, id))
         else JsonObject(codec.encodeToJsonElement(Response(true, id)).jsonObject +
             ("unblocked" to codec.encodeToJsonElement(unblocked))).toString()
+    } catch (e: WaitingTasks) {
+        JsonObject(codec.encodeToJsonElement(Response(false, error = e.message)).jsonObject +
+            ("waitingOn" to codec.encodeToJsonElement(waitingNames(e.ids)))).toString()
     } catch (e: Exception) {
-        codec.encodeToString(Response(false, error = if (e is IllegalArgumentException)
-            e.message?.take(120) ?: "Invalid command" else "Unable to save changes"))
+        codec.encodeToString(Response(false, error = plainError(e)))
+    }
+
+    private fun waitingNames(ids: List<String>): List<String> {
+        val state = State(readRows())
+        return ids.mapNotNull { state.tasks[it] }.map {
+            if (state.lists[it.listId]?.isPrivate == true && !unlocked.value) "Private task" else it.title
+        }
+    }
+
+    // Rules without their own words, and text from the date and number parsers, mean nothing to a user.
+    private fun plainError(e: Exception): String {
+        if (e !is IllegalArgumentException) return "Unable to save changes"
+        val text = e.message?.take(160)
+        return if (text == null || e::class != IllegalArgumentException::class || text == "Failed requirement." ||
+            text == "Required value was null.") "Something here isn’t valid. Check it and try again." else text
     }
 
     /** Up to three lists to file a task into, best first, as [{"id","name"}]. Deterministic and offline:

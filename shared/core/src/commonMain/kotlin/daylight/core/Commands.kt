@@ -194,7 +194,7 @@ fun Command.validate() {
         is SaveTemplate -> name?.let(::validName)
         is DeleteTag -> validName(name)
         is RenameTag -> { validName(name); validName(newName) }
-        is AddDependency -> require(from != to) { "A task cannot depend on itself" }
+        is AddDependency -> require(from != to) { "A task can’t wait on itself." }
         is Settings -> {
             require(appearance == null || appearance in listOf("system", "dark", "light"))
             require(firstWeekday == null || firstWeekday in 0..7)
