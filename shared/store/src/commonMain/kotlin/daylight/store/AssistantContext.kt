@@ -45,13 +45,15 @@ internal class AssistantContext(
     private val ordering = Regex("\\b(first|last|front|back|end|start|top|bottom|reorder|position|rank|ahead|above|below|before|after|earlier|later|second|third|fourth|fifth|move up|move down)\\b").containsMatchIn(query)
     // "Move", "push" and "shift" are how most people say postpone ("move gym on Saturday to Sunday",
     // "saturday wala aage badha do"), so they bring a repeating task's occurrences in too.
-    private val occurrenceRequested =
-        !Regex("\\b(pause|resume|unpause|suspend)\\b").containsMatchIn(query) &&
+    private val occurrenceRequested by lazy {
+        !Regex("\\b(pause|resume|unpause|suspend)\\b").containsMatchIn(saidWords) &&
         (Regex("\\b(skip|skipped|postpone|needs to move|clashes|move the occurrence|occurrences?|instance|next|cancel|this time|reopen|complete|done|check off|tick off|missed|reschedule|mark|move|moved|push|pushed|shift|shifted|delay|delayed|prepone|bump|aage|khisak\\w*)\\b")
-            .containsMatchIn(query) || completionPhrase.containsMatchIn(query))
-    private val alertDefaultsRelevant =
+            .containsMatchIn(saidWords) || completionPhrase.containsMatchIn(saidWords))
+    }
+    private val alertDefaultsRelevant by lazy {
         Regex("\\b(due|deadline|remind|alert|alerts|reminder|reminders|notification|notifications|notify|repeat|every|block|schedule|reschedule)\\b")
-            .containsMatchIn(query)
+            .containsMatchIn(saidWords)
+    }
     private fun score(name: String, text: String = query, textWords: Set<String> = queryWords): Int {
         val key = words(name)
         if (key.isNotEmpty() && " $text ".contains(" $key ")) return 1000 + key.length
@@ -72,6 +74,32 @@ internal class AssistantContext(
     private val groups = pool.filter { it.deletedAt == null }.groupBy { it.listId to it.parentId }
     private val direct = ranked(pool) { it.title }
     private val exact = direct.filter { named(request, it.title) }
+    // "The Braid Studio one", "make it 4 instead": a reply names nothing by itself. The questions still open,
+    // or else the proposal still on screen, say what it is about, so what they named is shown again.
+    private val open = turns.takeLastWhile { it.outcome == "clarify" }
+    private val pointing = Regex("\\b(it|that|this|those|them|these|instead|one|ones|same|both|first|second|usko|isko|wahi|wala|wali|wale|dono)\\b")
+        .containsMatchIn(query)
+    private val fresh = Regex("^(please )?(add|create|new|remind|log|what|whats|which|how|open|show|make an? )\\b(?! (it|that|this|them|those|these)\\b)")
+        .containsMatchIn(query)
+    private fun namedIn(from: List<AssistantTurn>): List<Task> {
+        val text = from.joinToString(" . ") { (listOf(it.request, it.message) + it.changes).joinToString(" . ") }
+        return if (from.isEmpty()) emptyList() else pool.filter { it.deletedAt == null && named(text, it.title) }
+            .sortedWith(compareBy({ t -> namedLists.none { it.id == t.listId } }, { it.done }))
+    }
+    private val openTasks = namedIn(open)
+    /** The request answers the assistant's last question, rather than starting something new. */
+    private val answering = open.isNotEmpty() && !fresh && query.split(" ").size <= 12 &&
+        exact.all { t -> openTasks.any { it.id == t.id } }
+    private val correcting = !answering && !fresh && pointing && exact.isEmpty() && turns.lastOrNull()?.outcome == "propose"
+    private val followed = when {
+        answering -> openTasks
+        correcting -> namedIn(turns.takeLast(1))
+        else -> emptyList()
+    }.take(6)
+    /** The user's own words behind this request: a reply carries on from the requests it answers, so "delete
+     * captions", "the Braid Studio one" is still a delete, and an "except X" in the first still holds. */
+    val said: List<String> = if (answering) open.map { it.request } + request else listOf(request)
+    private val saidWords = words(said.joinToString(" . "))
     // A request can identify one side of a dependency, or a series by
     // frequency alone. Include public alternatives so the model can ask which.
     private val alternatives = when {
@@ -129,7 +157,9 @@ internal class AssistantContext(
         // A question about state, not an edit: "add X due Friday" must not pull in everything due Friday.
         val question = Regex("""\b(what|whats|which|show|list|any|anything|how many|kya|kaun|kitne|kitna|tell me)\b""")
         val status = Regex("""\b(left|pending|remaining|due|overdue|agenda|on|todo|to do|planned|scheduled|upcoming|baaki|baki|bacha|bachi|bache)\b""")
-        if (!question.containsMatchIn(query) || !status.containsMatchIn(query)) return@run emptyList()
+        // "Move all my overdue errands to Monday" names its tasks by state, whether or not it is a question.
+        // "Add pay the overdue bill" does not: it starts something new.
+        if ((fresh || !named(query, "overdue")) && (!question.containsMatchIn(query) || !status.containsMatchIn(query))) return@run emptyList()
         val days = buildList {
             if (Regex("""\b(today|tonight|aaj)\b""").containsMatchIn(query)) add(today to today)
             if (named(query, "tomorrow")) add(today.shift(1) to today.shift(1))
@@ -142,7 +172,7 @@ internal class AssistantContext(
         pool.filter { t -> t.deletedAt == null && !t.done && t.repeatRule == null && t.deadline != null }
             .map { it to it.deadline!!.localDate(zone) }
             .filter { (_, day) -> days.any { (from, to) -> day in from..to } || overdue && day < today }
-            .sortedBy { it.second }.map { it.first }
+            .sortedWith(compareBy({ (t, _) -> namedLists.none { it.id == t.listId } }, { it.second })).map { it.first }
     }
     // "What should I do first", "kya priority hai aaj", "what have I been avoiding": a priority question names
     // no task either. Bring in, in order: anything timed in the next 3 hours, soonest first (an interview beats
@@ -434,13 +464,16 @@ internal class AssistantContext(
             .filter { !it.locked && !it.done }.sortedByDescending { it.minutes }.mapNotNull { e -> pool.firstOrNull { it.id == e.taskId } }
             .distinctBy { it.id }.take(5)
     }
-    private val loose = if (workloadAsked) exact else direct
+    // The few words of a reply match other tasks only by accident ("one" in "One frame every station").
+    private val brief = followed.isNotEmpty() && (pointing || query.split(" ").size <= 4)
+    private val loose = if (workloadAsked || brief) exact else direct
+    private val nearby = if (brief) emptyList() else related
     // Tasks the last proposals created or changed, so "make that one high priority" can find them.
     private val recent = turns.flatMap { it.taskIds }.distinct().mapNotNull { id -> pool.firstOrNull { it.id == id && it.deletedAt == null } }
         .takeLast(AssistantTurn.CHANGES)
-    private val kept = (exact + recent + chain + exactItems + workloadTasks + focus + historyTasks + dated + alternatives + loose + related).distinctBy { it.id }
+    private val kept = (exact + recent + followed + chain + exactItems + workloadTasks + focus + historyTasks + dated + alternatives + loose + nearby).distinctBy { it.id }
         .take(MAX_MATCHES).mapTo(hashSetOf()) { it.id }
-    private val selected = (exact + recent + chain + workloadTasks + focus + historyTasks + dated + alternatives + loose + related + exactItems).distinctBy { it.id }
+    private val selected = (exact + recent + followed + chain + workloadTasks + focus + historyTasks + dated + alternatives + loose + nearby + exactItems).distinctBy { it.id }
         .filter { it.id in kept }
     val tasks = selected.associateBy { it.id }
     val lists = (namedLists + publicLists.filter { l -> selected.any { it.listId == l.id } } + listOrder)
@@ -450,9 +483,21 @@ internal class AssistantContext(
     // task; its first word must not also pull in a tracker called Water with its recent entries, which can
     // fill the prompt on their own. "Log 2 glasses of water" and "... and log water" still match.
     private val besideTasks = exact.fold(" $query ") { text, t -> text.replace(" ${words(t.title)} ", " ") }.trim()
-    val trackers = ranked(state.trackers.values.filter {
-        !it.isPrivate && (it.deletedAt == null || restoring)
-    }, besideTasks, normalizedWords(besideTasks).toSet()) { it.name }.associateBy { it.id }
+    private val publicTrackers = state.trackers.values.filter { !it.isPrivate && (it.deletedAt == null || restoring) }
+    private fun trackersIn(text: String) = ranked(publicTrackers, text, normalizedWords(text).toSet()) { it.name }
+    // People log what happened, not the tracker's name: "slept at 2, up at 9", "do glass paani pi liya".
+    private val spoken = mapOf(
+        "sleep" to Regex("""\b(slept|woke|soya|soyi|neend)\b"""),
+        "water" to Regex("""\b(paani|pani)\b"""),
+    ).filterValues { it.containsMatchIn(besideTasks) }.keys
+    private val followedTrackers = when {
+        answering -> open.flatMap { trackersIn(words(it.request)) }
+        // Only a proposed log can be corrected to another amount; other proposals changed tasks.
+        correcting && followed.isEmpty() -> trackersIn(words(turns.last().request))
+        else -> emptyList()
+    }
+    val trackers = (trackersIn(besideTasks) + publicTrackers.filter { it.starterKind in spoken && !it.archived } + followedTrackers)
+        .distinctBy { it.id }.take(MAX_MATCHES).associateBy { it.id }
     val templates = ranked(state.templates.values.filter {
         it.privateListId == null && it.tasks.all { t -> visible(t.listId) } && privacy.permits(listOf("template:${it.id}"))
     }) { it.name }.associateBy { it.id }
@@ -484,6 +529,8 @@ internal class AssistantContext(
     // and a future exception can refer to the same recurring task.
     private fun requestedDates(today: LocalDate): Set<LocalDate> {
         val dates = mutableSetOf<LocalDate>()
+        val request = said.joinToString(" . ")
+        val query = saidWords
         Regex("""\b\d{4}-\d\d-\d\d\b""").findAll(request).take(8).forEach {
             runCatching { LocalDate.parse(it.value) }.getOrNull()?.let(dates::add)
         }
