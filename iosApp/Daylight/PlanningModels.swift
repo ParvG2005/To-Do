@@ -150,9 +150,69 @@ extension Planner {
         args["start"] = start?.fields
         send("editOccurrence",args,toast:"Occurrence updated")
     }
+    /// Deletes an occurrence and the ones after it (as on Android): the series ends the day before,
+    /// or the task goes when nothing would be left.
+    func endSeries(_ id:String, from occurrence:String) {
+        guard var rule = state.item(id)?.repeatRule,
+              let day = occurrence.split(separator:"@").last.flatMap({ String($0.prefix(10)).planDate }) else { return }
+        let last = Dates.day(day.daysLater(-1))
+        if last < rule.startDate { send("deleteTasks",["ids":[id]],toast:"Task deleted"); return }
+        rule.count = nil
+        rule.until = last
+        send("setRepeat",["id":id,"repeatRule":rule.payload,"occurrenceId":occurrence,"scope":"future"],toast:"Future occurrences removed")
+    }
 }
 struct BlockedAction: Identifiable {
     let id = UUID()
     let ids: [String]
     let occurrence: String?
+    var waitingOn = [String]()
+    func reason(_ state:LibraryState) -> String {
+        guard !waitingOn.isEmpty else {
+            let task = ids.compactMap { state.item($0) }.first(where:{!$0.blockedBy.isEmpty})
+            let blocker = task?.blockedBy.first(where:{!ids.contains($0)}).flatMap { state.item($0)?.title } ?? "A prerequisite"
+            return "“\(blocker)” is still open. \(task?.title ?? "This task") depends on it."
+        }
+        var names = waitingOn.prefix(3).map { "“\($0)”" }
+        if waitingOn.count > 3 { names.append("\(waitingOn.count - 3) more") }
+        let list = names.count == 1 ? names[0] : names.dropLast().joined(separator:", ") + " and " + names[names.count-1]
+        let subject = ids.count == 1 ? (state.item(ids[0])?.title ?? "This task") + " depends" : "These tasks depend"
+        return waitingOn.count == 1 ? "\(list) is still open. \(subject) on it." : "\(list) are still open. \(subject) on them."
+    }
+}
+extension LibraryState {
+    /// The nearest parent that repeats. It owns the dates of its steps, so they can't have their own.
+    func repeatingParent(_ id:String) -> Item? {
+        var next = item(id)?.parentId
+        while let parent = next.flatMap({ item($0) }) {
+            if parent.repeatRule != nil { return parent }
+            next = parent.parentId
+        }
+        return nil
+    }
+    /// Tasks that can be linked to `id`: not itself, its parents or steps, and not linked already (as on Android).
+    func linkable(to id:String, matching query:String) -> [Item] {
+        let parents = Dictionary(tasks.map { ($0.id,$0.parentId) },uniquingKeysWith:{ a,_ in a })
+        func above(_ id:String) -> Set<String> {
+            var found = Set<String>(), next = parents[id] ?? nil
+            while let parent = next, found.insert(parent).inserted { next = parents[parent] ?? nil }
+            return found
+        }
+        let linked = Set(dependencies.compactMap { $0.to == id ? $0.from : $0.from == id ? $0.to : nil })
+        let ancestors = above(id)
+        return visible.filter { task in
+            task.id != id && !linked.contains(task.id) && !ancestors.contains(task.id) && !above(task.id).contains(id) &&
+                (query.clean.isEmpty || task.title.localizedStandardContains(query.clean))
+        }
+    }
+    /// Typed prerequisite titles the store would skip: no open task outside Private and archived lists has that name.
+    func unmatchedPrerequisites(_ titles:[String], parent:String?) -> [String] {
+        var ancestors = Set<String>(), next = parent
+        while let id = next, ancestors.insert(id).inserted { next = item(id)?.parentId }
+        let open = Set(visible.filter { !$0.done && !ancestors.contains($0.id) && isPublicList($0.listId) }.map { $0.title.lowercased() })
+        return titles.filter { !open.contains($0.lowercased()) }
+    }
+    func isPublicList(_ id:String?) -> Bool { id == nil || folder(id)?.isPrivate == false }
+    /// False as well when a task can't be found, so callers never take an unknown task for a public one.
+    func isPublic(_ ids:[String]) -> Bool { ids.allSatisfy { id in item(id).map { isPublicList($0.listId) } ?? false } }
 }

@@ -314,6 +314,7 @@ private struct AssistantWindow: View {
                 }.font(.type(.labelLg))
             }
             if let message = model.speech.message { Text(message).font(.type(.bodySm)).foregroundStyle(Color.muted) }
+            if model.speech.denied { OpenSettingsButton() }
             composer
             let used = AssistantRequestLimit.length(input)
             if used >= requestLimit - 50 {

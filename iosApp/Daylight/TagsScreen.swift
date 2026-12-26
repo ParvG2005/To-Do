@@ -5,6 +5,8 @@ struct TagsScreen: View {
     @Environment(Planner.self) var model
     @State private var renaming: TagSummary?
     @State private var newName = ""
+    /// Why unlocking failed, shown when the rename alert comes back with the typed name.
+    @State private var lockMessage: String?
 
     struct TagSummary: Identifiable {
         let name: String
@@ -69,7 +71,7 @@ struct TagsScreen: View {
             Button("Cancel", role: .cancel) { renaming = nil }
             Button("Rename") { rename() }
         } message: {
-            Text("Every task tagged “\(renaming?.name ?? "")” gets the new name.")
+            Text(lockMessage ?? "Every task tagged “\(renaming?.name ?? "")” gets the new name.")
         }
     }
 
@@ -95,9 +97,9 @@ struct TagsScreen: View {
     }
 
     @ViewBuilder private func actions(_ tag: TagSummary) -> some View {
-        Button { newName = tag.name; renaming = tag } label: { Label("Rename", systemImage: "pencil") }
+        Button { newName = tag.name; lockMessage = nil; renaming = tag } label: { Label("Rename", systemImage: "pencil") }
         Button(role: .destructive) {
-            model.send("deleteTag", ["name": tag.name], toast: "Tag deleted")
+            Task { await model.sendUnlocking("deleteTag", ["name": tag.name], toast: "Tag deleted") }
         } label: { Label("Delete tag", systemImage: "trash") }
     }
 
@@ -106,6 +108,13 @@ struct TagsScreen: View {
         renaming = nil
         let name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, name != tag.name else { return }
-        model.send("renameTag", ["name": tag.name, "newName": name], toast: "Tag renamed")
+        Task {
+            if await model.sendUnlocking("renameTag", ["name": tag.name, "newName": name], toast: "Tag renamed") || model.state.unlocked { return }
+            // Unlocking failed or was canceled: ask again with what was typed.
+            guard model.error == nil || model.error == model.lock.message else { return }
+            lockMessage = model.error
+            model.error = nil
+            renaming = tag
+        }
     }
 }

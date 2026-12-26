@@ -19,6 +19,8 @@ final class CaptureSpeech {
     private let recognizer: SFSpeechRecognizer?
     private(set) var isListening = false
     private(set) var message: String?
+    /// The message is about a permission that only Settings can turn back on.
+    private(set) var denied = false
     var isAvailable: Bool { recognizer?.supportsOnDeviceRecognition == true }
 
     @ObservationIgnored private var generation = 0
@@ -48,6 +50,7 @@ final class CaptureSpeech {
     func start(onText: @escaping @MainActor (String) -> Void) async {
         guard !isListening else { return }
         message = nil
+        denied = false
         guard isAvailable, let recognizer else {
             message = String(localized: "On-device dictation isn’t available. Type the task instead.")
             return
@@ -64,6 +67,7 @@ final class CaptureSpeech {
         guard allowed, await AVAudioApplication.requestRecordPermission() else {
             guard generation == token else { return }
             message = String(localized: "Allow Speech Recognition and Microphone in Settings to dictate tasks.")
+            denied = true
             stop()
             return
         }
