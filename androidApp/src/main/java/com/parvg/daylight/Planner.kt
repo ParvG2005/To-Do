@@ -50,6 +50,8 @@ class Planner @JvmOverloads constructor(val app:Application, val store:daylight.
     internal val assistant = AssistantSession(this)
     var state by mutableStateOf(store.androidSnapshot())
         private set
+    // Tests set a fixed clock.
+    internal var clock:()->ZonedDateTime={ZonedDateTime.now()}
     var now by mutableStateOf(ZonedDateTime.now())
     val today get()=now.toLocalDate()
     var secure by mutableStateOf(app.getSystemService(KeyguardManager::class.java).isDeviceSecure)
@@ -94,7 +96,7 @@ class Planner @JvmOverloads constructor(val app:Application, val store:daylight.
     fun refresh(){
         refreshVersion++
         state=store.androidSnapshot()
-        now=ZonedDateTime.now()
+        now=clock()
     }
     init {
         viewModelScope.launch {
