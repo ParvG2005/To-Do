@@ -17,6 +17,8 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.*
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
@@ -443,13 +445,11 @@ private fun MonthCell(model: Planner, day: DayPlan, selected: LocalDate, filter:
     Column(modifier.fillMaxWidth().heightIn(min = 66.dp).clickable { open(date) }.semantics(mergeDescendants = true) {
         contentDescription = "${date.print("EEEE d MMMM")}, ${day.commitments} commitments, ${day.deadlines} deadlines, ${day.completed} done"
     }.padding(vertical = 5.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        // Square before the ring is drawn, so "19" at large text gets a circle around it, not a squeezed oval.
-        Box(Modifier.layout { measurable, constraints ->
-                val placeable = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
-                val side = maxOf(placeable.width, placeable.height, 26.dp.roundToPx())
-                layout(side, side) { placeable.place((side - placeable.width) / 2, (side - placeable.height) / 2) }
-            }
-            .then(if (date == model.today) Modifier.border(2.dp, colors.primary, CircleShape) else Modifier),
+        val ring = colors.primary
+        // Drawn rather than bordered, so "19" at large text gets a circle around it, not an oval.
+        Box(Modifier.sizeIn(minWidth = 26.dp, minHeight = 26.dp).drawBehind {
+                if (date == model.today) drawCircle(ring, (size.maxDimension - 2.dp.toPx()) / 2, style = Stroke(2.dp.toPx()))
+            },
             contentAlignment = Alignment.Center) {
             Text(date.dayOfMonth.toString(), Modifier.padding(3.dp), style = type.labelLarge,
                 color = if (date == model.today) colors.primary else colors.onSurface)
