@@ -73,8 +73,20 @@ import kotlinx.coroutines.withContext
     }
 }
 
+/** Tells the model what the open form holds, so closing it or relocking Private can treat it correctly. */
+@Composable internal fun HoldDraft(model:Planner,changed:()->Boolean={false},isPrivate:()->Boolean) {
+    SideEffect{model.draft=FormDraft(changed,isPrivate)}
+    DisposableEffect(model){onDispose{model.draft=null}}
+}
+/** Runs [clear] when Private has relocked since this screen was last shown, also after a return through Back. */
+@Composable internal fun OnRelock(model:Planner,clear:()->Unit) {
+    var open by rememberSaveable{mutableStateOf(false)}
+    if(model.state.unlocked)open=true else if(open){open=false;clear()}
+}
+
 private val hashTag=Regex("""(?<!\S)#([\p{L}\p{N}_-]+)""")
 private fun titleAtEnd(text:String)=TextFieldValue(text, TextRange(text.length))
+internal fun withDictation(title:String,spoken:String)=if(title.isBlank())spoken else title.trimEnd()+" "+spoken
 @Composable private fun CaptureForm(model:Planner,kind:String,parent:Task?,draft:TextFieldValue,change:(TextFieldValue)->Unit,cancel:()->Unit) {
     val title=draft.text
     val focus=remember{FocusRequester()}
@@ -94,7 +106,8 @@ private fun titleAtEnd(text:String)=TextFieldValue(text, TextRange(text.length))
     var dropBlock by rememberSaveable{mutableStateOf(false)}
     var droppedAlerts by rememberSaveable{mutableStateOf(listOf<Int>())}
     var useDate by rememberSaveable{mutableStateOf(kind=="captureDate")}
-    var date by rememberSaveable{mutableStateOf((if(useDate)model.selectedDate else model.today).toString())}
+    val firstDate=(if(kind=="captureDate")model.selectedDate else model.today).toString()
+    var date by rememberSaveable{mutableStateOf(firstDate)}
     var timed by rememberSaveable{mutableStateOf(model.selectedTime!=null)}
     var time by rememberSaveable{mutableStateOf(model.selectedTime?:"09:00")}
     var block by rememberSaveable{mutableStateOf(model.selectedTime!=null)}
@@ -107,6 +120,18 @@ private fun titleAtEnd(text:String)=TextFieldValue(text, TextRange(text.length))
     val input=title.replace(hashTag,"").trim()
     val hashtags=hashTag.findAll(title).map{it.groupValues[1]}.toList()
     var parsed by remember{mutableStateOf(ParsedCapture(""))}
+    val typedBlock=parsed.block.takeUnless{dropBlock}
+    val typedStart=typedBlock?.start()?:parsed.deadline.takeUnless{dropDue}
+    HoldDraft(model){list!=null && model.folder(list)?.isPrivate!=false}
+    // Until a date is picked by hand, the pickers follow the typed one, so opening Date never swaps “friday” for today.
+    LaunchedEffect(parsed,dropDue,dropBlock,useDate){
+        if(useDate)return@LaunchedEffect
+        val at=if(typedStart!=null)typedStart.time else model.selectedTime
+        date=typedStart?.date?:firstDate
+        timed=at!=null;time=at?:"09:00"
+        block=typedBlock!=null || typedStart==null && model.selectedTime!=null
+        minutes=(typedBlock?.durationMin?:30).toString()
+    }
     val store=model.store
     LaunchedEffect(input,list,model.state.settings.pauseLearning){
         if(input.isBlank()){parsed=ParsedCapture("");return@LaunchedEffect}
@@ -114,7 +139,7 @@ private fun titleAtEnd(text:String)=TextFieldValue(text, TextRange(text.length))
         parsed=withContext(Dispatchers.Default){codec.decodeFromString<ParsedCapture>(store.parseInList(input,list))}
     }
     LaunchedEffect(Unit){focus.requestFocus();if(kind=="dictate")model.listen?.invoke()}
-    LaunchedEffect(model.dictated){model.dictated?.let{change(titleAtEnd(it));model.dictated=null}}
+    LaunchedEffect(model.dictated){model.dictated?.let{change(titleAtEnd(withDictation(title,it)));model.dictated=null}}
     fun add(){
         val raw=if(ignore)ParsedCapture(input) else codec.decodeFromString<ParsedCapture>(store.parseInList(input,list))
         val p=raw.copy(deadline=raw.deadline.takeUnless{dropDue},block=raw.block.takeUnless{dropBlock},
@@ -162,8 +187,8 @@ private fun titleAtEnd(text:String)=TextFieldValue(text, TextRange(text.length))
         })
     if(!ignore && (parsed.deadline!=null || parsed.block!=null || parsed.repeatRule!=null || parsed.alerts.isNotEmpty()) || useDate || hashtags.isNotEmpty() || preset!=null || manualRule!=null)Strip {
         if(!ignore) {
-            parsed.deadline?.takeUnless{dropDue}?.let{Chip(model.due(it)+"  ×",true){dropDue=true}}
-            parsed.block?.takeUnless{dropBlock}?.let{b->
+            parsed.deadline?.takeUnless{dropDue || useDate}?.let{Chip(model.due(it)+"  ×",true){dropDue=true}}
+            typedBlock?.takeUnless{useDate}?.let{b->
                 Chip(model.due(b.start())+" · "+duration(b.durationMin)+"  ×",true){dropBlock=true}
             }
             if(manualRule==null)parsed.repeatRule?.takeUnless{removeRule}?.let{Chip(captureRule(it)+"  ×",true){removeRule=true}}
@@ -185,7 +210,8 @@ private fun titleAtEnd(text:String)=TextFieldValue(text, TextRange(text.length))
                     steps=suggestion.steps.joinToString("\n");tags=suggestion.tags.joinToString(", ");priority=suggestion.priority
                     if(suggestion.durationMin!=null && suggestion.block==null){
                         minutes=suggestion.durationMin.toString();block=true;useDate=true
-                        timed=suggestion.timeOfDay!=null;time=suggestion.timeOfDay?:"09:00"
+                        val at=suggestion.timeOfDay?:typedStart?.time?:model.selectedTime
+                        timed=at!=null;time=at?:"09:00"
                     }
                 }.padding(start=12.dp,top=8.dp,bottom=8.dp)){
                     Text(suggestion.name,style=type.titleMedium)
@@ -213,6 +239,11 @@ private fun titleAtEnd(text:String)=TextFieldValue(text, TextRange(text.length))
                 val choose={list=l.id;menu=""}
                 if(l.isPrivate)model.unlock(choose) else choose()
             }}
+            var naming by rememberSaveable{mutableStateOf(false)}
+            Line("New list",icon=Icons.Rounded.Add){naming=true}
+            if(naming)Prompt("New list",submit="Create",close={naming=false}){
+                if(model.send(CreateList(it,"blue"),"List created")){list=model.lastId;menu=""}
+            }
         }
         "Priority"->Strip {listOf("none","low","medium","high").forEach{p->Chip(p.replaceFirstChar{it.uppercase()},priority==p){priority=p;menu=""}}}
         "Repeat"->RuleDialog(manualRule?:parsed.repeatRule?:preset?.repeatRule,{menu=""},model){r->

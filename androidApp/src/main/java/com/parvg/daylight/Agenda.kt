@@ -90,12 +90,10 @@ internal fun overdueExpanded(saved:Boolean?,count:Int)=saved ?: (count<=3)
                 items(all) { e->
                 val title=model.item(e.taskId)?.title?:"Private"
                 val d=if(e.kind=="deadline")title+" due"+(e.start.time?.let{" "+model.time(localStart(e,model,date).toString())}?:"") else title
-                Row(Modifier.heightIn(min=48.dp).clip(CircleShape).clickable{model.visit(e)},verticalAlignment=Alignment.CenterVertically){
-                    Row(Modifier.background(colors.surfaceVariant,CircleShape).padding(horizontal=12.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically){
-                        if(e.kind=="deadline" || e.occurrenceId!=null)Icon(if(e.kind=="deadline")Icons.Rounded.Flag else Icons.Rounded.Repeat,
-                            null,Modifier.padding(end=6.dp).size(16.dp),tint=if(e.kind=="deadline")colors.onSurface else plum)
-                        Text(d,style=type.labelLarge,textDecoration=if(e.done)TextDecoration.LineThrough else null)
-                    }
+                EventPill(model,e,title,colors.surfaceVariant,if(e.done)colors.tertiary else colors.secondary) {
+                    if(e.kind=="deadline" || e.occurrenceId!=null)Icon(if(e.kind=="deadline")Icons.Rounded.Flag else Icons.Rounded.Repeat,
+                        null,Modifier.padding(end=6.dp).size(16.dp),tint=if(e.kind=="deadline")colors.onSurface else plum)
+                    Text(d,style=type.labelLarge,textDecoration=if(e.done)TextDecoration.LineThrough else null)
                 }
             } }
         }
@@ -186,6 +184,42 @@ internal fun overdueExpanded(saved:Boolean?,count:Int)=saved ?: (count<=3)
 private fun Planner.visit(event:PlanEvent) {
     if(event.locked)unlock() else {nextId=event.occurrenceId;open("task/"+event.taskId)}
 }
+private fun Planner.skip(event:PlanEvent) {
+    event.occurrenceId?.let{send(EditOccurrence(event.taskId,it,"skipped"),"Occurrence skipped")}
+}
+@Composable private fun DoneButton(model:Planner,e:PlanEvent,label:String,tint:Color) {
+    IconButton({model.toggle(listOf(e.taskId),!e.done,e.occurrenceId)}) {
+        Icon(when {e.done->Icons.Rounded.CheckCircle; e.blockedBy.isNotEmpty()->Icons.Rounded.Link;else->Icons.Rounded.RadioButtonUnchecked},
+            if(e.done)"Reopen $label" else "Complete $label",tint=tint)
+    }
+}
+/** The long-press actions of every Today and Plan › Day item: timed rows, all-day items and deadline flags. */
+@Composable private fun EventMenu(model:Planner,e:PlanEvent,shown:Boolean,close:()->Unit) {
+    val occ=e.occurrenceId
+    DropdownMenu(shown,close,containerColor=colors.surface){
+        DropdownMenuItem({Text(if(e.done)"Reopen" else "Complete")},{close();model.toggle(listOf(e.taskId),!e.done,occ)})
+        e.block?.let{block->DropdownMenuItem({Text("Edit time block")},{close();model.sheet("schedule/"+e.taskId+"/"+block.id+"/"+occ.orEmpty())})}
+        if(occ==null && e.kind=="deadline" && !e.done)DropdownMenuItem({Text("Change deadline")},{close();model.sheet("deadline/"+e.taskId)})
+        if(occ!=null && !e.done){
+            DropdownMenuItem({Text("Skip this occurrence")},{close();model.skip(e)})
+            DropdownMenuItem({Text("Postpone")},{close();model.sheet("postpone/"+e.taskId+"/"+occ)})
+        }
+    }
+}
+/** An all-day item or a timed deadline. The pill is drawn inside a 48 dp row so its circle keeps a full touch target. */
+@Composable private fun EventPill(model:Planner,e:PlanEvent,label:String,fill:Color,tint:Color,content:@Composable RowScope.()->Unit) {
+    var menu by remember(e){mutableStateOf(false)}
+    Box {
+        Box(Modifier.clip(CircleShape).combinedClickable(onClick={model.visit(e)},onLongClick={menu=true})) {
+            Spacer(Modifier.matchParentSize().padding(vertical=6.dp).background(fill,CircleShape))
+            Row(Modifier.heightIn(min=48.dp).padding(end=14.dp),verticalAlignment=Alignment.CenterVertically) {
+                DoneButton(model,e,label,tint)
+                content()
+            }
+        }
+        EventMenu(model,e,menu){menu=false}
+    }
+}
 
 @Composable private fun EventCard(model:Planner,e:PlanEvent,late:Boolean=false,compact:Boolean=false){
     val t=model.item(e.taskId)
@@ -213,11 +247,9 @@ private fun Planner.visit(event:PlanEvent) {
         (t?.total?:1)>1->t?.completed.toString()+" of "+t?.total
         else->null
     }
-    val occ=e.occurrenceId
-    fun skip(){ if(occ!=null)model.send(EditOccurrence(e.taskId,occ,"skipped"),"Occurrence skipped") }
-    val swipe=if(occ!=null && !e.done)Modifier.pointerInput(e){
+    val swipe=if(e.occurrenceId!=null && !e.done)Modifier.pointerInput(e){
         var travel=0f
-        detectHorizontalDragGestures(onDragStart={travel=0f},onDragEnd={if(travel < -72.dp.toPx())skip()}){change,amount->travel+=amount;change.consume()}
+        detectHorizontalDragGestures(onDragStart={travel=0f},onDragEnd={if(travel < -72.dp.toPx())model.skip(e)}){change,amount->travel+=amount;change.consume()}
     } else Modifier
     Box {
     Row(Modifier.fillMaxWidth().then(swipe).padding(vertical=2.dp).clip(shape).background(colors.surface)
@@ -226,10 +258,7 @@ private fun Planner.visit(event:PlanEvent) {
         }).height(IntrinsicSize.Min),verticalAlignment=Alignment.CenterVertically) {
         if(!late)Spacer(Modifier.fillMaxHeight().width(4.dp).background(accent))
         if(e.locked)Icon(Icons.Rounded.Lock,null,Modifier.padding(12.dp),tint=accent)
-        else if(!compact)IconButton({model.toggle(listOf(e.taskId),!e.done,e.occurrenceId)}) {
-            Icon(when {e.done->Icons.Rounded.CheckCircle; e.blockedBy.isNotEmpty()->Icons.Rounded.Link;else->Icons.Rounded.RadioButtonUnchecked},
-                if(e.done)"Reopen $label" else "Complete $label",tint=if(e.done)accent else colors.secondary)
-        }
+        else if(!compact)DoneButton(model,e,label,if(e.done)accent else colors.secondary)
         Column(Modifier.weight(1f).padding(start=if(compact)8.dp else 0.dp,top=10.dp,bottom=10.dp,end=4.dp)) {
             Text(label,style=if(compact)type.titleSmall else type.titleMedium,textDecoration=if(e.done)TextDecoration.LineThrough else null,maxLines=2,overflow=TextOverflow.Ellipsis)
             if(detail!=null)Text(detail,style=type.bodySmall,color=if(late||e.overlap)accent else colors.secondary)
@@ -238,14 +267,7 @@ private fun Planner.visit(event:PlanEvent) {
         if(!compact && !late && (t?.repeatRule!=null || !t?.alerts.isNullOrEmpty()))Icon(if(t?.repeatRule!=null)Icons.Rounded.Repeat else if(off)Icons.Rounded.NotificationsOff else Icons.Rounded.Notifications,
             null,Modifier.padding(end=10.dp).size(17.dp),tint=if(t?.repeatRule!=null)plum else colors.secondary)
     }
-    DropdownMenu(menu,{menu=false},containerColor=colors.surface){
-        DropdownMenuItem({Text(if(e.done)"Reopen" else "Complete")},{menu=false;model.toggle(listOf(e.taskId),!e.done,occ)})
-        e.block?.let{block->DropdownMenuItem({Text("Edit time block")},{menu=false;model.sheet("schedule/"+e.taskId+"/"+block.id+"/"+occ.orEmpty())})}
-        if(occ!=null && !e.done){
-            DropdownMenuItem({Text("Skip this occurrence")},{menu=false;skip()})
-            DropdownMenuItem({Text("Postpone")},{menu=false;model.sheet("postpone/"+e.taskId+"/"+occ)})
-        }
-    }
+    EventMenu(model,e,menu){menu=false}
     }
 }
 /** A timed block that crosses midnight: its whole range, and whether this day's part continues it from an earlier day. */
@@ -298,11 +320,11 @@ private fun localStart(e:PlanEvent,model:Planner,date:LocalDate):LocalTime {
                             if(group.size==1 && clock(e).minute>0)Spacer(Modifier.height((clock(e).minute*.9f).dp))
                             if(clock(e).minute!=0 && e.kind!="deadline")Text(model.time(clock(e).toString()),style=type.labelSmall,color=colors.secondary)
                             if(e.kind=="deadline") {
-                                Row(Modifier.heightIn(min=48.dp).clickable {model.visit(e)},verticalAlignment=Alignment.CenterVertically){
-                                    Row(Modifier.background(colors.onSurface,CircleShape).padding(horizontal=10.dp,vertical=5.dp),verticalAlignment=Alignment.CenterVertically){
-                                        Icon(Icons.Rounded.Flag,null,Modifier.size(14.dp),tint=colors.surface)
-                                        Text(" "+(model.item(e.taskId)?.title?:"Private")+" · "+model.time(clock(e).toString()),color=colors.surface,style=type.labelMedium)
-                                    }
+                                val title=model.item(e.taskId)?.title?:"Private"
+                                EventPill(model,e,title,colors.onSurface,colors.surface) {
+                                    Icon(Icons.Rounded.Flag,null,Modifier.size(14.dp),tint=colors.surface)
+                                    Text(" "+title+" · "+model.time(clock(e).toString()),color=colors.surface,style=type.labelMedium,
+                                        textDecoration=if(e.done)TextDecoration.LineThrough else null)
                                 }
                             } else EventCard(model,e)
                         }
