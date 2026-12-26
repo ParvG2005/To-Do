@@ -52,7 +52,14 @@ open class MainActivity:FragmentActivity() {
     val model:Planner by viewModels()
     private var speech:SpeechRecognizer?=null
     private val permission=registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if(granted)startSpeech() else model.error="Allow microphone access to dictate a task."
+        when {
+            granted -> startSpeech()
+            shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO) -> model.error="Allow microphone access to dictate a task."
+            // Android won’t show its prompt again, so only its settings can turn the microphone on.
+            else -> model.ask("Microphone is off","Allow microphone access in Android settings to dictate a task.","Open settings") {
+                model.app.startActivity(model.app.appDetails().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+        }
     }
     override fun onCreate(savedInstanceState:Bundle?) {
         if(this !is ShareActivity) installSplashScreen()

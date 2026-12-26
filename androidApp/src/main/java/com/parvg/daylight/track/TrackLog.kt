@@ -20,6 +20,7 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.parvg.daylight.HoldDraft
 import com.parvg.daylight.Planner
 import com.parvg.daylight.R
 import daylight.core.*
@@ -45,7 +46,7 @@ private fun TrackField.stored(v:TrackValue,original:TrackValue?):TrackValue {
     return v.copy(value=(if(unit=="glasses") round(amount*10)/10 else amount).toString())
 }
 
-@Composable internal fun ColumnScope.EntrySheet(model:Planner,original:Tracker,parts:List<String>) {
+@Composable internal fun ColumnScope.EntrySheet(model:Planner,original:Tracker,parts:List<String>,close:()->Unit) {
     val data=model.state.tracking ?: return
     val editing=parts[0]=="trackEntry"
     val entry=if(editing) data.entries.find { it.id==parts.getOrNull(2) && it.trackerId==original.id } ?: return else null
@@ -73,6 +74,9 @@ private fun TrackField.stored(v:TrackValue,original:TrackValue?):TrackValue {
             value?.let { TrackValue(f.id,it) }
         }
     }
+    val startStamp by rememberSaveable { mutableLongStateOf(stamp) }
+    val startValues by draft(original.id) { values }
+    HoldDraft(model,{t!=original || stamp!=startStamp || values.toSet()!=startValues.toSet()}) {original.isPrivate}
     var error by rememberSaveable { mutableStateOf<String?>(null) }
     var deleting by rememberSaveable { mutableStateOf(false) }
     var adding by rememberSaveable { mutableStateOf<String?>(null) }
@@ -108,7 +112,7 @@ private fun TrackField.stored(v:TrackValue,original:TrackValue?):TrackValue {
         taskId!=null -> "Link ${t.name}"
         editing -> stringResource(R.string.track_edit_entry)
         else -> stringResource(R.string.track_log,t.name)
-    },stringResource(R.string.track_save)) { save() }
+    },stringResource(R.string.track_save),close) { save() }
     error?.let { Text(it,style=fonts.bodySmall,color=palette.error) }
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)) {
         if(taskId!=null) Hint(stringResource(R.string.track_link_explanation))

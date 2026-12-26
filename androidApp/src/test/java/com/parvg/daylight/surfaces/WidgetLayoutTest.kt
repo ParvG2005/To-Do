@@ -3,6 +3,7 @@ package com.parvg.daylight.surfaces
 import android.app.Application
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import androidx.glance.appwidget.testing.unit.GlanceAppWidgetUnitTest
 import androidx.glance.appwidget.testing.unit.runGlanceAppWidgetUnitTest
 import androidx.glance.testing.unit.hasContentDescription
 import androidx.glance.testing.unit.hasTextEqualTo
@@ -12,6 +13,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import kotlin.time.Duration.Companion.seconds
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class, qualifiers = "en-rUS")
@@ -19,7 +21,10 @@ class WidgetLayoutTest {
     private val context get() = RuntimeEnvironment.getApplication() as Application
     private val day = WidgetDay((1..7).map { WidgetTask("$it", null, "Task $it", "$it PM") }, 3, 0)
 
-    @Test fun mediumTodayUsesThreeRowsAndForcedLight() = runGlanceAppWidgetUnitTest {
+    // The default limit is two seconds, which a busy build machine can miss while the first widget loads.
+    private fun widgetTest(block: GlanceAppWidgetUnitTest.() -> Unit) = runGlanceAppWidgetUnitTest(30.seconds, block)
+
+    @Test fun mediumTodayUsesThreeRowsAndForcedLight() = widgetTest {
         setContext(context)
         setAppWidgetSize(DpSize(300.dp, 154.dp))
         provideComposable { WidgetContent(context, WidgetKind.TODAY, WidgetData("light", day), 12) }
@@ -30,7 +35,7 @@ class WidgetLayoutTest {
         assertFalse(widgetDark("light", true))
     }
 
-    @Test fun largeTodayUsesSixRowsAndForcedDark() = runGlanceAppWidgetUnitTest {
+    @Test fun largeTodayUsesSixRowsAndForcedDark() = widgetTest {
         setContext(context)
         setAppWidgetSize(DpSize(300.dp, 320.dp))
         provideComposable { WidgetContent(context, WidgetKind.TODAY, WidgetData("dark", day), 12) }
@@ -40,7 +45,7 @@ class WidgetLayoutTest {
         assertTrue(widgetDark("dark", false))
     }
 
-    @Test fun privateTrackerIsJustALock() = runGlanceAppWidgetUnitTest {
+    @Test fun privateTrackerIsJustALock() = widgetTest {
         setContext(context)
         setAppWidgetSize(DpSize(146.dp, 146.dp))
         provideComposable { WidgetContent(context, WidgetKind.TRACKER, WidgetData("dark", tracker = WidgetTracker.Locked), 13) }
@@ -49,7 +54,7 @@ class WidgetLayoutTest {
         onNode(hasTextEqualTo("Choose a tracker")).assertDoesNotExist()
     }
 
-    @Test fun publicTrackerReportsProgress() = runGlanceAppWidgetUnitTest {
+    @Test fun publicTrackerReportsProgress() = widgetTest {
         setContext(context)
         setAppWidgetSize(DpSize(146.dp, 146.dp))
         val water = WidgetTracker.Public("water", "Water", "water", "moss", 5.0, 8.0, true)
@@ -58,7 +63,7 @@ class WidgetLayoutTest {
         onNode(hasTextEqualTo("5 of 8")).assertExists()
     }
 
-    @Test fun captureIsOneTap() = runGlanceAppWidgetUnitTest {
+    @Test fun captureIsOneTap() = widgetTest {
         setContext(context)
         setAppWidgetSize(DpSize(146.dp, 62.dp))
         provideComposable { WidgetContent(context, WidgetKind.CAPTURE, WidgetData("dark"), 14) }

@@ -107,21 +107,48 @@ extension Planner {
             guard let tracker = state.tracking.item(value), tracker.active, !tracker.isPrivate else { return }
         default: return
         }
-        modal = nil
-        path = []
-        deselect()
-        switch action {
-        case "today": tab = .today
-        case "capture": capture()
-        case "search": tab = .inbox; path = [.search]
-        case "task": path = [.item(value)]
-        case "list": tab = .lists; path = [.folder(value)]
-        case "log":
-            tab = .track
-            if let tracker = state.tracking.item(value) { trackLog(tracker) }
-        default: break
+        let sheet: Modal? = action == "capture" ? .capture(nil,nil,false) :
+            action == "log" ? state.tracking.item(value).map { .trackLog(LogContext(tracker:$0)) } : nil
+        leaveDraft(for:sheet) { [self] in
+            modal = nil
+            path = []
+            deselect()
+            switch action {
+            case "today": tab = .today
+            case "capture": capture()
+            case "search": tab = .inbox; path = [.search]
+            case "task": path = [.item(value)]
+            case "list": tab = .lists; path = [.folder(value)]
+            case "log":
+                tab = .track
+                if let tracker = state.tracking.item(value) { trackLog(tracker) }
+            default: break
+            }
         }
     }
+    /// Runs `action`, which replaces the open sheet with `sheet`. Unsaved changes are only dropped after asking.
+    /// A UIKit alert, because the sheet can have a sheet of its own on top and this has to show above both.
+    func leaveDraft(for sheet:Modal? = nil, _ action:@escaping () -> Void) {
+        if drafts.isEmpty { action(); return }
+        if let sheet, sheet.id == modal?.id { return }
+        guard var top = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first?.rootViewController else { return }
+        while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
+        let alert = UIAlertController(title:"Discard your changes?",message:"Opening this closes what you’re editing.",preferredStyle:.alert)
+        alert.addAction(UIAlertAction(title:"Keep editing",style:.cancel))
+        alert.addAction(UIAlertAction(title:"Discard",style:.destructive) { _ in action() })
+        top.present(alert,animated:true)
+    }
+    /// Sends a command and, when it needs Private open, unlocks and tries once more. False with no `error`: unlocking was canceled.
+    @discardableResult
+    func sendUnlocking(_ op:String, _ fields:[String:Any] = [:], toast:String? = nil) async -> Bool {
+        if send(op,fields,toast:toast) { return true }
+        guard error == "Unlock Private first" else { return false }
+        error = nil
+        guard await unlock() else { error = lock.message; return false }
+        return send(op,fields,toast:toast)
+    }
+    func undo() { Task { await sendUnlocking("undo") } }
+    func redo() { Task { await sendUnlocking("redo") } }
 
     func keyboardComplete() {
         guard !isArchived, modal == nil else { return }
@@ -133,6 +160,24 @@ extension Planner {
     }
 }
 
+private struct DraftGuard: ViewModifier {
+    @Environment(Planner.self) private var model
+    @State private var id = UUID()
+    let changed, isPrivate, pushed: Bool
+    func body(content:Content) -> some View {
+        content.interactiveDismissDisabled(changed)
+            .onChange(of:changed ? isPrivate : nil as Bool?,initial:true) { model.drafts[id] = $1 }
+            .onDisappear { if !pushed { model.drafts[id] = nil } }
+    }
+}
+extension View {
+    /// Keeps unsaved changes: swiping down does nothing, links and notifications ask first, and relocking
+    /// Private closes the sheet only when `isPrivate`. `pushed` is for a form that other screens can cover.
+    func draft(_ changed:Bool, isPrivate:Bool, pushed:Bool = false) -> some View {
+        modifier(DraftGuard(changed:changed,isPrivate:isPrivate,pushed:pushed))
+    }
+}
+
 struct KeyboardActions: View {
     @Environment(Planner.self) var model
     var body: some View {
@@ -140,8 +185,8 @@ struct KeyboardActions: View {
             Button("Open Quick capture") { model.capture() }.keyboardShortcut("n")
             Button("Find tasks") { if model.path.last != .search { model.path.append(.search) } }.keyboardShortcut("f")
             if model.selecting { TaskKeyResponder { model.keyboardComplete() } }
-            Button("Undo last change") { model.send("undo") }.keyboardShortcut("z").disabled(!model.state.canUndo)
-            Button("Redo last change") { model.send("redo") }.keyboardShortcut("z",modifiers:[.command,.shift]).disabled(!model.state.canRedo)
+            Button("Undo last change") { model.undo() }.keyboardShortcut("z").disabled(!model.state.canUndo)
+            Button("Redo last change") { model.redo() }.keyboardShortcut("z",modifiers:[.command,.shift]).disabled(!model.state.canRedo)
             ForEach(Array(SectionTab.allCases.enumerated()),id:\.offset) { index, tab in
                 Button("Switch to " + tab.rawValue) { model.deselect(); model.path = []; model.tab = tab }
                     .keyboardShortcut(KeyEquivalent(Character(String(index+1))))

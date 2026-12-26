@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import UIKit
 @testable import Daylight
 
 @MainActor
@@ -250,5 +251,150 @@ struct PlannerIntegrationTests {
         #expect(block.startTime("12") == "11 AM")
         #expect(block.timeRange("12") == "11 AM–12 PM")
         #expect(planEvent("deadline", date: "2026-12-17", time: "11:00").startTime("24") == "11:00")
+    }
+
+    @Test func blockedCompletionNamesTheOpenTasks() throws {
+        #expect(Planner.waitingOn(#"{"ok":false,"error":"Complete anyway?","waitingOn":["Final cut","Private task"]}"#) == ["Final cut","Private task"])
+        #expect(Planner.waitingOn(#"{"ok":false,"error":"Complete anyway?"}"#).isEmpty)
+        #expect(Planner.waitingOn(#"{"ok":false,"waitingOn":"Final cut"}"#).isEmpty)
+        let app = Planner(path:try database())
+        #expect(app.send("createTask",["title":"Edit video","steps":["Export"]]))
+        let video = try #require(app.state.roots(nil).first)
+        func reason(_ names:[String], ids:[String]? = nil) -> String {
+            BlockedAction(ids:ids ?? [video.id],occurrence:nil,waitingOn:names).reason(app.state)
+        }
+        #expect(reason(["Final cut"]) == "“Final cut” is still open. Edit video depends on it.")
+        #expect(reason(["Final cut","Private task"]) == "“Final cut” and “Private task” are still open. Edit video depends on them.")
+        #expect(reason(["A","B","C","D","E"],ids:["x","y"]) == "“A”, “B”, “C” and 2 more are still open. These tasks depend on them.")
+        #expect(reason([]) == "“A prerequisite” is still open. This task depends on it.")
+        app.toggle([try #require(app.state.children(video.id).first).id],complete:true)
+        #expect(app.toast == "Task completed")
+    }
+
+    @Test func linksOfferOnlyTasksThatCanBeLinked() throws {
+        let app = Planner(path:try database())
+        #expect(app.send("createTask",["title":"Trip","steps":["Pack"]]))
+        #expect(app.send("createTask",["title":"Book hotel"]))
+        #expect(app.send("createTask",["title":"Renew passport"]))
+        let ids = Dictionary(uniqueKeysWithValues:app.state.visible.map { ($0.title,$0.id) })
+        let trip = try #require(ids["Trip"]), pack = try #require(ids["Pack"]), hotel = try #require(ids["Book hotel"])
+        #expect(Set(app.state.linkable(to:trip,matching:"").map(\.title)) == ["Book hotel","Renew passport"])
+        #expect(Set(app.state.linkable(to:pack,matching:"").map(\.title)) == ["Book hotel","Renew passport"])
+        #expect(app.send("addDependency",["from":hotel,"to":trip]))
+        #expect(app.state.linkable(to:trip,matching:"").map(\.title) == ["Renew passport"])
+        #expect(!app.state.linkable(to:hotel,matching:"").contains { $0.id == trip })
+        #expect(app.state.linkable(to:trip,matching:"hotel").isEmpty)
+    }
+
+    @Test func prerequisitesWithoutATaskAreReported() throws {
+        let app = Planner(path:try database())
+        for title in ["Buy flour","Old errand"] { #expect(app.send("createTask",["title":title])) }
+        let ids = Dictionary(uniqueKeysWithValues:app.state.visible.map { ($0.title,$0.id) })
+        #expect(app.send("completeTasks",["ids":[try #require(ids["Old errand"])],"done":true]))
+        #expect(app.state.unmatchedPrerequisites(["buy FLOUR","Old errand","Bake"],parent:nil) == ["Old errand","Bake"])
+        // A step can't wait for its own parent.
+        #expect(app.state.unmatchedPrerequisites(["Buy flour"],parent:ids["Buy flour"]) == ["Buy flour"])
+    }
+
+    @Test func deletingFutureOccurrencesEndsTheSeries() throws {
+        let app = Planner(path:try database())
+        let start = Dates.day(app.now)
+        for title in ["Stretch","Read"] {
+            #expect(app.send("createTask",["title":title,"repeatRule":RepeatRule(startDate:start).payload]))
+        }
+        let ids = Dictionary(uniqueKeysWithValues:app.state.visible.map { ($0.title,$0.id) })
+        let stretch = try #require(ids["Stretch"]), read = try #require(ids["Read"])
+        app.endSeries(stretch,from:stretch + "@" + Dates.day(app.now.daysLater(3)))
+        #expect(app.state.item(stretch)?.repeatRule?.until == Dates.day(app.now.daysLater(2)))
+        let events = app.report(app.now,app.now.daysLater(7)).days.flatMap(\.events).filter { $0.taskId == stretch }
+        #expect(events.count == 3)
+        app.endSeries(read,from:read + "@" + start)
+        #expect(app.state.item(read) == nil)
+        #expect(app.error == nil)
+    }
+
+    @Test func defaultRepeatEndIsNeverInThePast() {
+        let now = Date()
+        #expect(RepeatEditor.defaultEnd(start:now.daysLater(-400),now:now) == Dates.day(now.daysLater(30)))
+        #expect(RepeatEditor.defaultEnd(start:now.daysLater(10),now:now) == Dates.day(now.daysLater(40)))
+    }
+
+    @Test func stepsOfARepeatingTaskKnowTheirSeries() throws {
+        let app = Planner(path:try database())
+        #expect(app.send("createTask",["title":"Clean","steps":["Dust"],"repeatRule":RepeatRule(startDate:Dates.day(app.now)).payload]))
+        let clean = try #require(app.state.roots(nil).first), dust = try #require(app.state.children(clean.id).first)
+        #expect(app.state.repeatingParent(dust.id)?.id == clean.id)
+        #expect(app.state.repeatingParent(clean.id) == nil)
+    }
+
+    @Test func relockingKeepsOnlyPublicDrafts() async throws {
+        let app = Planner(path:try database())
+        app.lock = PrivateLock(canAuthenticate:{true},authenticate:{ _ in true })
+        func relock(_ drafts:[UUID:Bool]) async {
+            _ = await app.unlock()
+            app.path = [.settings]
+            app.modal = .capture(nil,nil,false)
+            app.drafts = drafts
+            app.lock.lock()
+            app.syncPrivacy()
+        }
+        await relock([UUID():false])
+        #expect(app.modal != nil && app.path.isEmpty && !app.state.unlocked)
+        await relock([UUID():false,UUID():true])
+        #expect(app.modal == nil)
+        await relock([:])
+        #expect(app.modal == nil)
+        // Leaving a sheet forgets its draft.
+        app.modal = .capture(nil,nil,false)
+        #expect(app.drafts.isEmpty)
+    }
+
+    @Test func publicChecksTreatUnknownTasksAsPrivate() async throws {
+        let app = Planner(path:try database())
+        app.lock = PrivateLock(canAuthenticate:{true},authenticate:{ _ in true })
+        _ = await app.unlock()
+        #expect(app.send("createList",["name":"Journal","isPrivate":true]))
+        let journal = try #require(app.state.folders.first?.id)
+        #expect(app.send("createTask",["title":"Note","listId":journal]))
+        #expect(app.send("createTask",["title":"Milk"]))
+        let note = try #require(app.state.roots(journal).first?.id), milk = try #require(app.state.roots(nil).first?.id)
+        #expect(app.state.isPublic([milk]))
+        #expect(!app.state.isPublic([milk,note]))
+        app.lock.lock()
+        app.syncPrivacy()
+        #expect(!app.state.isPublic([note]))
+        #expect(!app.state.isPublicList(journal) && !app.state.isPublicList("gone"))
+    }
+
+    @Test func linksAskBeforeReplacingADraft() async throws {
+        let app = Planner(path:try database())
+        app.modal = .capture(nil,nil,false)
+        app.drafts = [UUID():false]
+        // The same sheet is already open, so the draft simply stays.
+        app.openSurface(try #require(URL(string:"daylight://capture")))
+        #expect(app.modal != nil && !app.drafts.isEmpty)
+        app.openSurface(try #require(URL(string:"daylight://search")))
+        #expect(app.modal != nil && app.path.isEmpty)
+        app.drafts = [:]
+        app.openSurface(try #require(URL(string:"daylight://search")))
+        #expect(app.modal == nil && app.path == [.search])
+        // Put away the question the second link asked in the test host.
+        UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.rootViewController?.dismiss(animated:false)
+    }
+
+    @Test func undoUnlocksPrivateAndRetries() async throws {
+        let app = Planner(path:try database())
+        var allowed = true
+        app.lock = PrivateLock(canAuthenticate:{true},authenticate:{ _ in allowed })
+        _ = await app.unlock()
+        #expect(app.send("createList",["name":"Journal","isPrivate":true]))
+        app.lock.lock()
+        app.syncPrivacy()
+        allowed = false
+        let refused = await app.sendUnlocking("undo")
+        #expect(!refused && app.error == nil && app.state.lists.count == 1)
+        allowed = true
+        let undone = await app.sendUnlocking("undo")
+        #expect(undone && app.error == nil && app.state.lists.isEmpty)
     }
 }

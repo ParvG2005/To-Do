@@ -343,6 +343,7 @@ private struct AssistantWindow: View {
                 }.font(.type(.labelLg))
             }
             if let message = model.speech.message { Text(message).font(.type(.bodySm)).foregroundStyle(Color.muted) }
+            if model.speech.denied { OpenSettingsButton() }
             if let notice = session.notice {
                 Label(notice, systemImage: "wifi.slash").font(.type(.bodySm)).foregroundStyle(Color.muted)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 4)

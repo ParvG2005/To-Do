@@ -20,6 +20,7 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.parvg.daylight.HoldDraft
 import com.parvg.daylight.Planner
 import com.parvg.daylight.R
 import daylight.core.*
@@ -33,7 +34,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.style.TextAlign
 import java.time.temporal.ChronoUnit
 
-@Composable internal fun ColumnScope.ExcusedDays(model:Planner,t:Tracker?) {
+@Composable internal fun ColumnScope.ExcusedDays(model:Planner,t:Tracker?,close:()->Unit) {
     val data=model.state.tracking ?: return
     val today=model.now.toLocalDate()
     var all by rememberSaveable {mutableStateOf(t==null)}
@@ -47,7 +48,8 @@ import java.time.temporal.ChronoUnit
     val logged=remember(data.entries,trackerId) {
         data.entries.filter { it.deletedAt==null && (trackerId==null || it.trackerId==trackerId) }.map { it.day }.toSet()
     }
-    SheetTitle(model,stringResource(R.string.track_excuses))
+    HoldDraft(model,{adding && note.isNotBlank()}) {t?.isPrivate==true}
+    SheetTitle(model,stringResource(R.string.track_excuses),cancel=close)
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)) {
         Hint(stringResource(R.string.track_excuse_note))
         if(t!=null) Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {

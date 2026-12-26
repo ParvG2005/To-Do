@@ -10,12 +10,16 @@ struct TrackLog: View {
     @State private var adding:String?
     @State private var option = ""
     @State private var changed = false
+    @State private var firstWhen:Date
+    @State private var firstValues:[String:TrackValue]
     @State private var confirm = false
     init(context:LogContext) {
         self.context = context
         let t = context.tracker
         _t = State(initialValue:t)
-        _when = State(initialValue:context.entry?.date ?? context.initialDate ?? Date())
+        let when = context.entry?.date ?? context.initialDate ?? Date()
+        _when = State(initialValue:when)
+        _firstWhen = State(initialValue:when)
         var initial = Dictionary(uniqueKeysWithValues:(context.entry?.values ?? context.prefills).map { ($0.fieldId,$0) })
         for field in t.fields where !field.hidden && field.type != "derived" {
             if let stored = initial[field.id],field.displayUnit != field.unit,let n = Double(stored.value) {
@@ -30,6 +34,7 @@ struct TrackLog: View {
             if let value { initial[field.id] = TrackValue(fieldId:field.id,value:value) }
         }
         _values = State(initialValue:initial)
+        _firstValues = State(initialValue:initial)
     }
     var body:some View {
         NavigationStack {
@@ -94,7 +99,7 @@ struct TrackLog: View {
                     }.disabled(option.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
                     Button("Cancel",role:.cancel) { option = "" }
                 }
-        }
+        }.draft(changed || when != firstWhen || values != firstValues,isPrivate:t.isPrivate || context.taskId.map { !model.state.isPublic([$0]) } ?? false)
     }
     func text(_ f:TrackField) -> Binding<String> {
         Binding(get:{ values[f.id]?.value ?? "" },set:{ values[f.id] = $0.isEmpty ? nil : TrackValue(fieldId:f.id,value:$0) })

@@ -41,10 +41,10 @@ struct MemoryScreen: View {
                     }.padding(14).surface()
                 }
                 Button("Forget all",role:.destructive) { confirm = true }.foregroundStyle(Color.signal).frame(minHeight:44)
-                Text("Clears learned patterns and feedback. Starter presets return to their defaults.").font(.bodyText(14)).foregroundStyle(Color.muted)
+                Text("Clears learned patterns, feedback and saved presets. Starter presets return to their defaults.").font(.bodyText(14)).foregroundStyle(Color.muted)
                 Label("Private tasks are never learned.",systemImage:"lock").font(.bodyText(14)).foregroundStyle(Color.muted)
             }.padding(.horizontal,20).padding(.bottom,30)
-        }.confirmationDialog("Forget learned patterns and feedback? This cannot be undone.",isPresented:$confirm,titleVisibility:.visible) {
+        }.confirmationDialog("Forget learned patterns and feedback, and delete saved presets? This cannot be undone.",isPresented:$confirm,titleVisibility:.visible) {
             Button("Forget all",role:.destructive) { model.send("forgetAll",["confirmed":true]) }
         }
     }
@@ -91,8 +91,14 @@ struct MemoryEditor: View {
     @State private var duration:Int?
     @State private var rule:RepeatRule?
     @State private var days = [Int]()
+    private var savedTime:Date? { setup.timeOfDay.flatMap { Dates.format("HH:mm").date(from:$0) } }
+    private var changed:Bool {
+        name != setup.name || tags != setup.tags.joined(separator:", ") || steps != setup.steps.joined(separator:"\n") ||
+            priority != setup.priority || list != setup.listId || pinned != setup.pinned || muted != setup.muted || time != savedTime ||
+            duration != setup.durationMin || rule != setup.repeatRule || days != setup.weekdays || alerts != setup.alerts
+    }
     var body: some View {
-        EditorForm(title:"Edit suggestion",enabled:!name.clean.isEmpty,save:save) {
+        EditorForm(title:"Edit suggestion",enabled:!name.clean.isEmpty,save:save,changed:changed,isPrivate:false) {
             TextField("Title",text:$name)
             Toggle("Pinned",isOn:$pinned).onChange(of:pinned) { if pinned { muted = false } }
             Toggle("Muted",isOn:$muted).disabled(pinned)
@@ -134,10 +140,10 @@ struct MemoryEditor: View {
         }.onAppear {
             name = setup.name; tags = setup.tags.joined(separator:", "); steps = setup.steps.joined(separator:"\n")
             list = setup.listId; priority = setup.priority; days = setup.weekdays; pinned = setup.pinned; muted = setup.muted
-            time = setup.timeOfDay.flatMap { Dates.format("HH:mm").date(from:$0) }
+            time = savedTime
             duration = setup.durationMin; rule = setup.repeatRule; alerts = setup.alerts
         }.sheet(isPresented:$editingRepeat) {
-            RepeatEditor(title:name,initial:rule,anchor:model.now) { value in rule = value; return true }
+            RepeatEditor(title:name,initial:rule,anchor:model.now,isPrivate:false) { value in rule = value; return true }
         }.confirmationDialog("Forget this suggestion? This cannot be undone.",isPresented:$confirm,titleVisibility:.visible) {
             Button("Forget",role:.destructive) { if model.send("forgetMemory",["id":setup.id,"confirmed":true]) { dismiss() } }
         }

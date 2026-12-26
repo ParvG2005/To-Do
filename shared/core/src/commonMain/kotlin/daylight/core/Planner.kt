@@ -54,7 +54,9 @@ class PlanningEngine(
             }
         }
         val completed = if (owner == null) task.completed else if (occ == null) {
-            if (exceptions.values.any { it.taskId == owner.id && it.status == "done" }) task.total else 0
+            // A finished series counts as done; a paused one is only resting.
+            if (owner.repeatRule?.pausedOn(env.today()) != true &&
+                exceptions.values.any { it.taskId == owner.id && it.status == "done" }) task.total else 0
         } else tree.branch(task.id).count { it.id in occ.completedSteps && tree.childrenOf(it.id).isEmpty() }
         val done = if (owner == null) task.done else completed == task.total
         return task.copy(blockedBy = if (done) emptyList() else blocked, warning = warning,

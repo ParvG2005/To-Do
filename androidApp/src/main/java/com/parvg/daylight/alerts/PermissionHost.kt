@@ -38,6 +38,8 @@ internal fun permissionStep(allowed: Boolean, exact: Boolean, hasAlerts: Boolean
     else -> null
 }
 
+internal fun Context.appDetails() = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+
 internal fun Context.alertSettings(exact: Boolean = false, channel: String? = null) {
     val packageUri = Uri.parse("package:$packageName")
     val intent = when {
@@ -47,7 +49,7 @@ internal fun Context.alertSettings(exact: Boolean = false, channel: String? = nu
         else -> Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
     }
     runCatching { startActivity(intent) }.onFailure {
-        startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri))
+        startActivity(appDetails())
     }
 }
 

@@ -24,6 +24,26 @@ private data class PendingAssistant(
     val turns: List<AssistantTurn> = emptyList()
 )
 
+/** Why an understood request can't be done, in words the user can act on. */
+private class AssistantReason(val text: String) : IllegalArgumentException(text)
+
+private val reasons = setOf(
+    "A task can’t wait on its own steps, or a step on its own task.",
+    "A task can’t wait on itself.",
+    "Those tasks would end up waiting on each other.",
+    "A task can’t be moved inside itself.",
+    "A step repeats with its task. Set the repeat on the task instead.",
+    "That list is archived. Unarchive it first.",
+    "Pick a range of 2 to 92 days.",
+    "That reminder is already set.",
+    "Some of those values don’t fit the tracker’s fields.",
+    "The end date must be after the start date",
+)
+/** Null for rules that are internal or about private items: those keep the general question. */
+private fun assistantReason(command: Command, error: String?, privacy: AssistantPrivacy): AssistantReason? =
+    (error?.takeIf { it in reasons } ?: error?.takeIf { command is LogEntry && it.startsWith("Enter ") && !privacy.mentions(it) }
+        ?.let { "I also need “${it.removePrefix("Enter ")}” to log this." })?.let(::AssistantReason)
+
 private data class StagedAssistant(
     val after: Map<String, String>, val cards: Map<Int, AssistantCard>, val historyOnly: Command?
 )
@@ -110,11 +130,13 @@ internal class AssistantSession(private val store: DaylightStore) {
         var historyOnly: Command? = null
         val remaining = history.toMutableList()
         for ((index, call) in calls) {
-            val command = try { call.bind(results, version, store.env.zone()) } catch (e: NoSuchElementException) {
+            var command = try { call.bind(results, version, store.env.zone()) } catch (e: NoSuchElementException) {
                 if (dropping) continue else throw e // A card that depended on a removed result must go too.
             }
             val working = State(rows)
             scope.checkTarget(command, results.values, working, excluded)
+            // Already linked: nothing to do, and no reason to turn down the rest of the request.
+            if (command is AddDependency && "${command.from}/${command.to}" in working.edges) continue
             if (command is CompleteTasks || command is ScheduleTasks) {
                 val redundant = when (command) {
                     is CompleteTasks -> command.ids.map { id ->
@@ -132,7 +154,8 @@ internal class AssistantSession(private val store: DaylightStore) {
                         }
                     }
                     is ScheduleTasks -> command.ids.map { id ->
-                        working.tasks.getValue(id).deadline == command.deadline?.resolved(env.zone())
+                        val item = working.tasks.getValue(id)
+                        SeriesChanges(working, env).deadline(item, command.deadline) == item.deadline
                     }
                     else -> emptyList()
                 }
@@ -140,7 +163,19 @@ internal class AssistantSession(private val store: DaylightStore) {
                 require(redundant.none { it })
             }
             var card = working.assistantCard(command, env)
-            require(!card.destructive || confirmation)
+            // Completing a task along with its open steps loses nothing: the card lists them and still needs the OK.
+            require(!card.destructive || confirmation || command is CompleteTasks)
+            // Finishing a task that waits on another asks "Complete anyway?" elsewhere in the app. Here the card
+            // names what is still open and needs the user's OK, whether or not the model knew the task was waiting.
+            val waiting = working.waitingOn(command, env)
+            if (waiting.isNotEmpty()) {
+                command = when (command) {
+                    is CompleteTasks -> command.copy(overrideBlocked = true)
+                    is EditOccurrence -> command.copy(overrideBlocked = true)
+                    else -> command
+                }
+                card = card.copy(meta = working.stillOpen(waiting), destructive = true)
+            }
             val after = if (command == Undo || command == Redo) {
                 require(!bodyStarted)
                 val redo = command == Redo
@@ -158,7 +193,8 @@ internal class AssistantSession(private val store: DaylightStore) {
             } else {
                 bodyStarted = true
                 val editor = Editor(working, env, false)
-                editor.applyCommand(command)?.let { results[index] = it }
+                try { editor.applyCommand(command)?.let { results[index] = it } }
+                catch (e: IllegalArgumentException) { throw assistantReason(command, e.message, AssistantPrivacy(working)) ?: e }
                 require(!editor.privateAccess && editor.purged.isEmpty())
                 working.records()
             }
@@ -254,6 +290,9 @@ internal class AssistantSession(private val store: DaylightStore) {
                     codec.encodeToString(AssistantPreview(request, answer.outcome, answer.message.take(limit)))
                 }
             }
+        } catch (e: AssistantReason) {
+            // The request was understood but can't be done as asked. It stays in the conversation, so a reply can fix it.
+            codec.encodeToString(AssistantPreview(request, "clarify", e.text))
         } catch (_: Exception) {
             codec.encodeToString(AssistantPreview("", "clarify", "Which public item and change did you mean?"))
         }

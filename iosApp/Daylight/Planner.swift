@@ -300,7 +300,9 @@ struct PlanFocus: Equatable {
         default: return
         }
     }
-    var modal: Modal?
+    var modal: Modal? { didSet { drafts = [:] } }
+    /// Open sheets with unsaved changes; true when the draft is, or could be, Private.
+    var drafts = [UUID: Bool]()
     var error: String?
     var toast: String?
     var confirmationOccurrence: String?
@@ -311,10 +313,16 @@ struct PlanFocus: Equatable {
     var lock = PrivateLock()
     var speech = CaptureSpeech()
     let health = TrackHealth()
+    private var waitingOn = [String]()
     private var toastTask: _Concurrency.Task<Void, Never>?
     struct Result: Decodable { let ok: Bool; let error, id: String?; var unblocked: [ReadyTask]? }
     /// A dependent task whose last open prerequisite was just completed (never a locked Private one).
     struct ReadyTask: Decodable, Equatable { let id, title: String; var readyToStart: Bool? }
+    /// Names of the open tasks a refused completion still waits on; empty when the reply doesn't list them.
+    static func waitingOn(_ response: String) -> [String] {
+        struct Refusal: Decodable { let waitingOn: [String] }
+        return ((try? JSONDecoder().decode(Refusal.self, from: Data(response.utf8)))?.waitingOn ?? []).filter { !$0.clean.isEmpty }
+    }
     /// Toast for tasks a change just unblocked; it replaces the change's own toast, which Undo still covers.
     static func readyToast(_ ready: [ReadyTask]) -> String? {
         switch ready.count {
@@ -363,12 +371,14 @@ struct PlanFocus: Equatable {
     }
     func syncPrivacy() {
         if !lock.isUnlocked && state.unlocked {
-            modal = nil
+            // Only a draft known to be public stays open.
+            let keep = !drafts.isEmpty && !drafts.values.contains(true)
+            if !keep { modal = nil }
             selected.removeAll()
             selecting = false
             blockedAction = nil
             toConfirm = []
-            path = []
+            if !keep || modal != nil { path = [] }
             toast = nil
         }
         store.setUnlocked(unlocked: lock.isUnlocked)
@@ -382,7 +392,7 @@ struct PlanFocus: Equatable {
             let data = try JSONSerialization.data(withJSONObject: payload)
             let response = store.execute(command: String(decoding: data, as: UTF8.self))
             let result = try JSONDecoder().decode(Result.self, from: Data(response.utf8))
-            guard result.ok else { error = result.error ?? "Unable to save changes."; return false }
+            guard result.ok else { waitingOn = Self.waitingOn(response); error = result.error ?? "Unable to save changes."; return false }
             reload()
             if op == "logEntry", let id = result.id,
                let entry = state.tracking.entries.first(where:{ $0.id == id && $0.source == "manual" }),
@@ -421,9 +431,9 @@ struct PlanFocus: Equatable {
         }
         var fields:[String:Any] = ["ids":ids,"done":complete,"overrideBlocked":overrideBlocked]
         fields["occurrenceId"] = occurrence
-        if !send("completeTasks",fields,toast:(ids.count > 1 || confirmed || selecting || overrideBlocked) ? "Tasks updated" : nil), error == "Complete anyway?" {
+        if !send("completeTasks",fields,toast:(ids.count > 1 || confirmed || selecting || overrideBlocked) ? "Tasks updated" : complete ? "Task completed" : nil), error == "Complete anyway?" {
             error = nil
-            blockedAction = BlockedAction(ids:ids,occurrence:occurrence)
+            blockedAction = BlockedAction(ids:ids,occurrence:occurrence,waitingOn:waitingOn)
         }
     }
     /// Up to three likely lists for filing a task, best first (shared, offline).

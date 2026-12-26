@@ -14,7 +14,7 @@ object TrackMath {
 
     fun values(t: Tracker, input: List<TrackValue>, health: Boolean = false): List<TrackValue> {
         val map = input.associateBy { it.fieldId }.toMutableMap()
-        require(map.size == input.size && map.keys.all { id -> t.fields.any { it.id == id && !it.hidden && it.type != "derived" } }) { "Check the fields" }
+        require(map.size == input.size && map.keys.all { id -> t.fields.any { it.id == id && !it.hidden && it.type != "derived" } }) { "Some of those values don’t fit the tracker’s fields." }
         for (f in t.fields.filterNot { it.hidden || it.type == "derived" }) {
             val v = map[f.id] ?: f.defaultValue?.let { TrackValue(f.id, it).also { value -> map[f.id] = value } }
             if (v == null) {

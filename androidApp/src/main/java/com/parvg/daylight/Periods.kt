@@ -91,6 +91,7 @@ fun PlanScreen(model: Planner, initialMode: Int = 1, provided: Plan? = null) {
     var list by rememberSaveable { mutableStateOf<String?>(null) }
     var tag by rememberSaveable { mutableStateOf<String?>(null) }
     var dialog by rememberSaveable { mutableStateOf<String?>(null) }
+    OnRelock(model) { dialog = null; if (tag != null) { tag = null; savedId = null } }
     LaunchedEffect(model.planMode) { model.planMode?.let { mode = it; model.planMode = null } }
     val selected = model.selectedDate
     val first = model.state.settings.firstWeekday
@@ -504,6 +505,7 @@ private fun CapacityDays(model: Planner, plan: Plan, custom: Boolean, open: (Loc
     var container by remember { mutableStateOf(Offset.Zero) }
     var move by remember { mutableStateOf<BlockMove?>(null) }
     var choose by remember { mutableStateOf<DragItem?>(null) }
+    OnRelock(model) { move = null; choose = null }
     var viewport by remember { mutableStateOf(Rect.Zero) }
     // Resolve the current visible item in list coordinates, including any auto-scroll
     // since the last pointer event. Offscreen rows never remain as drop targets.

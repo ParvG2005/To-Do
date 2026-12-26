@@ -16,13 +16,13 @@ class Tree(private val tasks: Map<String, Task>) {
     }
 
     fun checkDependency(from: String, to: String, links: Collection<Dependency>) {
-        require(!related(from, to)) { "A dependency cannot link a task to its own branch" }
+        require(!related(from, to)) { "A task can’t wait on its own steps, or a step on its own task." }
         val bySource = links.groupBy { it.from }
         val stack = mutableListOf(to)
         val seen = mutableSetOf<String>()
         while (stack.isNotEmpty()) {
             val node = stack.removeAt(stack.lastIndex)
-            require(node != from) { "Dependency cycle" }
+            require(node != from) { "Those tasks would end up waiting on each other." }
             if (seen.add(node)) stack.addAll(bySource[node].orEmpty().map { it.to })
         }
     }

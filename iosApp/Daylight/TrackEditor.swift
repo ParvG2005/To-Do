@@ -51,14 +51,15 @@ struct TrackStart: View {
                         TrackEdit(original:prepared(t),nested:true)
                     }
                 }
-        }
+                .onChange(of:next) { if !next { model.drafts = [:] } }
+        }.interactiveDismissDisabled(!model.drafts.isEmpty)
     }
     @State private var firstType:String?
     func prepared(_ initial:Tracker) -> Tracker {
         var t = initial
         if t.starterKind == nil {
             t.name = ""
-            if let firstType { t.fields = [TrackField(name:"",type:firstType)] }
+            if let firstType { t.fields = [.fresh(firstType)] }
         }
         if t.starterKind == "medication" {
             t.name = ""
@@ -84,15 +85,25 @@ struct TrackEdit: View {
     @Environment(Planner.self) var model
     @Environment(\.dismiss) var dismiss
     @State private var t:Tracker
+    @State private var original:Tracker
     @State private var deleting = false
-    @State private var healthFailure:String?
     @State private var repeatEditor = false
     let nested:Bool
     private static let extraIcons = ["moon","sun.max","clock","music.note","guitars","pianokeys","heart","leaf","bicycle","figure.walk",
                                      "book","pencil","paintbrush","camera","dumbbell","cup.and.saucer","fork.knife","drop","star"]
-    init(original:Tracker,nested:Bool = false) { _t = State(initialValue:original); self.nested = nested }
+    init(original:Tracker,nested:Bool = false) { _t = State(initialValue:original); _original = State(initialValue:original); self.nested = nested }
     var body: some View {
-        if nested { form } else { NavigationStack { form } }
+        Group { if nested { form } else { NavigationStack { form } } }
+            .draft(t != original,isPrivate:t.isPrivate || original.isPrivate,pushed:nested)
+    }
+    /// The field as the store or the starter template has it; nil for one added here, which can still be removed.
+    private func fixed(_ id:String) -> TrackField? {
+        (model.state.tracking.item(t.id) ?? model.state.tracking.starters.first { $0.starterKind == t.starterKind })?.fields.first { $0.id == id }
+    }
+    private func remove(_ id:String) {
+        t.fields.removeAll { $0.id == id }
+        for i in t.fields.indices { t.fields[i].inputs.removeAll { $0 == id } }
+        if t.goal?.fieldId == id { t.goal?.fieldId = nil }
     }
     private var form:some View {
         Form {
@@ -151,19 +162,20 @@ struct TrackEdit: View {
             Section("Fields") {
                 ForEach($t.fields) { $field in
                     NavigationLink {
-                        TrackFieldEdit(field:$field,fields:t.fields,existing:!t.id.isEmpty && model.state.tracking.item(t.id)?.fields.contains { $0.id == field.id } == true)
+                        TrackFieldEdit(field:$field,fields:t.fields,fixedOptions:Set(fixed(field.id)?.options.map(\.id) ?? []),changed:t != original,existing:!t.id.isEmpty && model.state.tracking.item(t.id)?.fields.contains { $0.id == field.id } == true)
                     } label: {
                         HStack { Image(systemName:"line.3.horizontal").foregroundStyle(Color.muted); Text(field.name.isEmpty ? "New field" : field.name)
-                            Spacer(); Text(field.hidden ? "Hidden" : field.label).font(.bodyText(12)).chip() }
+                            Spacer(); Text(field.hidden ? "Hidden" : field.label).font(.bodyText(12)).chip()
+                            if fixed(field.id) == nil {
+                                Button { remove(field.id) } label: { Image(systemName:"minus.circle") }
+                                    .buttonStyle(.borderless).accessibilityLabel("Remove \(field.name.isEmpty ? "field" : field.name)")
+                            }
+                        }
                     }
                 }.onMove { t.fields.move(fromOffsets:$0,toOffset:$1) }
                 Menu {
                     ForEach(TrackField.types.indices,id:\.self) { i in
-                        Button(TrackField.labels[i]) {
-                            let type = TrackField.types[i]
-                            let unit = type == "duration" ? "min" : ""
-                            t.fields.append(TrackField(name:TrackField.labels[i],type:type,unit:unit,displayUnit:unit,formula:type == "derived" ? "sum" : nil))
-                        }
+                        Button(TrackField.labels[i]) { t.fields.append(.fresh(TrackField.types[i])) }
                     }
                 } label: { Label("Add field",systemImage:"plus") }
             }
@@ -204,8 +216,8 @@ struct TrackEdit: View {
                 Section("Apple Health") {
                     Toggle("Read from Apple Health",isOn:$t.healthRead)
                     Toggle("Write new manual entries",isOn:$t.healthWrite)
-                    Text(healthFailure ?? "Reading imports up to 90 days of matching samples. Turning it off keeps existing entries.")
-                        .font(.bodyText(14)).foregroundStyle(healthFailure == nil ? Color.muted : Color.signal)
+                    Text("Reading imports up to 90 days of matching samples. Turning it off keeps existing entries.")
+                        .font(.bodyText(14)).foregroundStyle(Color.muted)
                 }
             }
             Section("Privacy") {
@@ -214,7 +226,7 @@ struct TrackEdit: View {
             }
             if !t.id.isEmpty {
                 Section {
-                    Button("Archive tracker",systemImage:"archivebox") { t.archived = true; save() }
+                    Button("Archive tracker",systemImage:"archivebox") { save(archiving:true) }
                     Button("Delete tracker",systemImage:"trash",role:.destructive) { deleting = true }
                 }
             }
@@ -222,10 +234,10 @@ struct TrackEdit: View {
             .navigationTitle(t.id.isEmpty ? "New tracker" : "Edit tracker").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if !nested { ToolbarItem(placement:.cancellationAction) { Button("Cancel") { dismiss() } } }
-                ToolbarItem(placement:.confirmationAction) { Button("Done") { save() }.disabled(!valid) }
+                ToolbarItem(placement:.confirmationAction) { Button("Done") { save() } }
             }
             .sheet(isPresented:$repeatEditor) {
-                RepeatEditor(title:"Reminder",initial:t.repeatRule,anchor:model.now) { rule in
+                RepeatEditor(title:"Reminder",initial:t.repeatRule,anchor:model.now,isPrivate:t.isPrivate || original.isPrivate) { rule in
                     t.repeatRule = rule
                     if rule != nil && t.repeatRule?.times.isEmpty == true { t.repeatRule?.times = ["09:00"] }
                     if rule == nil { t.alerts = [] }
@@ -241,21 +253,20 @@ struct TrackEdit: View {
                 }
             }
     }
-    var valid:Bool {
-        guard !t.name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty, t.fields.contains(where:{ !$0.hidden && $0.type != "derived" }) else { return false }
-        return t.starterKind != "medication" || Double(t.fields.first { $0.id == "dose" }?.defaultValue ?? "") != nil
-    }
     func closeDetail() {
         model.modal = nil
         if case .tracker = model.path.last { model.path.removeLast() }
     }
-    func save() {
-        Task {
+    func save(archiving:Bool = false) {
+        var draft = t.cleaned(saved:model.state.tracking.item(t.id))
+        if archiving { draft.archived = true }
+        if let missing = draft.missing { model.error = missing; return }
+        Task { [t = draft] in
             if t.isPrivate, !model.state.unlocked, !(await model.unlock()) { return }
-            let linked = (t.healthRead || t.healthWrite) && !t.archived
-            if linked {
-                do { try await model.health.authorize(t) } catch {
-                    healthFailure = "Allow access in Apple Health, or turn these off to save without sharing."
+            let relinked = t.healthRead != original.healthRead || t.healthWrite != original.healthWrite
+            if relinked && (t.healthRead || t.healthWrite) && !t.archived {
+                do { try await model.health.authorize(t,was:original) } catch {
+                    model.error = TrackHealth.denied
                     return
                 }
             }
@@ -301,11 +312,19 @@ private struct TrackGoalEdit:View {
 private struct TrackFieldEdit:View {
     @Binding var field:TrackField
     let fields:[TrackField]
+    /// Options already saved or from the template; the others can be removed.
+    let fixedOptions:Set<String>
+    let changed:Bool
     let existing:Bool
     var body:some View {
         Form {
             TextField("Field name",text:$field.name)
-            if !existing { Picker("Type",selection:$field.type) { ForEach(TrackField.types.indices,id:\.self) { i in Text(TrackField.labels[i]).tag(TrackField.types[i]) } } }
+            if !existing { Picker("Type",selection:$field.type) { ForEach(TrackField.types.indices,id:\.self) { i in Text(TrackField.labels[i]).tag(TrackField.types[i]) } }
+                .onChange(of:field.type) { old,type in
+                    let fresh = TrackField.fresh(type)
+                    if field.name == TrackField.fresh(old).name { field.name = fresh.name }
+                    field.unit = fresh.unit; field.displayUnit = fresh.unit; field.formula = fresh.formula; field.inputs = []
+                } }
             if field.type != "derived" { Toggle("Required",isOn:$field.required) }
             if !existing && field.type == "number" {
                 TextField("Unit",text:$field.unit).onChange(of:field.unit) { _,unit in field.displayUnit = unit }
@@ -315,7 +334,18 @@ private struct TrackFieldEdit:View {
             }
             if ["single","multi"].contains(field.type) {
                 Section("Options") {
-                    ForEach($field.options) { $option in TextField("Option",text:$option.name) }
+                    ForEach(field.options) { option in
+                        HStack {
+                            // Looked up by ID, so an option can be removed while it is focused.
+                            TextField("Option",text:Binding(get:{ field.options.first { $0.id == option.id }?.name ?? "" },set:{ name in
+                                if let i = field.options.firstIndex(where:{ $0.id == option.id }) { field.options[i].name = name }
+                            }))
+                            if !fixedOptions.contains(option.id) {
+                                Button { field.options.removeAll { $0.id == option.id } } label: { Image(systemName:"minus.circle") }
+                                    .buttonStyle(.borderless).accessibilityLabel("Remove \(option.name.isEmpty ? "option" : option.name)")
+                            }
+                        }
+                    }
                     Button("Add option",systemImage:"plus") { field.options.append(TrackOption(name:"")) }
                 }
             }
@@ -333,6 +363,6 @@ private struct TrackFieldEdit:View {
             }
             Toggle("Hide from new entries",isOn:$field.hidden)
             Text("Past entries keep their values.").font(.bodyText(14)).foregroundStyle(Color.muted)
-        }.navigationTitle("Field").navigationBarTitleDisplayMode(.inline)
+        }.navigationTitle("Field").navigationBarTitleDisplayMode(.inline).interactiveDismissDisabled(changed)
     }
 }

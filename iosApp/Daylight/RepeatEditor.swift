@@ -5,7 +5,7 @@ struct TaskRepeatEditor: View {
     let id:String
     var body: some View {
         if let task = model.state.item(id) {
-            RepeatEditor(title:task.title,initial:task.repeatRule,anchor:task.blocks.first?.start.localDate ?? task.deadline?.localDate ?? model.now,occurrence:task.nextOccurrenceId) { rule,scope in
+            RepeatEditor(title:task.title,initial:task.repeatRule,anchor:task.blocks.first?.start.localDate ?? task.deadline?.localDate ?? model.now,occurrence:task.nextOccurrenceId,isPrivate:!model.state.isPublic([id])) { rule,scope in
                 var args:[String:Any] = ["id":id,"scope":scope]
                 args["repeatRule"] = rule?.payload
                 args["occurrenceId"] = task.nextOccurrenceId
@@ -20,18 +20,23 @@ struct RepeatEditor: View {
     let title:String
     let initial:RepeatRule?
     let occurrence:String?
+    let isPrivate:Bool
     let save:(RepeatRule?,String)->Bool
     @State private var rule:RepeatRule
+    @State private var first:RepeatRule
     @State private var scope = false
     @State private var remove = false
     @State private var time = Calendar.current.date(bySettingHour:9,minute:0,second:0,of:Date()) ?? Date()
-    init(title:String,initial:RepeatRule?,anchor:Date,occurrence:String? = nil,save:@escaping (RepeatRule?,String)->Bool) {
-        self.title = title; self.initial = initial; self.occurrence = occurrence; self.save = save
-        _rule = State(initialValue:initial ?? RepeatRule(startDate:Dates.day(anchor)))
+    init(title:String,initial:RepeatRule?,anchor:Date,occurrence:String? = nil,isPrivate:Bool = true,save:@escaping (RepeatRule?,String)->Bool) {
+        self.title = title; self.initial = initial; self.occurrence = occurrence; self.isPrivate = isPrivate; self.save = save
+        let start = initial ?? RepeatRule(startDate:Dates.day(anchor))
+        _rule = State(initialValue:start); _first = State(initialValue:start)
     }
-    init(title:String,initial:RepeatRule?,anchor:Date,save:@escaping (RepeatRule?)->Bool) {
-        self.init(title:title,initial:initial,anchor:anchor,occurrence:nil) { value,_ in save(value) }
+    init(title:String,initial:RepeatRule?,anchor:Date,isPrivate:Bool = true,save:@escaping (RepeatRule?)->Bool) {
+        self.init(title:title,initial:initial,anchor:anchor,occurrence:nil,isPrivate:isPrivate) { value,_ in save(value) }
     }
+    /// Thirty days on from the start, or from today once the series is under way, so it never ends in the past.
+    static func defaultEnd(start:Date,now:Date) -> String { Dates.day(max(start,now).daysLater(30)) }
     var start:Date { rule.startDate.planDate ?? model.now }
     var today:String { Dates.day(model.now) }
     var paused:Bool { rule.paused(on:today) }
@@ -74,7 +79,7 @@ struct RepeatEditor: View {
                 }
                 Section("Ends") {
                     Picker("Ends",selection:Binding(get:{rule.until != nil ? 1 : rule.count != nil ? 2 : 0},set:{ n in
-                        rule.until = n == 1 ? Dates.day(start.daysLater(30)) : nil
+                        rule.until = n == 1 ? Self.defaultEnd(start:start,now:model.now) : nil
                         rule.count = n == 2 ? 10 : nil
                     })) { Text("Never").tag(0); Text("On date").tag(1); Text("After").tag(2) }.pickerStyle(.inline).labelsHidden()
                     if rule.until != nil {
@@ -110,7 +115,8 @@ struct RepeatEditor: View {
                 ToolbarItem(placement:.cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement:.confirmationAction) { Button("Done") { submit(false) } }
             }
-        }.confirmationDialog("Change repeating task",isPresented:$scope,titleVisibility:.visible) {
+        }.draft(rule != first,isPrivate:isPrivate)
+        .confirmationDialog("Change repeating task",isPresented:$scope,titleVisibility:.visible) {
             Button("This and future") { commit("future") }
             Button("All") { commit("all") }
         }

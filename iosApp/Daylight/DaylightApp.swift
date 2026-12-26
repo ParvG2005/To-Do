@@ -127,7 +127,7 @@ struct RootScreen: View {
         .modifier(SystemActions())
         .privacyShield(phase)
         .onReceive(NotificationCenter.default.publisher(for:.daylightShake)) { _ in
-            if model.state.canUndo && model.modal == nil { model.send("undo") }
+            if model.state.canUndo && model.modal == nil { model.undo() }
         }
         .onReceive(NotificationCenter.default.publisher(for:UIApplication.significantTimeChangeNotification)) { _ in model.reload(); model.reminders.requestRefresh() }
         .onReceive(NotificationCenter.default.publisher(for:.NSSystemTimeZoneDidChange)) { _ in model.reminders.requestRefresh() }
@@ -155,8 +155,8 @@ extension View {
 struct HistoryButtons: View {
     @Environment(Planner.self) var model
     var body: some View {
-        Button { model.send("undo") } label: { Label("Undo",systemImage:"arrow.uturn.backward") }.disabled(!model.state.canUndo)
-        Button { model.send("redo") } label: { Label("Redo",systemImage:"arrow.uturn.forward") }.disabled(!model.state.canRedo)
+        Button { model.undo() } label: { Label("Undo",systemImage:"arrow.uturn.backward") }.disabled(!model.state.canUndo)
+        Button { model.redo() } label: { Label("Redo",systemImage:"arrow.uturn.forward") }.disabled(!model.state.canRedo)
     }
 }
 /// Reports the capture control's frame in the bottom bar; nil once it leaves the bar.
@@ -188,7 +188,7 @@ struct BottomBar: View {
         VStack(spacing:0) {
             if let toast = model.toast, model.state.canUndo {
                 HStack { Text(toast).font(.type(.bodyMd)).foregroundStyle(Color.toastText).lineLimit(1); Spacer()
-                    Button("Undo") { model.send("undo") }.font(.type(.labelLg)).foregroundStyle(.white).padding(.horizontal,14).frame(minHeight:38).background(Color.action,in:Capsule())
+                    Button("Undo") { model.undo() }.font(.type(.labelLg)).foregroundStyle(.white).padding(.horizontal,14).frame(minHeight:38).background(Color.action,in:Capsule())
                 }.padding(.leading,18).padding(.trailing,6).padding(.vertical,6)
                     .background(Color.toast,in:Capsule())
                     .overlay(Capsule().stroke(Color.toastOutline,lineWidth:1).allowsHitTesting(false))

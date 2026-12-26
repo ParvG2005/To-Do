@@ -9,6 +9,21 @@ import kotlinx.serialization.Serializable
     val destructive: Boolean = false, val items: List<String> = emptyList()
 )
 
+/** The open tasks that completing something with [command] would skip past. */
+internal fun State.waitingOn(command: Command, env: Environment): List<String> = when (command) {
+    is CompleteTasks -> SeriesChanges(this, env).waitingOn(command)
+    is EditOccurrence -> if (command.status != "done") emptyList() else
+        SeriesChanges(this, env).waitingOn(CompleteTasks(listOf(command.id), true, occurrenceId = command.occurrenceId))
+    else -> emptyList()
+}
+/** Names up to three of them; a private one is counted but never named. */
+internal fun State.stillOpen(ids: List<String>): String {
+    val names = ids.mapNotNull { tasks[it] }.filter { lists[it.listId]?.isPrivate != true }.map { it.title }.take(3)
+    val rest = ids.size - names.size
+    val more = if (rest == 0) null else if (names.isEmpty()) "$rest ${if (rest == 1) "task" else "tasks"}" else "$rest more"
+    return "Complete anyway? Still open: " + (names + listOfNotNull(more)).joinToString(", ")
+}
+
 internal fun State.assistantCard(command: Command, env: Environment): AssistantCard {
     fun label(id: String) = tasks[id]?.title ?: lists[id]?.name ?: trackers[id]?.name
         ?: templates[id]?.name ?: ranges[id]?.name ?: memory[id]?.value?.name ?: presets[id]?.name

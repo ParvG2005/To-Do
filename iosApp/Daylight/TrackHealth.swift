@@ -14,11 +14,13 @@ import SwiftUI
         default: nil
         }
     }
-    func authorize(_ t:Tracker) async throws {
+    static let denied = "Daylight isn’t allowed to use Apple Health. In the Health app, tap your profile picture, then Apps, then Daylight, and turn on access. Or turn this off here and save."
+    /// Asks for the access `t` needs. Fails only for writing that was just turned on, so a tracker already set to write can still be edited.
+    func authorize(_ t:Tracker,was old:Tracker) async throws {
         guard let kind = t.starterKind,let object = type(kind),Self.available else { return }
         let reads:Set<HKObjectType> = t.healthRead ? [object] : []
         if t.healthWrite || t.healthRead { try await store.requestAuthorization(toShare:t.healthWrite ? [object] : [],read:reads) }
-        if t.healthWrite && store.authorizationStatus(for:object) != .sharingAuthorized { throw CocoaError(.fileWriteNoPermission) }
+        if t.healthWrite && !old.healthWrite && store.authorizationStatus(for:object) != .sharingAuthorized { throw CocoaError(.fileWriteNoPermission) }
     }
     func refresh(_ model:Planner) async {
         guard Self.available else { return }
@@ -109,8 +111,9 @@ struct TrackHealthSheet:View {
     @Environment(\.scenePhase) var phase
     @State private var t:Tracker
     @State private var busy = false
-    @State private var failure:String?
-    init(original:Tracker) { _t = State(initialValue:original) }
+    @State private var failure = false
+    private let original:Tracker
+    init(original:Tracker) { _t = State(initialValue:original); self.original = original }
     var body:some View {
         NavigationStack {
             Form {
@@ -120,22 +123,22 @@ struct TrackHealthSheet:View {
                 }
                 Text("Reading imports up to 90 days of matching samples. Turning it off keeps existing entries.")
                 if !TrackHealth.available { Text("Apple Health is unavailable on this device.") }
-                if let failure { Text(failure).foregroundStyle(Color.signal) }
                 Button("Save") {
                     busy = true
                     Task {
                         defer { busy = false }
                         do {
-                            try await model.health.authorize(t)
+                            try await model.health.authorize(t,was:original)
                             if model.send("saveTracker",["tracker":t.payload]) {
                                 if t.healthRead { await model.health.refreshOne(t.id,kind:t.starterKind ?? "",model:model) }
                                 dismiss()
                             }
-                        } catch { failure = "Allow access in Apple Health, or continue without sharing." }
+                        } catch { failure = true }
                     }
                 }.disabled(busy || !TrackHealth.available)
             }.navigationTitle("Apple Health").navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement:.cancellationAction) { Button("Cancel") { dismiss() } } }
         }.privacyShield(phase)
+        .alert("Apple Health",isPresented:$failure) { Button("OK") {} } message: { Text(TrackHealth.denied) }
     }
 }

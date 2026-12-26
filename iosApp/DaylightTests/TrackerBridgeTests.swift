@@ -293,4 +293,62 @@ struct TrackerBridgeTests {
         #expect(book.displayName(book.trackers[2]) == "Private 2")
         #expect(TrackData(trackers: [locked("a", order: 0)]).displayName(locked("a", order: 0)) == "Private")
     }
+
+    @Test func everyFieldTypeStartsReadyToSave() throws {
+        try withPlanner { model in
+            for type in TrackField.types where type != "derived" {
+                var custom = try #require(model.state.tracking.starters.first { $0.starterKind == nil })
+                custom.name = "My " + type
+                custom.fields = [.fresh(type)]
+                #expect(custom.missing == nil)
+                #expect(model.send("saveTracker",["tracker":custom.payload]), "\(type): \(model.error ?? "")")
+            }
+            #expect(TrackField.fresh("duration").unit == "min")
+            #expect(TrackField.fresh("derived").formula == "sum")
+        }
+    }
+
+    @Test func missingSaysWhatToFix() throws {
+        try withPlanner { model in
+            var t = try #require(model.state.tracking.starters.first { $0.starterKind == nil })
+            t.name = " "
+            #expect(t.missing == "Enter a tracker name.")
+            t.name = "Gym"
+            #expect(t.missing == "Add at least one visible field that isn’t Derived.")
+            t.fields = [.fresh("number"),.fresh("derived")]
+            #expect(t.missing == "Choose two or more number fields for “Derived”.")
+            t.fields.append(.fresh("number"))
+            t.fields[1].inputs = [t.fields[0].id,t.fields[2].id]
+            #expect(t.missing == nil)
+            t.goal = TrackGoal(fieldId:"gone")
+            #expect(t.missing == "Choose a goal target.")
+            t.goal = nil
+            t.fields[0].name = ""
+            #expect(t.missing == "Give every field a name.")
+        }
+    }
+
+    @Test func savingDropsBlankOptionsAndReadsACommaDose() throws {
+        try withPlanner { model in
+            var t = try #require(model.state.tracking.starters.first { $0.starterKind == nil })
+            t.name = "Mood"
+            var field = TrackField.fresh("single")
+            field.options = [TrackOption(name:"Good"),TrackOption(name:"  ")]
+            t.fields = [field]
+            #expect(t.cleaned(saved:nil).fields[0].options.map(\.name) == ["Good"])
+            #expect(model.send("saveTracker",["tracker":t.cleaned(saved:nil).payload]))
+            // A saved option can't be dropped by clearing its name; the editor asks for one instead.
+            var saved = try #require(model.state.tracking.active.first)
+            saved.fields[0].options[0].name = ""
+            #expect(saved.cleaned(saved:model.state.tracking.item(saved.id)).missing == "Give every option in “Choice” a name.")
+
+            var medicine = try #require(model.state.tracking.starters.first { $0.starterKind == "medication" })
+            medicine.name = "Iron"
+            #expect(medicine.missing == "Enter your prescribed dose and its unit.")
+            let dose = try #require(medicine.fields.firstIndex { $0.id == "dose" })
+            medicine.fields[dose].defaultValue = "2,5"
+            #expect(medicine.cleaned(saved:nil).fields[dose].defaultValue == "2.5")
+            #expect(medicine.cleaned(saved:nil).missing == nil)
+        }
+    }
 }

@@ -9,7 +9,7 @@ import kotlinx.serialization.Serializable
 ) {
     fun start() = Deadline(date, time, zone, epochMillis)
     fun resolved(defaultZone: TimeZone): WorkBlock {
-        require(durationMin in 1..525600 && days in 1..366) { "Invalid block length" }
+        require(durationMin in 1..525600 && days in 1..366) { "Enter how long it takes" }
         val start = start().resolved(defaultZone)
         return copy(zone = start.zone, epochMillis = start.epochMillis)
     }
@@ -28,7 +28,8 @@ import kotlinx.serialization.Serializable
         require(monthDay == null || monthDay in 1..31)
         require(nth == null || (nth == -1 || nth in 1..5) && weekdays.size == 1 && monthDay == null)
         require(times.distinct() == times && times.all { it.length == 5 && LocalTime.parse(it).second == 0 })
-        require(until == null || count == null && LocalDate.parse(until) >= first)
+        require(until == null || count == null)
+        require(until == null || LocalDate.parse(until) >= first) { "The end date must be after the start date" }
         require(count == null || count > 0)
         zone?.let { TimeZone.of(it) }
         pauses.forEach { p ->
@@ -36,6 +37,7 @@ import kotlinx.serialization.Serializable
             require(p.end == null || LocalDate.parse(p.end) >= date)
         }
     }
+    fun pausedOn(day: LocalDate) = pauses.any { LocalDate.parse(it.start) <= day && (it.end == null || LocalDate.parse(it.end) >= day) }
     fun sameSchedule(other: RepeatRule) = frequency == other.frequency && interval == other.interval &&
         weekdays.toSet() == other.weekdays.toSet() && times.toSet() == other.times.toSet() &&
         monthDay == other.monthDay && nth == other.nth && skipWeekends == other.skipWeekends
@@ -65,7 +67,7 @@ import kotlinx.serialization.Serializable
         }
         val first = LocalDate.parse(requireNotNull(start))
         val last = LocalDate.parse(requireNotNull(end))
-        require(first.daysUntil(last) in 1..91) { "Choose 2–92 days" }
+        require(first.daysUntil(last) in 1..91) { "Pick a range of 2 to 92 days." }
         return first to last
     }
 }

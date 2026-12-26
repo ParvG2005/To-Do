@@ -251,6 +251,9 @@ internal class BackupSession:ViewModel() {
     var pending by mutableStateOf<Pair<String,JsonObject>?>(null)
     var status by mutableStateOf<String?>(null)
     var restored by mutableStateOf(false)
+    // The finished export, waiting for the file picker.
+    var export:ByteArray?=null
+    var choosing by mutableStateOf(false)
 }
 
 @Composable private fun BackupSettings(model:Planner,session:BackupSession=viewModel()) {
@@ -272,6 +275,10 @@ internal class BackupSession:ViewModel() {
             } finally {session.busy=false}
         }
     }
+    fun build(include:Boolean):ByteArray {
+        val result=checkedReceipt(model.store.exportBackup(include,model.version()))
+        return Base64.getDecoder().decode(result.getValue("data").jsonPrimitive.content)
+    }
     fun inspect(uri:Uri) = execute {
         session.pending=null
         session.pending=withContext(Dispatchers.IO) {
@@ -283,22 +290,35 @@ internal class BackupSession:ViewModel() {
         if(uri!=null) inspect(uri)
     }
     val create=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/vnd.parvg.daylight")) {uri ->
-        val include=privateRequest
-        privateRequest=false
-        if(uri!=null) {
-            val write={
-                execute {
-                    withContext(Dispatchers.IO) {
-                        val result=checkedReceipt(model.store.exportBackup(include,model.version()))
-                        val payload=Base64.getDecoder().decode(result.getValue("data").jsonPrimitive.content)
-                        requireNotNull(model.app.contentResolver.openOutputStream(uri,"wt")).use {it.write(payload)}
-                    }
-                    last=model.today.label()
-                    preferences.edit().putString("last",last).apply()
-                    session.status="Export saved."
-                }
+        val prepared=session.export
+        session.export=null
+        if(uri!=null) execute {
+            withContext(Dispatchers.IO) {
+                // Rebuilt only if Android restarted Daylight while the picker was open.
+                val payload=prepared ?: build(privateRequest)
+                requireNotNull(model.app.contentResolver.openOutputStream(uri,"wt")).use {it.write(payload)}
             }
-            if(include) model.unlock(write) else write()
+            last=model.today.label()
+            preferences.edit().putString("last",last).apply()
+            session.status="Export saved."
+        }
+    }
+    // Private is unlocked and the export is built before the picker creates a file, so canceling leaves nothing behind.
+    fun export() {
+        val include=includePrivate
+        privateRequest=include
+        val prepare={
+            execute {
+                session.export=withContext(Dispatchers.IO) {build(include)}
+                session.choosing=true
+            }
+        }
+        if(include) model.unlock(prepare) else prepare()
+    }
+    LaunchedEffect(session.choosing) {
+        if(session.choosing) {
+            session.choosing=false
+            create.launch("Daylight ${model.today}.daylight")
         }
     }
     val incoming=model.sharedFile
@@ -316,10 +336,7 @@ internal class BackupSession:ViewModel() {
         TrackSwitch("Include private items",includePrivate,model.secure && !busy) {includePrivate=it}
         if(!model.secure) Hint("Set a screen lock to include Private items.",Modifier.padding(horizontal=14.dp))
         Column(Modifier.padding(14.dp)) {
-            TrackAction("Export all data",!busy) {
-                privateRequest=includePrivate
-                create.launch("Daylight ${model.today}.daylight")
-            }
+            TrackAction("Export all data",!busy) {export()}
             last?.let {Hint("Last export · $it",Modifier.padding(top=12.dp))}
         }
     }
@@ -465,6 +482,7 @@ private fun Planner.recentlyDeleted():List<DeletedItem> {
             .groupBy {it.lowercase()}.toSortedMap()
     }
     var rename by rememberSaveable {mutableStateOf<String?>(null)}
+    OnRelock(model) {rename=null}
     if(tags.isEmpty()) TrackBox {TrackLine("No tags yet","Add tags in Quick capture or Task details.")}
     else {
         TrackSection("Tags · ${tags.size}")
@@ -493,6 +511,7 @@ private fun Planner.recentlyDeleted():List<DeletedItem> {
     val templates=model.state.templates.sortedByDescending {it.lastUsedAt}
     var rename by remember { mutableStateOf<TemplateSummary?>(null) }
     var using by remember { mutableStateOf<TemplateSummary?>(null) }
+    OnRelock(model) {rename=null;using=null}
     if(templates.isEmpty()) TrackBox {TrackLine("No templates yet","Open a task’s menu to save it and its steps as a template.") {
         TextButton({model.open("lists")}) {Text("Go to Lists")}
     }}
@@ -512,27 +531,29 @@ private fun Planner.recentlyDeleted():List<DeletedItem> {
         TextButton({model.unlock()}) {Text("Unlock private templates")}
     }
     rename?.let { item -> RenameItem("template",item.name,{rename=null}) {model.send(RenameTemplate(item.id,it),"Template renamed")} }
-    using?.let { item ->
-        var anchor by rememberSaveable(item.id) {mutableStateOf(model.today)}
-        var listId by rememberSaveable(item.id) {mutableStateOf("")}
-        val target=model.folder(listId)
-        AlertDialog(onDismissRequest={using=null},title={Text("Use ${item.name}")},
-            text={Column(Modifier.verticalScroll(rememberScrollState())) {
-                Hint("Dates and alerts move with the anchor date.")
-                TrackDate(anchor,"Anchor") {anchor=it}
-                ChooseSetting("List",listId,listOf("" to "Inbox")+model.lists.map {it.id to it.name}) {listId=it}
-            }},confirmButton={
-                TextButton({
-                    val create={
-                        if(model.send(ApplyTemplate(item.id,target?.id,anchor.toString()),"Template applied")) {
-                            using=null
-                            model.lastId?.let {model.open("task/$it")}
-                        }
+    using?.let { item -> UseTemplate(model,item) {using=null} }
+}
+
+@Composable internal fun UseTemplate(model:Planner,item:TemplateSummary,close:()->Unit) {
+    var anchor by rememberSaveable(item.id) {mutableStateOf(model.today)}
+    var listId by rememberSaveable(item.id) {mutableStateOf("")}
+    val target=model.folder(listId)
+    AlertDialog(onDismissRequest=close,title={Text("Use ${item.name}")},
+        text={Column(Modifier.verticalScroll(rememberScrollState())) {
+            Hint("Dates and alerts move with the anchor date.")
+            TrackDate(anchor,"Anchor") {anchor=it}
+            ChooseSetting("List",listId,listOf("" to "Inbox")+model.lists.map {it.id to it.name}) {listId=it}
+        }},confirmButton={
+            TextButton({
+                val create={
+                    if(model.send(ApplyTemplate(item.id,target?.id,anchor.toString()),"Template applied")) {
+                        close()
+                        model.lastId?.let {model.open("task/$it")}
                     }
-                    if(target?.isPrivate==true) model.unlock(create) else create()
-                }) { Text("Create copy") }
-            },dismissButton={TextButton({using=null}) {Text("Cancel")}})
-    }
+                }
+                if(target?.isPrivate==true) model.unlock(create) else create()
+            }) { Text("Create copy") }
+        },dismissButton={TextButton(close) {Text("Cancel")}})
 }
 
 
@@ -574,11 +595,11 @@ private fun Planner.recentlyDeleted():List<DeletedItem> {
         }
     }
     TextButton({
-        model.ask("Forget all?","This clears learned patterns and feedback and resets starter presets. This can’t be undone.","Forget all") {
+        model.ask("Forget all?","This clears learned patterns and feedback, deletes your saved presets and resets starter presets. This can’t be undone.","Forget all") {
             model.send(ForgetAll(true))
         }
     }) {Text("Forget all",color=colors.error)}
-    Hint("Clears learned patterns and feedback. Starter presets return to their defaults.")
+    Hint("Clears learned patterns, feedback and saved presets. Starter presets return to their defaults.")
 }
 
 @Composable private fun MemoryForm(model:Planner,initial:Preset,close:()->Unit) {

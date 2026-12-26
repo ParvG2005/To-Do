@@ -69,6 +69,8 @@ class Planner @JvmOverloads constructor(val app:Application, val store:daylight.
     var talking by mutableStateOf(false)
     var dictated by mutableStateOf<String?>(null)
     var listen:(()->Unit)?=null
+    // What the open form holds; set by HoldDraft while the form is on screen.
+    var draft:FormDraft?=null
     val destinations=Channel<String>(Channel.UNLIMITED)
     var route by mutableStateOf("today")
     var lockAt:Long?=null
@@ -161,16 +163,56 @@ class Planner @JvmOverloads constructor(val app:Application, val store:daylight.
     }
     fun lock() {
         if(!state.unlocked)return
-        store.setUnlocked(false);dismiss();confirmation=null;selection=emptySet();notice=null;refresh()
-        if(route!="backup")open("today")
+        // Judged before the snapshot hides Private items. Anything not certainly public closes.
+        val keepSheet=modal?.let{!sheetIsPrivate(it)}==true
+        val keepRoute=!routeIsPrivate(route)
+        store.setUnlocked(false)
+        if(!keepSheet)dismiss()
+        confirmation=null;notice=null
+        selection=if(keepSheet)selection.filterNot(::taskIsPrivate).toSet() else emptySet()
+        refresh()
+        if(!keepRoute)open("today")
+    }
+    // An unknown item counts as Private.
+    private fun taskIsPrivate(id:String?)=item(id)?.let{task->task.listId!=null && folder(task.listId)?.isPrivate!=false}!=false
+    private fun trackerIsPrivate(id:String?)=state.tracking?.trackers?.find{it.id==id}?.isPrivate!=false
+    internal fun routeIsPrivate(route:String):Boolean {
+        val id=route.substringAfter('/',"")
+        return when(route.substringBefore('/')) {
+            // These list only what the locked snapshot returns, and drop typed or picked text themselves (OnRelock).
+            "today","inbox","lists","plan","track","search","settings","capacity","notifications","health","pro",
+            "backup","trash","archive","templates","tags","memory" -> false
+            "list" -> folder(id)?.isPrivate!=false
+            "task" -> taskIsPrivate(id)
+            "tracker" -> trackerIsPrivate(id)
+            else -> true
+        }
+    }
+    internal fun sheetIsPrivate(sheet:String):Boolean {
+        val parts=sheet.split('/')
+        val id=parts.getOrNull(1)
+        val typed=draft?.isPrivate?.invoke()!=false
+        // Bulk sheets act on the selection, which only lives as long as the screen behind them.
+        val selected=selection.isEmpty() || selection.any(::taskIsPrivate) || routeIsPrivate(route)
+        return when(parts[0]) {
+            "capture","captureDate","dictate","newList","trackNew" -> typed
+            "addStep" -> typed || taskIsPrivate(id)
+            "editList" -> typed || folder(id)?.isPrivate!=false
+            "trackEdit" -> typed || trackerIsPrivate(id)
+            "schedule","deadline","repeat","postpone","alerts","edit" -> if(id=="bulk")selected else taskIsPrivate(id)
+            "move","tags" -> selected
+            "trackLog","trackEntry","trackDay","trackCycle","trackExcuse" -> trackerIsPrivate(id)
+            "trackLink" -> trackerIsPrivate(id) || taskIsPrivate(parts.getOrNull(2))
+            else -> true
+        }
     }
     fun send(command:Command,message:String?=null):Boolean {
         val reply=codec.parseToJsonElement(store.execute(codec.encodeToString<Command>(command))).jsonObject
         if(reply["ok"]?.jsonPrimitive?.boolean!=true) {
             val reason=reply["error"]?.jsonPrimitive?.contentOrNull ?: "Unable to save this change."
             when {
-                reason=="Complete anyway?" && command is CompleteTasks -> ask("Complete anyway?",command.ids.flatMap{item(it)?.blockedBy.orEmpty()}.distinct()
-                    .joinToString(", "){item(it)?.title?:"Private task"}.let { names->
+                reason=="Complete anyway?" && command is CompleteTasks -> ask("Complete anyway?",waitingOn(reply).ifEmpty{command.ids.flatMap{item(it)?.blockedBy.orEmpty()}.distinct()
+                    .map{item(it)?.title?:"Private task"}}.joinToString(", ").let { names->
                         if(names.isBlank())"The unfinished prerequisites will stay open." else "Still open · "+names
                     },"Complete anyway") {
                     send(command.copy(overrideBlocked=true),"Task completed")
@@ -267,4 +309,9 @@ internal fun readyNotice(reply:JsonObject):String? {
         else->"${titles.size} tasks are ready"
     }
 }
+/** Names of the open tasks a refused completion waits on, from its "waitingOn" list; empty when absent or malformed. */
+internal fun waitingOn(reply:JsonObject):List<String> = (reply["waitingOn"] as? JsonArray).orEmpty()
+    .mapNotNull{(it as? JsonPrimitive)?.takeIf{name->name.isString && name.content.isNotBlank()}?.content}
+/** An open form: whether closing it would lose changes, and whether it is about something Private. */
+class FormDraft(val changed:()->Boolean,val isPrivate:()->Boolean)
 data class Confirmation(val title:String,val message:String,val positive:String,val action:()->Unit)

@@ -22,6 +22,8 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.parvg.daylight.Ask
+import com.parvg.daylight.HoldDraft
 import com.parvg.daylight.Planner
 import com.parvg.daylight.R
 import daylight.core.*
@@ -41,33 +43,40 @@ import java.util.UUID
     val parts = route.split('/')
     val id = parts.getOrNull(1)
     val t = data.trackers.find { it.id==id }
-    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded=true)
-    ModalBottomSheet(onDismissRequest={model.dismiss()},sheetState=sheet,
+    var discard by rememberSaveable { mutableStateOf(false) }
+    fun requestClose():Boolean {
+        if(model.draft?.changed?.invoke()==true) { discard=true;return false }
+        return true
+    }
+    fun close() { if(requestClose()) model.dismiss() }
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded=true,confirmValueChange={it!=SheetValue.Hidden || requestClose()})
+    ModalBottomSheet(onDismissRequest=::close,sheetState=sheet,
         shape=RoundedCornerShape(topStart=12.dp,topEnd=12.dp),containerColor=palette.surface,
         sheetMaxWidth=600.dp,properties=ModalBottomSheetProperties(securePolicy=if(t?.isPrivate==true || model.state.unlocked)
             SecureFlagPolicy.SecureOn else SecureFlagPolicy.Inherit)) {
         key(route) {
             Column(Modifier.fillMaxWidth().fillMaxHeight(.96f).imePadding().padding(horizontal=20.dp)) {
                 when {
-                    parts[0]=="trackNew" -> ChooseStarter(model,data)
+                    parts[0]=="trackNew" -> ChooseStarter(model,data,::requestClose,::close)
                     t?.locked==true -> {
                         Icon(Icons.Rounded.Lock,null,Modifier.align(Alignment.CenterHorizontally).size(38.dp))
                         TrackAction(stringResource(R.string.track_unlock)) { model.unlock() }
                     }
-                    parts[0]=="trackExcuse" -> ExcusedDays(model,t)
+                    parts[0]=="trackExcuse" -> ExcusedDays(model,t,::close)
                     t==null || !t.active -> Text(stringResource(R.string.track_unavailable))
-                    parts[0]=="trackEdit" -> EditTracker(model,t)
+                    parts[0]=="trackEdit" -> EditTracker(model,t,::close)
                     parts[0]=="trackCycle" -> CycleCalendar(model,t)
-                    else -> EntrySheet(model,t,parts)
+                    else -> EntrySheet(model,t,parts,::close)
                 }
             }
         }
+        if(discard) Ask("Discard draft?","Your changes haven’t been saved.","Discard","Keep editing",{discard=false}) {model.dismiss()}
     }
 }
 
-@Composable internal fun SheetTitle(model:Planner,title:String,action:String?=null,onAction:()->Unit={}) {
+@Composable internal fun SheetTitle(model:Planner,title:String,action:String?=null,cancel:()->Unit={model.dismiss()},onAction:()->Unit={}) {
     Row(Modifier.fillMaxWidth().heightIn(min=52.dp),verticalAlignment=Alignment.CenterVertically) {
-        TextButton({model.dismiss()}) { Text(stringResource(R.string.track_cancel)) }
+        TextButton(cancel) { Text(stringResource(R.string.track_cancel)) }
         Text(title,Modifier.weight(1f),style=fonts.headlineSmall,textAlign=TextAlign.Center)
         if(action!=null) TextButton(onAction) { Text(action) }
         else Spacer(Modifier.width(64.dp))
@@ -100,15 +109,16 @@ private fun starterCopy(model:Planner,original:Tracker):Tracker {
         alerts=if(medication) listOfNotNull(alert?.let { Alert("dose","occurrence",offsetMin=it,isDefault=true) }) else original.alerts)
 }
 
-@Composable private fun ColumnScope.ChooseStarter(model:Planner,data:TrackData) {
+@Composable private fun ColumnScope.ChooseStarter(model:Planner,data:TrackData,requestClose:()->Boolean,close:()->Unit) {
     var selected by rememberSaveable { mutableStateOf(data.starters.indexOfFirst { it.starterKind=="water" }.coerceAtLeast(0)) }
     var editing by rememberSaveable { mutableStateOf(false) }
     val starter = data.starters.getOrNull(selected) ?: return
     if(editing) {
-        androidx.activity.compose.BackHandler { editing=false }
-        EditTracker(model,starterCopy(model,starter))
+        androidx.activity.compose.BackHandler { if(requestClose()) editing=false }
+        EditTracker(model,starterCopy(model,starter),close)
         return
     }
+    HoldDraft(model) {false}
     SheetTitle(model,stringResource(R.string.track_new))
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)) {
         Text(stringResource(R.string.track_templates),style=fonts.headlineMedium)
@@ -147,16 +157,18 @@ private fun starterCopy(model:Planner,original:Tracker):Tracker {
     Spacer(Modifier.height(14.dp))
 }
 
-@Composable private fun ColumnScope.EditTracker(model:Planner,original:Tracker) {
+@Composable private fun ColumnScope.EditTracker(model:Planner,original:Tracker,close:()->Unit) {
     var t by draft(original.id+original.starterKind) { original }
     var fieldId by rememberSaveable { mutableStateOf<String?>(null) }
     var deleting by rememberSaveable { mutableStateOf(false) }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
     val create = original.id.isEmpty()
-    fun store() {
-        val candidate = t
+    HoldDraft(model,{t!=original}) {t.isPrivate || original.isPrivate}
+    fun store(archive:Boolean=false) {
+        val candidate = if(archive) t.copy(archived=true) else t
         val dose = candidate.field("dose")
         error = when {
+            archive && t==original -> null
             candidate.name.isBlank() || candidate.fields.none { !it.hidden && it.type!="derived" } -> "Add a name and at least one visible field."
             candidate.starterKind=="medication" && (dose?.defaultValue?.toDoubleOrNull()?.let {it>0 && it.isFinite()}!=true || dose.unit.isBlank()) -> "Enter your prescribed dose and its unit."
             candidate.starterKind=="medication" && candidate.repeatRule?.times.isNullOrEmpty() -> "Choose at least one dose time."
@@ -166,12 +178,15 @@ private fun starterCopy(model:Planner,original:Tracker):Tracker {
         }
         if (error!=null) return
         val finish = {
-            if (model.send(SaveTracker(candidate),if(create) "Tracker added" else "Tracker saved")) model.dismiss()
+            if (model.send(SaveTracker(candidate),if(archive) "Tracker archived" else if(create) "Tracker added" else "Tracker saved")) {
+                model.dismiss()
+                if(archive) model.back()
+            }
             else error = "Check your fields, goal dates and reminders."
         }
         if(candidate.isPrivate && !model.state.unlocked) model.unlock { finish() } else finish()
     }
-    SheetTitle(model,stringResource(if(create) R.string.track_new else R.string.track_edited),stringResource(R.string.track_done)) { store() }
+    SheetTitle(model,stringResource(if(create) R.string.track_new else R.string.track_edited),stringResource(R.string.track_done),close) { store() }
     error?.let { Text(it,color=palette.error,style=fonts.bodySmall) }
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)) {
         TrackInput(if(t.starterKind=="medication") "Medicine name" else "Tracker name",t.name) { t=t.copy(name=it) }
@@ -255,9 +270,7 @@ private fun starterCopy(model:Planner,original:Tracker):Tracker {
         HealthLinkControls(t) { t=it }
         if(!create) {
             TrackBox {
-                TrackLine("Archive tracker","Keep entries and stop reminders",Modifier.clickable {
-                    if(model.send(SaveTracker(original.copy(archived=true)),"Tracker archived")) { model.dismiss();model.back() }
-                }) { Icon(Icons.Rounded.Archive,null) }
+                TrackLine("Archive tracker","Keep entries and stop reminders",Modifier.clickable { store(archive=true) }) { Icon(Icons.Rounded.Archive,null) }
             }
             TextButton({deleting=true}) { Text("Delete tracker",color=palette.error) }
         }
@@ -332,7 +345,7 @@ internal fun Tracker.replacing(field:TrackField):Tracker =
 @Composable private fun ReminderPanel(model:Planner,t:Tracker,change:(Tracker)->Unit) {
     var adding by rememberSaveable { mutableStateOf(false) }
     var offset by rememberSaveable { mutableStateOf("10") }
-    RuleEditor(t.repeatRule,model) { rule ->
+    RuleEditor(t.repeatRule,model,listOf("09:00")) { rule ->
         val defaults = model.state.settings.alertDefaults.recurringMin
         change(t.copy(repeatRule=rule, alerts=when {
             rule==null -> emptyList()
