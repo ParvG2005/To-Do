@@ -16,9 +16,10 @@ internal val completionPhrase = Regex(
 )
 private const val ACCENTED = "àáâãäåçèéêëìíîïñòóôõöùúûüýÿ"
 private const val PLAIN = "aaaaaaceeeeiiiinooooouuuuyy"
-/** Lowercase words without accents: people type "cafe" for a tracker called "Café hours". */
-internal fun words(text: String) = word.findAll(text.lowercase().map { c -> ACCENTED.indexOf(c).let { if (it < 0) c else PLAIN[it] } }
-    .joinToString("")).map { it.value }.joinToString(" ")
+/** Lowercase without accents: people type "cafe" for a tracker called "Café hours". */
+private fun plain(text: String) = text.lowercase()
+    .map { c -> ACCENTED.indexOf(c).let { if (it < 0) c else PLAIN[it] } }.joinToString("")
+internal fun words(text: String) = word.findAll(plain(text)).map { it.value }.joinToString(" ")
 internal fun named(request: String, name: String): Boolean {
     val key = words(name)
     return key.isNotBlank() && " ${words(request)} ".contains(" $key ")
@@ -47,7 +48,7 @@ internal class AssistantContext(
     val state: State, val env: Environment, val request: String, val turns: List<AssistantTurn> = emptyList()
 ) {
     private val query = words(request)
-    private val queryWords = normalizedWords(request).toSet()
+    private val queryWords = normalizedWords(plain(request)).toSet()
     private val restoring = Regex("\\b(restore|recover|undelete|bring .{1,100} back)\\b").containsMatchIn(query)
     private val ordering = Regex("\\b(first|last|front|back|end|start|top|bottom|reorder|position|rank|ahead|above|below|before|after|earlier|later|second|third|fourth|fifth|move up|move down)\\b").containsMatchIn(query)
     // "Move", "push" and "shift" are how most people say postpone ("move gym on Saturday to Sunday",
@@ -64,7 +65,7 @@ internal class AssistantContext(
     private fun score(name: String, text: String = query, textWords: Set<String> = queryWords): Int {
         val key = words(name)
         if (key.isNotEmpty() && " $text ".contains(" $key ")) return 1000 + key.length
-        return normalizedWords(name).count { it in textWords }
+        return normalizedWords(plain(name)).count { it in textWords }
     }
     private fun <T> ranked(source: Collection<T>, text: String = query, textWords: Set<String> = queryWords,
                            name: (T) -> String): List<T> =
@@ -99,12 +100,22 @@ internal class AssistantContext(
         exact.all { t -> openTasks.any { it.id == t.id } }
     // "Actually saturday", "no, 6pm" or just "tomorrow" after a proposal changes it without saying "it".
     private val amending = query.split(" ").size <= 6 &&
-        (Regex("^(no|nope|nah|nahi|actually|sorry|wait|oops|not|rather|hmm|arre)\\b").containsMatchIn(query) ||
+        (Regex("^(no|nope|nah|nahi|actually|sorry|wait|oops|not|rather|hmm|arre)\\b|\\d not \\d|\\b(aur|another|plus) \\d+|\\d+ (more|aur)\\b").containsMatchIn(query) ||
             DateParser(env).parse(AssistantDates.english("Task $request", env.today())).let { it.title == "Task" && it.deadline != null })
     private val correcting = !answering && !fresh && (pointing || amending) && exact.isEmpty() && turns.lastOrNull()?.outcome == "propose"
+    private val last = turns.lastOrNull()
+    // "And bring passbook too" adds to the proposal on screen, so what that proposal is about has to stay in view.
+    private val adding = !answering && last?.status == "proposed" && query.split(" ").size <= 12 &&
+        Regex("^(and|also|aur|plus|oh and)\\b|\\b(too|also|as well|bhi)$").containsMatchIn(query)
+    // "Tick the first two", "move those to monday" after a list of tasks.
+    private val picking = !answering && !fresh && exact.isEmpty() && last?.outcome == "answer" && (pointing ||
+        Regex("\\b(third|last|all of|sab|saare|rest|others?|two|three|teeno|pehle|pehla|dusra)\\b").containsMatchIn(query))
+    // "What about sunday?", "and last week?" after an answer asks the same question about something else.
+    private val carried = last?.takeIf { it.outcome == "answer" && exact.isEmpty() && query.split(" ").size <= 7 &&
+        Regex("^(what about|how about|and|aur|or|ok and|same for)\\b").containsMatchIn(query) }?.let { words(it.request) }
     private val followed = when {
         answering -> openTasks
-        correcting -> namedIn(turns.takeLast(1))
+        correcting || adding || picking -> namedIn(turns.takeLast(1))
         else -> emptyList()
     }.take(6)
     /** The user's own words behind this request: a reply carries on from the requests it answers, so "delete
@@ -175,12 +186,14 @@ internal class AssistantContext(
         val today = env.today()
         // A question about state, not an edit: "add X due Friday" must not pull in everything due Friday.
         val question = Regex("""\b(what|whats|which|show|list|any|anything|how many|kya|kaun|kitne|kitna|tell me)\b""")
-        val status = Regex("""\b(left|pending|remaining|due|overdue|agenda|on|todo|to do|planned|scheduled|upcoming|baaki|baki|bacha|bachi|bache|karna|karne|do i have|have i got)\b""")
+        val status = Regex("""\b(left|pending|remaining|due|overdue|agenda|on|todo|to do|planned|scheduled|upcoming|baaki|baki|bacha|bachi|bache|karna|karne|kya kya|do i have|have i got)\b""")
         // "Move all my overdue errands to Monday" names its tasks by state, whether or not it is a question.
         // "Add pay the overdue bill" does not: it starts something new.
-        val asked = question.containsMatchIn(query) && status.containsMatchIn(query)
+        fun asks(text: String) = question.containsMatchIn(text) && status.containsMatchIn(text)
+        val again = carried?.takeIf(::asks)
+        val asked = asks(query) || again != null
         if ((fresh || !named(query, "overdue")) && !asked) return@run null
-        val days = buildList {
+        fun daysIn(query: String, said: List<String>) = buildList {
             if (Regex("""\b(today|tonight|aaj)\b""").containsMatchIn(query)) add(today to today)
             if (named(query, "tomorrow")) add(today.shift(1) to today.shift(1))
             // "Kal" and "parso" run both ways in Hindi. What is due looks ahead unless the verb is past.
@@ -197,9 +210,13 @@ internal class AssistantContext(
                 val start = today.shift(7 - (today.dayOfWeek.isoDayNumber % 7 - (first - 1) + 7) % 7)
                 add(start to start.shift(6))
             } else if (Regex("""\b(this|next 7|coming) (week|days)\b|\b(week|hafte|hafta)\b""").containsMatchIn(query)) add(today to today.shift(6))
-            requestedDates(today).forEach { add(it to it) }
+            requestedDates(today, said).forEach { add(it to it) }
         }
-        val overdue = Regex("""\b(overdue|late|missed|left|pending|remaining|baaki|baki|bacha|bachi|bache)\b""").containsMatchIn(query)
+        // "And in paperwork?" keeps the time that was asked about.
+        val own = daysIn(query, said)
+        val time = if (again != null && own.isEmpty()) again else query
+        val days = if (time == query) own else daysIn(again!!, listOf(last!!.request))
+        val overdue = Regex("""\b(overdue|late|missed|left|pending|remaining|baaki|baki|bacha|bachi|bache)\b""").containsMatchIn(time)
         if (days.isEmpty() && !overdue) null else Due(days, overdue, asked)
     }
     private val datedPool = if (dueAsked == null) emptyList() else
@@ -474,7 +491,8 @@ internal class AssistantContext(
      * never shown to the model, and a total without them would be wrong. */
     fun trackerTotals(): JsonArray? {
         if (!totalsAsked) return null
-        val period = requestedPeriod(query, env.today(), firstWeekday, past = true) ?: Period(env.today(), env.today(), true)
+        val period = requestedPeriod(query, env.today(), firstWeekday, past = true)
+            ?: requestedPeriod(totalsText, env.today(), firstWeekday, past = true) ?: Period(env.today(), env.today(), true)
         val days = period.from.toString()..period.to.toString()
         fun number(n: Double) = JsonPrimitive(kotlin.math.round(n * 100).let { if (it % 100 == 0.0) (it / 100).toLong() else it / 100 })
         return buildJsonArray {
@@ -482,7 +500,7 @@ internal class AssistantContext(
                 val all = state.trackEntries.values.filter { it.trackerId == t.id && it.deletedAt == null && it.day in days }
                 if (all.any { it.source == "health" }) continue
                 // "On food" counts only the entries with that option.
-                val option = t.fields.filter { !it.hidden }.flatMap { f -> f.options.map { f.id to it } }.filter { named(query, it.second.name) }.singleOrNull()
+                val option = t.fields.filter { !it.hidden }.flatMap { f -> f.options.map { f.id to it } }.filter { named(totalsText, it.second.name) }.singleOrNull()
                 val rows = if (option == null) all else all.filter { e -> e.values.any { it.fieldId == option.first && option.second.id in it.choices } }
                 addJsonObject {
                     put("trackerId", t.id); put("from", period.from.toString()); put("to", period.to.toString())
@@ -599,7 +617,7 @@ internal class AssistantContext(
     // People log what happened, not the tracker's name: "slept at 2, up at 9", "do glass paani pi liya",
     // "spent 240 on food", "ran 5 km". An amount is needed for money, so "paid the rent" stays about the task.
     private val spoken = mapOf(
-        "sleep" to Regex("""\b(slept|woke|soya|soyi|neend)\b"""),
+        "sleep" to Regex("""\b(slept|woke|soya|soyi|neend|so gay[ai])\b"""),
         "water" to Regex("""\b(paani|pani)\b"""),
         "spending" to Regex("""^(?=.*\d).*\b(spent|spend|paid|kharch\w*|cost me)\b"""),
         "food" to Regex("""\b(ate|khaya|khayi)\b|\b(had|log\w*)\b.*\b(breakfast|lunch|dinner|snacks?|nashta|meal)\b"""),
@@ -621,16 +639,17 @@ internal class AssistantContext(
     private val followedTrackers = when {
         answering -> open.flatMap { logged(words(it.request)) }
         // Only a proposed log can be corrected to another amount; other proposals changed tasks.
-        correcting && followed.isEmpty() -> logged(words(turns.last().request))
+        (correcting || adding) && followed.isEmpty() -> logged(words(turns.last().request))
         else -> emptyList()
     }
     // "How much did I spend on food this week", "kitna paani piya aaj": the app adds up the entries, so the answer is
     // read, not worked out from the few entries shown. The question may name an option ("food") or a field ("steps").
-    private val totalsAsked = wholeLists.isEmpty() && exact.isEmpty() &&
-        Regex("""\b(how much|how many|how long|total|sum|average|avg|kitna|kitne|kitni|kul)\b""").containsMatchIn(query)
-    private val spending = Regex("""\b(spen[dt]\w*|kharch\w*|cost me)\b""").containsMatchIn(query)
-    private val totalled = if (!totalsAsked) emptyList() else publicTrackers.filter { t -> !t.archived && (
-        t.fields.any { f -> !f.hidden && (f.name.length > 3 && f.type in summed && named(query, f.name) || f.options.any { named(query, it.name) }) } ||
+    private val totalWords = Regex("""\b(how much|how many|how long|total|sum|average|avg|kitna|kitne|kitni|kul)\b""")
+    private val totalsText = listOfNotNull(query, carried?.let { "$it $query" }).firstOrNull { totalWords.containsMatchIn(it) }.orEmpty()
+    private val totalsAsked = wholeLists.isEmpty() && exact.isEmpty() && totalsText.isNotEmpty()
+    private val spending = Regex("""\b(spen[dt]\w*|kharch\w*|cost me)\b""").containsMatchIn(totalsText)
+    private val totalled = if (!totalsAsked) emptyList() else (if (totalsText == query) emptyList() else trackersIn(totalsText)) + publicTrackers.filter { t -> !t.archived && (
+        t.fields.any { f -> !f.hidden && (f.name.length > 3 && f.type in summed && named(totalsText, f.name) || f.options.any { named(totalsText, it.name) }) } ||
             spending && moneyName.containsMatchIn(words(t.name))) }
     val trackers = (logged(besideTasks) + followedTrackers + totalled)
         .distinctBy { it.id }.take(MAX_MATCHES).associateBy { it.id }
@@ -663,10 +682,10 @@ internal class AssistantContext(
     private val recurring by lazy { SeriesEngine(env, state.exceptions) }
     // Include explicitly named dates before nearby occurrences. A past check-in
     // and a future exception can refer to the same recurring task.
-    private fun requestedDates(today: LocalDate): Set<LocalDate> {
+    private fun requestedDates(today: LocalDate, said: List<String> = this.said): Set<LocalDate> {
         val dates = mutableSetOf<LocalDate>()
         val request = said.joinToString(" . ")
-        val query = saidWords
+        val query = words(request)
         Regex("""\b\d{4}-\d\d-\d\d\b""").findAll(request).take(8).forEach {
             runCatching { LocalDate.parse(it.value) }.getOrNull()?.let(dates::add)
         }

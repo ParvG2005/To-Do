@@ -376,4 +376,42 @@ class AssistantFollowUpTest {
         assertEquals(emptySet(), found("lunch with Priya on friday"))
         assertEquals(emptySet(), found("i had to push the other one"))
     }
+
+    @Test fun aFollowUpKeepsWhatTheLastAnswerWasAbout() = scenario { // Tuesday 15 December 2026, 10:00
+        fun answer(message: String) = """{"commands":[],"message":"$message","outcome":"answer","requiresConfirmation":false}"""
+        fun observed(request: String, key: String) = Json.parseToJsonElement(store.assistantContext(request)).jsonObject["observations"]?.jsonObject?.get(key)
+        fun open(request: String) = observed(request, "due")?.jsonObject?.get("open")?.jsonObject?.get("tasks")?.jsonArray.orEmpty().map { it.jsonPrimitive.content.substringBefore(" ·") }
+        val papers = run(CreateList("Paperwork"))
+        for ((title, day) in listOf("Fix bike" to 19, "Call Amma" to 20, "Cook rajma" to 20)) run(CreateTask(title, deadline = Deadline("2026-12-$day")))
+        run(CreateTask("Sign lease", listId = papers, deadline = Deadline("2026-12-19")))
+        assertEquals(listOf("Call Amma", "Cook rajma"), open("sunday ko kya kya hai"))
+        preview("what is due saturday", answer("Fix bike and Sign lease are due on Saturday."))
+        assertEquals(listOf("Call Amma", "Cook rajma"), open("what about sunday?"))
+        assertEquals(listOf("Sign lease"), open("and in paperwork?"))
+        assertEquals(setOf("Fix bike", "Sign lease"), titles("tick the first two").toSet())
+        // A new request is not a follow-up to the answer.
+        assertEquals(emptyList(), open("add milk on sunday"))
+        run(SaveTracker(Tracker(name = "Café hours", fields = listOf(TrackField("m", "Minutes", "duration", unit = "min")))))
+        val cafe = snapshot().tracking!!.trackers.single().id
+        run(LogEntry(cafe, listOf(TrackValue("m", "300"))))
+        assertEquals(listOf("Café hours"), trackers("did a 5 hour cafe shift"))
+        preview("how many cafe hours last week", answer("None."))
+        assertEquals("300", observed("and this week?", "trackerTotals")!!.jsonArray.single().jsonObject.getValue("Minutes").jsonObject.text("total"))
+    }
+
+    @Test fun addingToAProposalKeepsBothInView() = scenario {
+        val (machine, _) = listOf("Take card machine home", "Bring passbook").map { run(CreateTask(it)) }
+        run(SaveTracker(starters.single { it.starterKind == "water" }))
+        val water = snapshot().tracking!!.trackers.single().id
+        val request = "take card machine home is done"
+        preview(request, propose("completeTasks", """{"done":true,"ids":["${shortId(request, machine)}"]}"""))
+        assertEquals(setOf("Take card machine home", "Bring passbook"), titles("and bring passbook too").toSet())
+        val log = "log 3 glasses of water"
+        val card = preview(log, propose("logEntry", """{"trackerId":"${shortId(log, water)}","values":[{"fieldId":"amount","value":"3"}]}"""))
+        assertEquals("propose", outcome(card), card)
+        assertEquals(listOf("Water"), trackers("2 not 3"))
+        assertEquals("true", confirm(card))
+        assertEquals(listOf("Water"), trackers("aur 2 aur"))
+        assertEquals(listOf("Water"), trackers("2 more"))
+    }
 }
