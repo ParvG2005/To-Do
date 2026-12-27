@@ -172,7 +172,8 @@ internal fun AssistantContext.checkTarget(
             // Asked "which one?", people also say "both", "the overdue one" or "the second": the list is only one way to
             // tell them apart. The card shows which task was picked. A bare "yes" picks nothing.
             val picked = said.size > 1 && !Regex("""^(yes|yeah|yep|ok|okay|sure|haan|ha|ji|theek hai)$""").matches(words(said.last()))
-            require(if (latest == null) picked else names(latest, t) && (alone || picked))
+            // "Tick call mum, the one due 28 Dec": its date can pick it out in one go too.
+            require(if (latest == null) picked || byDate(matches)?.id == id else names(latest, t) && (alone || picked || byDate(matches)?.id == id))
         }
     }
     fun list(id: String?) { if (id != null) require(id in lists || id in created && id in working.lists) }
@@ -186,14 +187,17 @@ internal fun AssistantContext.checkTarget(
     val wording = words(said.joinToString(" . "))
     val negative = Regex("""\b(do not|don t|dont|never|without|avoid|not to) (?:\w+ ){0,2}(delet\w*|remov\w*|trash\w*|clear\w*|discard\w*|eras\w*|cancel\w*|drop\w*|unsav\w*|free\w*|turn\w* off|get\w* rid)\b""")
     val explicit = Regex("""\b(delete|remove|trash|clear|discard|erase|get rid of|(?:into|to) recently deleted)\b""")
+    // "X hata do" deletes X; "X ka tick hata do" only takes off its tick.
+    val hinglish = Regex("""(?<!\b(tick|done|time|date|deadline|priority|tag|note|reminder|alert|alarm|pause|repeat) )\b(hata (do|dena|de|dijiye|dijiyega)|hatao|mita (do|dena|de)|mitao)\b""")
+    val keep = Regex("""\bmat (hata\w*|mita\w*|delete)\b|\bnahi (hatana|mitana|delete karna)\b|\b(hata\w*|mita\w*|delete) (mat|nahi)\b""")
     val scoped = when (c) {
         is DeleteBlock -> Regex("""\b(free up|cancel|off the calendar)\b""")
         is DeleteAlert -> Regex("""\b(drop|turn off|cancel)\b""")
         is DeleteRange -> Regex("""\b(unsave|drop|out of my saved)\b""")
         else -> null
     }
-    val delete = !negative.containsMatchIn(wording) &&
-        (explicit.containsMatchIn(wording) || scoped?.containsMatchIn(wording) == true)
+    val delete = !negative.containsMatchIn(wording) && !keep.containsMatchIn(wording) && (explicit.containsMatchIn(wording) ||
+        c is DeleteTasks && hinglish.containsMatchIn(wording) || scoped?.containsMatchIn(wording) == true)
     when (c) {
         is DeleteNow, is DeleteAll, is ForgetAll, is ForgetMemory, is ImportHealth -> error("Unavailable")
         is CreateList -> require(!c.isPrivate)

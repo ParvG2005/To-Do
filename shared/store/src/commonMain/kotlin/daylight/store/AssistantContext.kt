@@ -98,15 +98,18 @@ internal class AssistantContext(
     /** The request answers the assistant's last question, rather than starting something new. */
     private val answering = open.isNotEmpty() && !fresh && query.split(" ").size <= 12 &&
         exact.all { t -> openTasks.any { it.id == t.id } }
-    // "Actually saturday", "no, 6pm" or just "tomorrow" after a proposal changes it without saying "it".
+    // "Actually saturday", "no, 6pm" or just "tomorrow" after a proposal changes it without saying "it". While the
+    // proposal is still on screen, any short message that names no task is about it ("wednesday better hai").
     private val amending = query.split(" ").size <= 6 &&
-        (Regex("^(no|nope|nah|nahi|actually|sorry|wait|oops|not|rather|hmm|arre)\\b|\\d not \\d|\\b(aur|another|plus) \\d+|\\d+ (more|aur)\\b").containsMatchIn(query) ||
+        (turns.lastOrNull()?.status.let { it == "proposed" || it == "notApplied" } ||
+            Regex("\\b(i meant|better|reopen|wapas|galti|matlab)\\b").containsMatchIn(query) ||
+            Regex("^(no|nope|nah|nahi|actually|sorry|wait|oops|not|rather|hmm|arre)\\b|\\d not \\d|\\b(aur|another|plus) \\d+|\\d+ (more|aur)\\b").containsMatchIn(query) ||
             DateParser(env).parse(AssistantDates.english("Task $request", env.today())).let { it.title == "Task" && it.deadline != null })
     private val correcting = !answering && !fresh && (pointing || amending) && exact.isEmpty() && turns.lastOrNull()?.outcome == "propose"
     private val last = turns.lastOrNull()
     // "And bring passbook too" adds to the proposal on screen, so what that proposal is about has to stay in view.
     private val adding = !answering && last?.outcome == "propose" && last.status != "applied" && query.split(" ").size <= 12 &&
-        Regex("^(and|also|aur|plus|oh and)\\b|\\b(too|also|as well|bhi)$").containsMatchIn(query)
+        Regex("^(and|also|aur|plus|oh and)\\b|\\b(too|also|as well|bhi)\\b").containsMatchIn(query)
     // "Tick the first two", "move those to monday" after a list of tasks.
     private val picking = !answering && !fresh && exact.isEmpty() && last?.outcome == "answer" && (pointing ||
         Regex("\\b(third|last|all of|sab|saare|rest|others?|two|three|teeno|pehle|pehla|dusra)\\b").containsMatchIn(query))
@@ -686,6 +689,14 @@ internal class AssistantContext(
     private val recurring by lazy { SeriesEngine(env, state.exceptions) }
     // Include explicitly named dates before nearby occurrences. A past check-in
     // and a future exception can refer to the same recurring task.
+    /** The one of these same-named tasks that the user pointed out by its date, or as the overdue one. */
+    fun byDate(tasks: List<Task>): Task? {
+        val dates = requestedDates(env.today())
+        fun day(t: Task) = t.deadline?.localDate(env.zone())
+        return tasks.singleOrNull { day(it) in dates }
+            ?: if (named(saidWords, "overdue")) tasks.singleOrNull { it.deadline?.isOverdue(env.now(), env.zone()) == true } else null
+    }
+
     private fun requestedDates(today: LocalDate, said: List<String> = this.said): Set<LocalDate> {
         val dates = mutableSetOf<LocalDate>()
         val request = said.joinToString(" . ")
@@ -715,8 +726,10 @@ internal class AssistantContext(
             val pattern = Regex("""\b(?:([0-3]?\d) $label|$label ([0-3]?\d))(?: (\d{4}))?\b""")
             for (match in pattern.findAll(query).take(8)) {
                 val day = (match.groups[1] ?: match.groups[2]!!).value.toInt()
-                val year = match.groups[3]?.value?.toInt() ?: today.year
-                runCatching { LocalDate(year, month, day) }.getOrNull()?.let(dates::add)
+                // Without a year it is the nearest one: "6 Jan" said in December is next month, not last January.
+                val years = match.groups[3]?.value?.toInt()?.let { listOf(it) } ?: listOf(today.year, today.year + 1, today.year - 1)
+                years.mapNotNull { runCatching { LocalDate(it, month, day) }.getOrNull() }
+                    .minByOrNull { kotlin.math.abs(today.daysUntil(it)) }?.let(dates::add)
             }
         }
         return dates.take(8).toSet()
