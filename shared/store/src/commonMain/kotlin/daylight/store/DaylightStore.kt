@@ -61,6 +61,12 @@ class DaylightStore @JvmOverloads internal constructor(
         return "[]"
     }
 
+    /** What to say when [assistantModelMessages] can't fit [request]: a long list is not a long message. */
+    fun assistantTooLong(request: String): String =
+        if (assistantRequestLength(request) <= assistantModel.requestLimit && AssistantWholeList.asked(listOf(request)))
+            "That list has more tasks than I can read at once. Name the ones you mean, or change them in the list."
+        else assistantModel.tooLong
+
     /** The constrained-decoding grammar for [messages] from [assistantModelMessages]: "gbnf" for llama.cpp,
      * "regex" for llguidance. It allows only the trained reply shape and the IDs those messages showed. */
     fun assistantModelGrammar(messages: String, format: String): String {

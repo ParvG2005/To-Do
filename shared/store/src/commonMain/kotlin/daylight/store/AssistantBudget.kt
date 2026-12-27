@@ -45,6 +45,8 @@ internal object AssistantBudget {
         }
         if (matches.isEmpty() || unresolved.any { q -> matches.none { q in titles.getValue(it) } }) return raw
         val ids = matches.mapTo(mutableSetOf()) { it.text("id") }
+        // "Everything in Groceries except Milk" names only the task to leave alone; the rest of the list is the target.
+        ids += AssistantWholeList.ids(root)
         if (Regex("""\b(blockers?|prerequisites?|dependenc(?:y|ies)|depends on)\b""").containsMatchIn(query)) {
             val targets = ids.toSet()
             for (link in context.rows("dependencies")) {
