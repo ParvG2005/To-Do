@@ -29,6 +29,18 @@ internal object AssistantFit {
         }
     })
 
+    private fun shorter(due: JsonObject): JsonObject {
+        val sizes = due.mapValues { (_, group) -> ((group as? JsonObject)?.get("tasks") as? JsonArray)?.size ?: 0 }
+        val both = sizes.values.filter { it > 0 }
+        if (both.size < 2) return due
+        // A short list leaves its room to the other one.
+        val each = maxOf(DUE_SHOWN / 2, DUE_SHOWN - both.min())
+        return JsonObject(due.mapValues { (key, group) ->
+            if (sizes.getValue(key) <= each) group
+            else JsonObject(group.jsonObject + ("tasks" to JsonArray(group.jsonObject.getValue("tasks").jsonArray.take(each))))
+        })
+    }
+
     fun fit(input: String, request: String, level: Int): String {
         if (level <= 0 || input == "{}") return input
         val root = codec.parseToJsonElement(input).jsonObject
@@ -119,6 +131,8 @@ internal object AssistantFit {
                     })) else if (key == "occurrenceHistory") put(key, JsonArray(value.jsonArray.filter {
                         it.jsonObject.text("taskId") in ids // Like recurrence, it follows the tasks kept.
                     }.map { if (n >= 2) JsonObject(it.jsonObject - "occurrences") else it }))
+                    // What is due and what is overdue share the room of one list; both counts stay complete.
+                    else if (key == "due" && n >= MAX_LEVEL) put(key, shorter(value.jsonObject))
                     // A period review answers the week question too, so at the last level the weekly summary goes.
                     else if (key == "week" && n >= MAX_LEVEL && "review" in observations) Unit
                     else if (key == "week" && n >= 2)

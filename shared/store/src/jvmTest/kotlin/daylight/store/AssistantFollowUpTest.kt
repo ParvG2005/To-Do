@@ -20,6 +20,8 @@ class AssistantFollowUpTest {
     private fun JsonObject.text(key: String) = getValue(key).jsonPrimitive.content
     private fun Rig.rows(request: String, key: String) = Json.parseToJsonElement(store.assistantContext(request)).jsonObject
         .getValue("context").jsonObject[key]?.jsonArray.orEmpty().map { it.jsonObject }
+    private fun Rig.observed(request: String, key: String) =
+        Json.parseToJsonElement(store.assistantContext(request)).jsonObject["observations"]?.jsonObject?.get(key)
     private fun Rig.titles(request: String) = rows(request, "tasks").map { it.text("title") }
     private fun Rig.trackers(request: String) = rows(request, "trackers").map { it.text("name") }
     private fun clarify(message: String) =
@@ -329,6 +331,72 @@ class AssistantFollowUpTest {
         }
     }
 
+    @Test fun anyShortMessageAboutAProposalOnScreenKeepsItsTask() = scenario {
+        val c = captions()
+        val first = "mark one frame every station done"
+        for (reply in listOf("wednesday better hai", "shukravaar kar do", "usko parso shift bhi karo", "make it friday")) {
+            preview(first, propose("completeTasks", """{"done":true,"ids":["${shortId(first, c.decoy)}"]}"""))
+            assertTrue(titles(reply).contains("One frame every station"), reply)
+        }
+        // Applied proposals are finished: an unrelated short message starts afresh.
+        store.assistantForget()
+        assertFalse(titles("wednesday better hai").contains("One frame every station"))
+    }
+
+    @Test fun aDateTellsSameNamedTasksApartInOneGo() = scenario { // Tuesday 15 December 2026
+        val old = run(CreateTask("Pay rent", deadline = Deadline("2026-12-10")))
+        val new = run(CreateTask("Pay rent", deadline = Deadline("2027-01-06")))
+        fun outcome(request: String, id: String) = outcome(preview(request, propose("completeTasks", """{"done":true,"ids":["${shortId(request, id)}"]}""")))
+        assertEquals("propose", outcome("tick pay rent, the one due 6 jan", new))
+        assertEquals("clarify", outcome("tick pay rent, the one due 6 jan", old))
+        assertEquals("propose", outcome("pay rent (10 dec wala) ho gaya", old))
+        assertEquals("propose", outcome("the overdue pay rent is done", old))
+        assertEquals("clarify", outcome("pay rent is done", new))
+    }
+
+    @Test fun hinglishDeletesNeedADeleteOfTheTaskItself() = scenario {
+        val id = run(CreateTask("Pay rent"))
+        fun delete(request: String) = outcome(preview(request, propose("deleteTasks", """{"ids":["${shortId(request, id)}"]}""", confirm = true)))
+        for (request in listOf("pay rent hata do", "pay rent hatao yaar", "pay rent ab nahi chahiye, hata do", "pay rent mita do"))
+            assertEquals("propose", delete(request), request)
+        for (request in listOf("pay rent ka tick hata do", "pay rent se date hata do", "pay rent mat hatao", "pay rent ho gaya"))
+            assertEquals("clarify", delete(request), request)
+    }
+
+    @Test fun aDateWithoutAYearIsTheNearestOne() = scenario { // Tuesday 15 December 2026
+        run(CreateTask("Pay rent", deadline = Deadline("2027-01-06")))
+        val due = observed("anything due on 6 jan", "due")!!.jsonObject
+        assertEquals("2027-01-06", due.text("from"))
+        assertEquals("1", due.getValue("open").jsonObject.text("count"))
+        assertEquals("2026-11-20", observed("what's due on 20 nov", "due")!!.jsonObject.text("from"))
+    }
+
+    @Test fun dueAndOverdueShareTheRoomOfOneListInTheTightestPrompt() {
+        fun fitted(open: Int, late: Int, level: Int): List<Int> {
+            fun group(n: Int) = buildJsonObject {
+                put("count", 30)
+                putJsonArray("tasks") { repeat(n) { add("Errand $it · 2026-12-16") } }
+            }
+            val input = buildJsonObject {
+                putJsonObject("context") { putJsonArray("tasks") {} }
+                putJsonObject("observations") { putJsonObject("due") {
+                    put("from", "2026-12-15"); put("to", "2026-12-21"); put("open", group(open)); put("overdue", group(late))
+                } }
+            }
+            val due = Json.parseToJsonElement(AssistantFit.fit(input.toString(), "what's due this week and overdue", level))
+                .jsonObject.getValue("observations").jsonObject.getValue("due").jsonObject
+            assertEquals("2026-12-21", due.text("to"))
+            return listOf("open", "overdue").map {
+                assertEquals("30", due.getValue(it).jsonObject.text("count"))
+                due.getValue(it).jsonObject.getValue("tasks").jsonArray.size
+            }
+        }
+        assertEquals(listOf(10, 10), fitted(10, 10, 2))
+        assertEquals(listOf(5, 5), fitted(10, 10, 3))
+        assertEquals(listOf(2, 8), fitted(2, 10, 3))
+        assertEquals(listOf(0, 10), fitted(0, 10, 3))
+    }
+
     @Test fun trackerTotalsAreAddedUpByTheApp() = scenario { // Tuesday 15 December 2026, 10:00
         fun at(day: Int, hour: Int = 9) = Deadline("2026-12-" + "$day".padStart(2, '0'), "$hour:00".padStart(5, '0'), "Asia/Kolkata").resolved(kotlinx.datetime.TimeZone.of("Asia/Kolkata")).epochMillis
         run(SaveTracker(Tracker(name = "Café shifts", fields = listOf(TrackField("m", "Minutes", "duration", unit = "min")))))
@@ -379,7 +447,6 @@ class AssistantFollowUpTest {
 
     @Test fun aFollowUpKeepsWhatTheLastAnswerWasAbout() = scenario { // Tuesday 15 December 2026, 10:00
         fun answer(message: String) = """{"commands":[],"message":"$message","outcome":"answer","requiresConfirmation":false}"""
-        fun observed(request: String, key: String) = Json.parseToJsonElement(store.assistantContext(request)).jsonObject["observations"]?.jsonObject?.get(key)
         fun open(request: String) = observed(request, "due")?.jsonObject?.get("open")?.jsonObject?.get("tasks")?.jsonArray.orEmpty().map { it.jsonPrimitive.content.substringBefore(" ·") }
         val papers = run(CreateList("Paperwork"))
         for ((title, day) in listOf("Fix bike" to 19, "Call Amma" to 20, "Cook rajma" to 20)) run(CreateTask(title, deadline = Deadline("2026-12-$day")))
