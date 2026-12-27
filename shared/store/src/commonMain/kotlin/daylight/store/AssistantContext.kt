@@ -94,7 +94,7 @@ internal class AssistantContext(
     // "Actually saturday", "no, 6pm" or just "tomorrow" after a proposal changes it without saying "it".
     private val amending = query.split(" ").size <= 6 &&
         (Regex("^(no|nope|nah|nahi|actually|sorry|wait|oops|not|rather|hmm|arre)\\b").containsMatchIn(query) ||
-            DateParser(env).parse("Task $request").let { it.title == "Task" && it.deadline != null })
+            DateParser(env).parse(AssistantDates.english("Task $request", env.today())).let { it.title == "Task" && it.deadline != null })
     private val correcting = !answering && !fresh && (pointing || amending) && exact.isEmpty() && turns.lastOrNull()?.outcome == "propose"
     private val followed = when {
         answering -> openTasks

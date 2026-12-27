@@ -93,14 +93,21 @@ class AssistantReplyTest {
         assertEquals("18:00", task(torch).deadline?.time)
         assertEquals("unchanged", claims(request, "“Charge torch” is already due then.").outcome)
         assertEquals("unchanged", claims("move Charge torch to tomorrow", "That deadline is already set.").outcome)
-        // The app can't read this date, so it has no reason to doubt the reply.
         assertEquals("unchanged", claims("Charge torch ko kal shaam 6 baje kar do", "That deadline is already set.").outcome)
+        // The app can't read this time, morning or evening, so it has no reason to doubt the reply.
+        assertEquals("unchanged", claims("Charge torch ko 5 baje kar do", "That deadline is already set.").outcome)
+        confirm(claims("Charge torch ko aaj 5pm kar do", "That deadline is already set."))
+        assertEquals("2026-12-15" to "17:00", task(torch).deadline?.let { it.date to it.time })
+        confirm(claims("Charge torch ko parso subah 9 baje kar do", "That deadline is already set."))
+        assertEquals("2026-12-17" to "09:00", task(torch).deadline?.let { it.date to it.time })
     }
 
     @Test fun aTaskWithNoDateIsNeverAlreadyDue() = scenario {
-        run(CreateTask("Renew passport"))
-        val p = claims("Renew passport kal tak kar do", "That deadline is already set.")
+        val passport = run(CreateTask("Renew passport"))
+        val p = claims("Renew passport 5 baje tak kar do", "That deadline is already set.")
         assertEquals("clarify" to "“Renew passport” has no date yet. What should I change?", p.outcome to p.message)
+        confirm(claims("Renew passport kal tak kar do", "That deadline is already set."))
+        assertEquals("2026-12-16", task(passport).deadline?.date)
     }
 
     @Test fun wrongDoneAndPriorityClaimsBecomeProposals() = scenario {

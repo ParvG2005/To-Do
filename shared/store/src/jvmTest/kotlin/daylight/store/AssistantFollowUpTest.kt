@@ -276,7 +276,7 @@ class AssistantFollowUpTest {
         for (i in 1..14) run(CreateTask("Errand $i"))
         val gym = run(CreateTask("Renew gym pass"))
         val first = "move Renew gym pass to Friday"
-        for (reply in listOf("actually saturday", "no, 6pm", "sorry sunday", "saturday 11 am", "nahi saturday", "wait not friday, saturday", "tomorrow")) {
+        for (reply in listOf("actually saturday", "no, 6pm", "sorry sunday", "saturday 11 am", "nahi saturday", "wait not friday, saturday", "tomorrow", "kal shaam 6 baje", "parso")) {
             store.assistantForget()
             preview(first, propose("scheduleTasks", """{"deadline":{"date":"2026-12-18"},"ids":["${shortId(first, gym)}"]}"""))
             assertEquals(listOf("Renew gym pass"), titles(reply), reply)

@@ -100,7 +100,7 @@ internal class AssistantReply(private val scope: AssistantContext) {
      * I'll be leaving by 8" asks for 6 pm. */
     private fun requestedDue(task: Task): Deadline? {
         val parser = DateParser(env)
-        fun due(text: String) = runCatching { parser.parse(text).deadline }.getOrNull()
+        fun due(text: String) = runCatching { parser.parse(AssistantDates.english(text, env.today())).deadline }.getOrNull()
         val parts = scope.said.flatMap { it.split(clause) }
         val title = Regex(Regex.escape(task.title), RegexOption.IGNORE_CASE)
         return parts.filter { title.containsMatchIn(it) }.mapNotNull { due(title.replace(it, "Task")) }.lastOrNull()
