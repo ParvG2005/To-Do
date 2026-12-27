@@ -47,6 +47,9 @@ internal object AssistantFit {
             open.flatMap { listOf(it.text("request"), it.text("message")) }).joinToString(" . ")
         val strong = tasks.filter { named(request, it.text("title")) || named(followed, it.text("title")) }
             .mapTo(mutableSetOf()) { it.text("id") }
+        // Every task of a list the request covers whole stays: too many to fit means no prompt, not a partial list.
+        strong += AssistantWholeList.ids(root)
+        val meant = strong.toSet()
         strong += tasks.filter { it.text("id") in strong }.map { it.text("parentId") }.filter { it.isNotEmpty() }
         strong += tasks.filter { it.text("parentId") in strong }.map { it.text("id") }
         val keep = tasks.filterIndexed { i, t -> t.text("id") in strong || i < keepTasks[n] }.mapTo(mutableSetOf()) { it.text("id") }
@@ -65,7 +68,11 @@ internal object AssistantFit {
                 val array = value as? JsonArray
                 val out: JsonElement = when (key) {
                     "tasks" -> JsonArray(kept.map { slim(it, n) })
-                    "alerts", "blocks", "occurrences" -> JsonArray(rows(key).filter { it.text("taskId") in ids })
+                    // From level 2 a parent, step or blocker shown only for reference keeps no reminders or blocks, and a
+                    // series its first two occurrences: a named date or the one due comes first.
+                    "alerts", "blocks" -> JsonArray(rows(key).filter { it.text("taskId") in if (n >= 2) meant else ids })
+                    "occurrences" -> JsonArray(rows(key).filter { it.text("taskId") in ids }.groupBy { it.text("taskId") }
+                        .flatMap { (_, group) -> if (n >= 2) group.take(2) else group })
                     "dependencies" -> JsonArray(rows(key).filter { it.text("from") in ids && it.text("to") in ids })
                     "entries" -> JsonArray(rows(key).take(keepEntries[n]))
                     "memory" -> JsonArray(rows(key).filterIndexed { i, m -> i < keepMemory[n] || named(request, m.text("name")) })
