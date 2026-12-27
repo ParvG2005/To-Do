@@ -6,13 +6,19 @@ import kotlinx.serialization.json.*
 
 private const val MAX_MATCHES = 12
 private const val DUE_SHOWN = 10
+/** Field types whose values add up. */
+private val summed = setOf("number", "count", "duration", "derived")
 private val word = Regex("[\\p{L}\\p{N}]+")
 /** Informal and Hinglish ways of saying a task is finished; matched on [words] output, so on whole lowercase words. */
 internal val completionPhrase = Regex(
     "\\b(completed|finished|finish|ticked|tick|checked off|check it off|hogaya|hogya|ho (gaya|gya|gayi|gyi)|" +
         "(kar|kr) (liya|li|diya|di)|nipat (gaya|gya|gayi|diya)|nipta (diya|liya)|khatam)\\b"
 )
-internal fun words(text: String) =word.findAll(text.lowercase()).map { it.value }.joinToString(" ")
+private const val ACCENTED = "àáâãäåçèéêëìíîïñòóôõöùúûüýÿ"
+private const val PLAIN = "aaaaaaceeeeiiiinooooouuuuyy"
+/** Lowercase words without accents: people type "cafe" for a tracker called "Café hours". */
+internal fun words(text: String) = word.findAll(text.lowercase().map { c -> ACCENTED.indexOf(c).let { if (it < 0) c else PLAIN[it] } }
+    .joinToString("")).map { it.value }.joinToString(" ")
 internal fun named(request: String, name: String): Boolean {
     val key = words(name)
     return key.isNotBlank() && " ${words(request)} ".contains(" $key ")
@@ -464,6 +470,39 @@ internal class AssistantContext(
             }
         }
     }
+    /** Totals for the period named, or today. A tracker with Health data in the period gives none: those entries are
+     * never shown to the model, and a total without them would be wrong. */
+    fun trackerTotals(): JsonArray? {
+        if (!totalsAsked) return null
+        val period = requestedPeriod(query, env.today(), firstWeekday, past = true) ?: Period(env.today(), env.today(), true)
+        val days = period.from.toString()..period.to.toString()
+        fun number(n: Double) = JsonPrimitive(kotlin.math.round(n * 100).let { if (it % 100 == 0.0) (it / 100).toLong() else it / 100 })
+        return buildJsonArray {
+            for (t in trackers.values.filter { it.deletedAt == null }.take(3)) {
+                val all = state.trackEntries.values.filter { it.trackerId == t.id && it.deletedAt == null && it.day in days }
+                if (all.any { it.source == "health" }) continue
+                // "On food" counts only the entries with that option.
+                val option = t.fields.filter { !it.hidden }.flatMap { f -> f.options.map { f.id to it } }.filter { named(query, it.second.name) }.singleOrNull()
+                val rows = if (option == null) all else all.filter { e -> e.values.any { it.fieldId == option.first && option.second.id in it.choices } }
+                addJsonObject {
+                    put("trackerId", t.id); put("from", period.from.toString()); put("to", period.to.toString())
+                    option?.let { put("only", it.second.name) }
+                    put("entries", rows.size); put("daysLogged", rows.map { it.day }.distinct().size)
+                    for (f in t.fields.filter { !it.hidden && it.type in summed && it.unit !in setOf("kg", "lb") }) {
+                        val values = rows.mapNotNull { it.value(f.id)?.toDoubleOrNull() }
+                        if (values.isEmpty()) continue
+                        val sum = values.sum()
+                        put(f.name, buildJsonObject {
+                            put("total", number(sum))
+                            if (f.unit.isNotEmpty()) put("unit", f.unit)
+                            // No unit arithmetic for the model: 135 min is given as 2 h 15 min too.
+                            if (f.unit == "min" && sum >= 60) put("said", "${sum.toInt() / 60} h" + (sum.toInt() % 60).let { if (it > 0) " $it min" else "" })
+                        })
+                    }
+                }
+            }
+        }.takeIf { it.isNotEmpty() }
+    }
     // Priority order beats date order: in "what's overdue and what should I do first", the ranked list leads.
     // "Did I finish that on time", "maine kitni baar postpone kiya", "what did I keep pushing last week": a question
     // about what happened. Tasks that moved, finished or were made in the named period come in (6 at most), most
@@ -568,7 +607,15 @@ internal class AssistantContext(
         correcting && followed.isEmpty() -> trackersIn(words(turns.last().request))
         else -> emptyList()
     }
-    val trackers = (trackersIn(besideTasks) + publicTrackers.filter { it.starterKind in spoken && !it.archived } + followedTrackers)
+    // "How much did I spend on food this week", "kitna paani piya aaj": the app adds up the entries, so the answer is
+    // read, not worked out from the few entries shown. The question may name an option ("food") or a field ("steps").
+    private val totalsAsked = wholeLists.isEmpty() && exact.isEmpty() &&
+        Regex("""\b(how much|how many|how long|total|sum|average|avg|kitna|kitne|kitni|kul)\b""").containsMatchIn(query)
+    private val spending = Regex("""\b(spen[dt]\w*|kharch\w*|cost me)\b""").containsMatchIn(query)
+    private val totalled = if (!totalsAsked) emptyList() else publicTrackers.filter { t -> !t.archived && (
+        t.fields.any { f -> !f.hidden && (f.name.length > 3 && f.type in summed && named(query, f.name) || f.options.any { named(query, it.name) }) } ||
+            spending && Regex("""\b(cost|costs|spend|spends|spending|expenses?|money|budget|kharch\w*)\b""").containsMatchIn(words(t.name))) }
+    val trackers = (trackersIn(besideTasks) + publicTrackers.filter { it.starterKind in spoken && !it.archived } + followedTrackers + totalled)
         .distinctBy { it.id }.take(MAX_MATCHES).associateBy { it.id }
     val templates = ranked(state.templates.values.filter {
         it.privateListId == null && it.tasks.all { t -> visible(t.listId) } && privacy.permits(listOf("template:${it.id}"))
