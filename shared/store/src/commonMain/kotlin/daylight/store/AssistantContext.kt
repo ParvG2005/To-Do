@@ -5,7 +5,7 @@ import kotlinx.datetime.*
 import kotlinx.serialization.json.*
 
 private const val MAX_MATCHES = 12
-private const val DUE_SHOWN = 10
+internal const val DUE_SHOWN = 10
 /** Field types whose values add up. */
 private val summed = setOf("number", "count", "duration", "derived")
 private val word = Regex("[\\p{L}\\p{N}]+")

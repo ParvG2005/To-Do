@@ -329,6 +329,32 @@ class AssistantFollowUpTest {
         }
     }
 
+    @Test fun dueAndOverdueShareTheRoomOfOneListInTheTightestPrompt() {
+        fun fitted(open: Int, late: Int, level: Int): List<Int> {
+            fun group(n: Int) = buildJsonObject {
+                put("count", 30)
+                putJsonArray("tasks") { repeat(n) { add("Errand $it · 2026-12-16") } }
+            }
+            val input = buildJsonObject {
+                putJsonObject("context") { putJsonArray("tasks") {} }
+                putJsonObject("observations") { putJsonObject("due") {
+                    put("from", "2026-12-15"); put("to", "2026-12-21"); put("open", group(open)); put("overdue", group(late))
+                } }
+            }
+            val due = Json.parseToJsonElement(AssistantFit.fit(input.toString(), "what's due this week and overdue", level))
+                .jsonObject.getValue("observations").jsonObject.getValue("due").jsonObject
+            assertEquals("2026-12-21", due.text("to"))
+            return listOf("open", "overdue").map {
+                assertEquals("30", due.getValue(it).jsonObject.text("count"))
+                due.getValue(it).jsonObject.getValue("tasks").jsonArray.size
+            }
+        }
+        assertEquals(listOf(10, 10), fitted(10, 10, 2))
+        assertEquals(listOf(5, 5), fitted(10, 10, 3))
+        assertEquals(listOf(2, 8), fitted(2, 10, 3))
+        assertEquals(listOf(0, 10), fitted(0, 10, 3))
+    }
+
     @Test fun trackerTotalsAreAddedUpByTheApp() = scenario { // Tuesday 15 December 2026, 10:00
         fun at(day: Int, hour: Int = 9) = Deadline("2026-12-" + "$day".padStart(2, '0'), "$hour:00".padStart(5, '0'), "Asia/Kolkata").resolved(kotlinx.datetime.TimeZone.of("Asia/Kolkata")).epochMillis
         run(SaveTracker(Tracker(name = "Café shifts", fields = listOf(TrackField("m", "Minutes", "duration", unit = "min")))))
