@@ -400,12 +400,15 @@ class AssistantFollowUpTest {
     }
 
     @Test fun addingToAProposalKeepsBothInView() = scenario {
-        val (machine, _) = listOf("Take card machine home", "Bring passbook").map { run(CreateTask(it)) }
+        val (machine, passbook) = listOf("Take card machine home", "Bring passbook").map { run(CreateTask(it)) }
         run(SaveTracker(starters.single { it.starterKind == "water" }))
         val water = snapshot().tracking!!.trackers.single().id
         val request = "take card machine home is done"
         preview(request, propose("completeTasks", """{"done":true,"ids":["${shortId(request, machine)}"]}"""))
         assertEquals(setOf("Take card machine home", "Bring passbook"), titles("and bring passbook too").toSet())
+        val more = "and bring passbook too"
+        val both = preview(more, propose("completeTasks", """{"done":true,"ids":["${shortId(more, machine)}","${shortId(more, passbook)}"]}"""))
+        assertEquals("propose", outcome(both), both)
         val log = "log 3 glasses of water"
         val card = preview(log, propose("logEntry", """{"trackerId":"${shortId(log, water)}","values":[{"fieldId":"amount","value":"3"}]}"""))
         assertEquals("propose", outcome(card), card)
@@ -413,5 +416,24 @@ class AssistantFollowUpTest {
         assertEquals("true", confirm(card))
         assertEquals(listOf("Water"), trackers("aur 2 aur"))
         assertEquals(listOf("Water"), trackers("2 more"))
+    }
+
+    @Test fun aPickCanBeSaidInAnyWay() = scenario {
+        val list = run(CreateList("Dealer rounds"))
+        val early = run(CreateTask("Send revised rates", listId = list, deadline = Deadline("2026-12-14")))
+        val later = run(CreateTask("Send revised rates", listId = list, deadline = Deadline("2026-12-19")))
+        fun ask() = preview("tick send revised rates", clarify("Which one?"))
+        fun pick(reply: String, vararg ids: String) =
+            preview(reply, propose("completeTasks", """{"done":true,"ids":[${ids.joinToString { "\"${shortId(reply, it)}\"" }}]}"""))
+        // One guess out of two is still turned down before the user has said which.
+        assertEquals("clarify", outcome(pick("tick send revised rates", early)))
+        store.assistantForget()
+        ask(); assertEquals("clarify", outcome(pick("yes", early)))
+        store.assistantForget()
+        ask(); assertEquals("propose", outcome(pick("the overdue one", early)))
+        store.assistantForget()
+        ask(); assertEquals("propose", outcome(pick("both", early, later)))
+        store.assistantForget()
+        ask(); assertEquals("propose", outcome(pick("dealer rounds, the later one", later)))
     }
 }

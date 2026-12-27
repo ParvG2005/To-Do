@@ -168,7 +168,11 @@ internal fun AssistantContext.checkTarget(
             // The latest words win: "no, the Travel one" overrides a list named earlier.
             fun names(text: String, t: Task) = lists[t.listId]?.let { named(text, it.name) } ?: named(text, "Inbox")
             val latest = said.lastOrNull { text -> matches.any { names(text, it) } }
-            require(latest != null && names(latest, t) && matches.count { it.listId == t.listId } == 1)
+            val alone = matches.count { it.listId == t.listId } == 1
+            // Asked "which one?", people also say "both", "the overdue one" or "the second": the list is only one way to
+            // tell them apart. The card shows which task was picked. A bare "yes" picks nothing.
+            val picked = said.size > 1 && !Regex("""^(yes|yeah|yep|ok|okay|sure|haan|ha|ji|theek hai)$""").matches(words(said.last()))
+            require(if (latest == null) picked else names(latest, t) && (alone || picked))
         }
     }
     fun list(id: String?) { if (id != null) require(id in lists || id in created && id in working.lists) }

@@ -105,7 +105,7 @@ internal class AssistantContext(
     private val correcting = !answering && !fresh && (pointing || amending) && exact.isEmpty() && turns.lastOrNull()?.outcome == "propose"
     private val last = turns.lastOrNull()
     // "And bring passbook too" adds to the proposal on screen, so what that proposal is about has to stay in view.
-    private val adding = !answering && last?.status == "proposed" && query.split(" ").size <= 12 &&
+    private val adding = !answering && last?.outcome == "propose" && last.status != "applied" && query.split(" ").size <= 12 &&
         Regex("^(and|also|aur|plus|oh and)\\b|\\b(too|also|as well|bhi)$").containsMatchIn(query)
     // "Tick the first two", "move those to monday" after a list of tasks.
     private val picking = !answering && !fresh && exact.isEmpty() && last?.outcome == "answer" && (pointing ||

@@ -44,7 +44,9 @@ internal object AssistantFit {
         // An open question named its tasks in the request or in the question itself.
         val open = conversation.takeLastWhile { it.text("outcome") == "clarify" }
         val followed = (conversation.lastOrNull()?.get("changes")?.jsonArray.orEmpty().map { it.jsonPrimitive.content } +
-            open.flatMap { listOf(it.text("request"), it.text("message")) }).joinToString(" . ")
+            open.flatMap { listOf(it.text("request"), it.text("message")) } +
+            // "Tick the first two" picks from the tasks the last answer named.
+            conversation.takeLast(1).filter { it.text("outcome") == "answer" }.map { it.text("message") }).joinToString(" . ")
         val strong = tasks.filter { named(request, it.text("title")) || named(followed, it.text("title")) }
             .mapTo(mutableSetOf()) { it.text("id") }
         // Every task of a list the request covers whole stays: too many to fit means no prompt, not a partial list.
