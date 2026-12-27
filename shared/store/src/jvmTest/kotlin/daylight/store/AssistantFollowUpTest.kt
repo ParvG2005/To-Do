@@ -353,4 +353,27 @@ class AssistantFollowUpTest {
         assertEquals("0", totals("how much did I spend on travel today").single().text("entries"))
         assertEquals(emptyList(), totals("log 30 min cafe shifts"))
     }
+
+    @Test fun aLogFindsItsTrackerByWhatHappened() = scenario {
+        for (kind in listOf("sleep", "water", "fitness", "reading", "meditation"))
+            run(SaveTracker(starters.single { it.starterKind == kind }))
+        run(SaveTracker(starters.single { it.starterKind == "food" }.copy(name = "Meals")))
+        run(SaveTracker(starters.single { it.starterKind == "spending" }.copy(name = "Living costs")))
+        run(SaveTracker(Tracker(name = "Prep", fields = listOf(TrackField("m", "Minutes", "duration", unit = "min"),
+            TrackField("t", "Topic", "single", options = listOf(TrackOption("a", "Aptitude"), TrackOption("o", "Other")))))))
+        fun found(request: String) = Json.parseToJsonElement(store.assistantContext(request)).jsonObject.getValue("context")
+            .jsonObject["trackers"]?.jsonArray.orEmpty().map { it.jsonObject.text("name") }.toSet()
+        assertEquals(setOf("Living costs"), found("spent 240 on food"))
+        assertEquals(setOf("Living costs"), found("kharcha 120 khana"))
+        assertEquals(setOf("Living costs", "Water"), found("log 3 glasses of water and spent €12.50 on auto"))
+        assertEquals(setOf("Prep"), found("did 45 min of aptitude"))
+        assertEquals(setOf("Meals"), found("had idli for breakfast"))
+        assertEquals(setOf("Fitness"), found("ran 5km in 30 min"))
+        assertEquals(setOf("Reading"), found("padhe 20 pages"))
+        // These are about tasks, not logs.
+        assertEquals(emptySet(), found("paid the rent, tick it off"))
+        assertEquals(emptySet(), found("block 45 min for aptitude tomorrow"))
+        assertEquals(emptySet(), found("lunch with Priya on friday"))
+        assertEquals(emptySet(), found("i had to push the other one"))
+    }
 }

@@ -596,15 +596,32 @@ internal class AssistantContext(
         .fold(" $query ") { text, name -> text.replace(" ${words(name)} ", " ") }.trim()
     private val publicTrackers = state.trackers.values.filter { !it.isPrivate && (it.deletedAt == null || restoring) }
     private fun trackersIn(text: String) = ranked(publicTrackers, text, normalizedWords(text).toSet()) { it.name }
-    // People log what happened, not the tracker's name: "slept at 2, up at 9", "do glass paani pi liya".
+    // People log what happened, not the tracker's name: "slept at 2, up at 9", "do glass paani pi liya",
+    // "spent 240 on food", "ran 5 km". An amount is needed for money, so "paid the rent" stays about the task.
     private val spoken = mapOf(
         "sleep" to Regex("""\b(slept|woke|soya|soyi|neend)\b"""),
         "water" to Regex("""\b(paani|pani)\b"""),
-    ).filterValues { it.containsMatchIn(besideTasks) }.keys
+        "spending" to Regex("""^(?=.*\d).*\b(spent|spend|paid|kharch\w*|cost me)\b"""),
+        "food" to Regex("""\b(ate|khaya|khayi)\b|\b(had|log\w*)\b.*\b(breakfast|lunch|dinner|snacks?|nashta|meal)\b"""),
+        "fitness" to Regex("""\b(ran|walked|jogged|cycled|swam|worked out|walk kiy?a)\b"""),
+        "reading" to Regex("""\b(read|padh\w*)\b.*\bpages?\b|\bpages?\b.*\b(read|padh\w*)\b"""),
+        "meditation" to Regex("""\bmeditated\b"""),
+    )
+    private val moneyName = Regex("""\b(cost|costs|spend|spends|spending|expenses?|money|budget|kharch\w*)\b""")
+    private val logging = Regex("""\blog(ged)?\b|\b(did|done|kiya|ki|studied|practi[cs]ed|padha|padhi)\b""")
+    private val amount = Regex("""\b\d+ ?(min|mins|minutes?|h|hr|hrs|hours?|ghant[ae])\b""")
+    /** Trackers a log is about: by name, by what happened, or by one of its options ("log 45 min of vocab"). */
+    private fun logged(text: String): List<Tracker> {
+        val kinds = spoken.filterValues { it.containsMatchIn(text) }.keys
+        val byOption = logging.containsMatchIn(text) && (amount.containsMatchIn(text) || Regex("""\blog(ged)?\b""").containsMatchIn(text))
+        return trackersIn(text) + publicTrackers.filter { t -> !t.archived && (t.starterKind in kinds ||
+            "spending" in kinds && moneyName.containsMatchIn(words(t.name)) ||
+            byOption && t.fields.any { f -> !f.hidden && f.options.any { it.name.length > 2 && it.name != "Other" && named(text, it.name) } }) }
+    }
     private val followedTrackers = when {
-        answering -> open.flatMap { trackersIn(words(it.request)) }
+        answering -> open.flatMap { logged(words(it.request)) }
         // Only a proposed log can be corrected to another amount; other proposals changed tasks.
-        correcting && followed.isEmpty() -> trackersIn(words(turns.last().request))
+        correcting && followed.isEmpty() -> logged(words(turns.last().request))
         else -> emptyList()
     }
     // "How much did I spend on food this week", "kitna paani piya aaj": the app adds up the entries, so the answer is
@@ -614,8 +631,8 @@ internal class AssistantContext(
     private val spending = Regex("""\b(spen[dt]\w*|kharch\w*|cost me)\b""").containsMatchIn(query)
     private val totalled = if (!totalsAsked) emptyList() else publicTrackers.filter { t -> !t.archived && (
         t.fields.any { f -> !f.hidden && (f.name.length > 3 && f.type in summed && named(query, f.name) || f.options.any { named(query, it.name) }) } ||
-            spending && Regex("""\b(cost|costs|spend|spends|spending|expenses?|money|budget|kharch\w*)\b""").containsMatchIn(words(t.name))) }
-    val trackers = (trackersIn(besideTasks) + publicTrackers.filter { it.starterKind in spoken && !it.archived } + followedTrackers + totalled)
+            spending && moneyName.containsMatchIn(words(t.name))) }
+    val trackers = (logged(besideTasks) + followedTrackers + totalled)
         .distinctBy { it.id }.take(MAX_MATCHES).associateBy { it.id }
     val templates = ranked(state.templates.values.filter {
         it.privateListId == null && it.tasks.all { t -> visible(t.listId) } && privacy.permits(listOf("template:${it.id}"))
