@@ -100,6 +100,13 @@ internal class AssistantContext(
      * captions", "the Braid Studio one" is still a delete, and an "except X" in the first still holds. */
     val said: List<String> = if (answering) open.map { it.request } + request else listOf(request)
     private val saidWords = words(said.joinToString(" . "))
+    // "Move everything in Groceries except Milk": every task of the list, however many, so none is left out unseen.
+    private val wholeLists = if (!AssistantWholeList.asked(said)) emptyList() else
+        publicLists.filter { l -> l.deletedAt == null && said.any { named(it, l.name) } }
+    private val whole: List<Task> = if (wholeLists.isEmpty()) emptyList() else {
+        val finished = AssistantWholeList.finished(said)
+        pool.filter { t -> t.deletedAt == null && t.done == finished && wholeLists.any { it.id == t.listId } }.sortedBy { it.order }
+    }
     // A request can identify one side of a dependency, or a series by
     // frequency alone. Include public alternatives so the model can ask which.
     private val alternatives = when {
@@ -230,9 +237,11 @@ internal class AssistantContext(
     // numbers instead of counting history. Weeks start on the user's first weekday (Monday by default, as in
     // tracker goals); this week runs up to now. A repeating task's
     // occurrence counts once its day has passed or it is done, so today's open shift is not yet "missed".
-    private val reviewing = Regex("""\b(review|summary|summari[sz]e|recap|progress|how (am|was|did|is|has|have) (i|my)|this week|last week|my week|kaisa|kaisi|kitna|kitne|stats|patterns?|habits?|consisten\w*|productive|keep (pushing|delaying|missing|skipping|postponing))\b""")
+    private val reviewWords = Regex("""\b(review|summary|summari[sz]e|recap|progress|how (am|was|did|is|has|have) (i|my)|this week|last week|my week|kaisa|kaisi|kitna|kitne|stats|patterns?|habits?|consisten\w*|productive|keep (pushing|delaying|missing|skipping|postponing))\b""")
+    // Moving a whole list "this week" asks for no counts or history.
+    private val reviewing = wholeLists.isEmpty() && reviewWords.containsMatchIn(query)
     fun review(): JsonObject? {
-        if (!reviewing.containsMatchIn(query)) return null
+        if (!reviewing) return null
         val zone = env.zone()
         val today = env.today()
         val now = env.now()
@@ -341,11 +350,12 @@ internal class AssistantContext(
     // Tracker history comes from the same goal math as the tracker screen, so "what's my streak" or "which
     // days did I miss gym" is read, not counted from a handful of entries. Days run back two weeks;
     // met and missed exist only under a daily goal. Health-app entries stay out, as they do from entries.
-    private val historyAsked = Regex("""\b(streak|missed|miss|skip\w*|history|logged|goal|met|break|broke|kitne din|kitni baar|kab kab|chhoot\w*|chhut\w*|how many (days|times)|which days|how long have i|kept (it|this|that)? ?up|keep(ing)? (it|this|that) up|best stretch|longest (run|stretch|streak)|how often|fall(en)? off|fell off|falling off|consisten\w*|regular\w*|kitne din se|pehle se better|better than before|on track|slipping)\b""")
+    private val historyWords = Regex("""\b(streak|missed|miss|skip\w*|history|logged|goal|met|break|broke|kitne din|kitni baar|kab kab|chhoot\w*|chhut\w*|how many (days|times)|which days|how long have i|kept (it|this|that)? ?up|keep(ing)? (it|this|that) up|best stretch|longest (run|stretch|streak)|how often|fall(en)? off|fell off|falling off|consisten\w*|regular\w*|kitne din se|pehle se better|better than before|on track|slipping)\b""")
+    private val historyAsked = wholeLists.isEmpty() && historyWords.containsMatchIn(query)
     private val longRange = Regex("""\b(january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec|last month|this month|months?|this year|last year|since|ago|back to|before|pehle|mahine?)\b""")
         .containsMatchIn(query)
     fun trackerHistory(): JsonArray? {
-        if (trackers.isEmpty() || !(historyAsked.containsMatchIn(query) || reviewing.containsMatchIn(query))) return null
+        if (trackers.isEmpty() || !(historyAsked || reviewing)) return null
         val today = env.today()
         val firstWeekday = state.preferences.firstWeekday.takeIf { it > 0 } ?: env.systemFirstWeekday()
         val logs = state.trackEntries.values.filter { it.source != "health" }
@@ -403,7 +413,7 @@ internal class AssistantContext(
     private val lookAhead = Regex("""\b(due|left|bacha|baaki|upcoming|coming up|next|overdue|aane wala)\b""")
     private val pastMarker = Regex("""\b(did|was|were|had|have i|kiya|kiye|hua|hue|tha|thi|the|last|pichle|pichhle|yesterday|ago|so far|ab tak|\w+ed)\b""")
     private val historyIntent by lazy {
-        (asking && taskHistoryWords.containsMatchIn(query) || reviewing.containsMatchIn(query)) &&
+        wholeLists.isEmpty() && (asking && taskHistoryWords.containsMatchIn(query) || reviewing) &&
             (!lookAhead.containsMatchIn(query) || pastMarker.containsMatchIn(query))
     }
     private val moveDetail by lazy {
@@ -412,7 +422,7 @@ internal class AssistantContext(
     private val comparing by lazy { Regex("""\b(more|less|better|worse|than|compared?|vs|versus|improv\w*|pehle se)\b""").containsMatchIn(query) }
     private val firstWeekday by lazy { state.preferences.firstWeekday.takeIf { it > 0 } ?: env.systemFirstWeekday() }
     val period: Period? by lazy {
-        if (!historyIntent && !historyAsked.containsMatchIn(query) && !occurrenceRequested) null
+        if (!historyIntent && !historyAsked && !occurrenceRequested) null
         else requestedPeriod(query, env.today(), firstWeekday, past = historyIntent)
     }
     private val oneOffPublic by lazy { pool.filter { it.deletedAt == null && it.repeatRule == null } }
@@ -450,7 +460,7 @@ internal class AssistantContext(
     /** What happened to the named repeating tasks' occurrences in the named period ("how many classes did I skip"). */
     fun occurrenceSummary(): JsonArray? {
         val p = period ?: return null
-        if (!historyIntent && !occurrenceRequested && !historyAsked.containsMatchIn(query)) return null
+        if (wholeLists.isNotEmpty() || !historyIntent && !occurrenceRequested && !historyAsked) return null
         val today = env.today()
         // Only series the request names or matches; a loose word match is not a question about its history.
         val series = (exact + direct).distinctBy { it.id }.filter { it.repeatRule != null && it.deletedAt == null }.take(3)
@@ -467,22 +477,24 @@ internal class AssistantContext(
     // The few words of a reply match other tasks only by accident ("one" in "One frame every station").
     private val brief = followed.isNotEmpty() && (pointing || query.split(" ").size <= 4)
     private val loose = if (workloadAsked || brief) exact else direct
-    private val nearby = if (brief) emptyList() else related
+    private val nearby = if (brief) emptyList() else related.filter { t -> wholeLists.none { it.id == t.listId } }
     // Tasks the last proposals created or changed, so "make that one high priority" can find them.
     private val recent = turns.flatMap { it.taskIds }.distinct().mapNotNull { id -> pool.firstOrNull { it.id == id && it.deletedAt == null } }
         .takeLast(AssistantTurn.CHANGES)
     private val kept = (exact + recent + followed + chain + exactItems + workloadTasks + focus + historyTasks + dated + alternatives + loose + nearby).distinctBy { it.id }
-        .take(MAX_MATCHES).mapTo(hashSetOf()) { it.id }
-    private val selected = (exact + recent + followed + chain + workloadTasks + focus + historyTasks + dated + alternatives + loose + nearby + exactItems).distinctBy { it.id }
+        .take(MAX_MATCHES).mapTo(hashSetOf()) { it.id }.apply { whole.mapTo(this) { it.id } }
+    private val selected = (exact + recent + followed + chain + workloadTasks + focus + historyTasks + dated + alternatives + loose + nearby + exactItems + whole).distinctBy { it.id }
         .filter { it.id in kept }
     val tasks = selected.associateBy { it.id }
-    val lists = (namedLists + publicLists.filter { l -> selected.any { it.listId == l.id } } + listOrder)
+    val lists = (namedLists + wholeLists + publicLists.filter { l -> selected.any { it.listId == l.id } } + listOrder)
         .distinctBy { it.id }.take(MAX_MATCHES * 2).associateBy { it.id }
     private val privacy = AssistantPrivacy(state)
     // Trackers match only the words outside exactly named task titles. "Complete Water the plants" names a
     // task; its first word must not also pull in a tracker called Water with its recent entries, which can
     // fill the prompt on their own. "Log 2 glasses of water" and "... and log water" still match.
-    private val besideTasks = exact.fold(" $query ") { text, t -> text.replace(" ${words(t.title)} ", " ") }.trim()
+    // A list named as the target ("everything in Deutsch B1") is not the tracker Deutsch either.
+    private val besideTasks = (exact.map { it.title } + wholeLists.map { it.name })
+        .fold(" $query ") { text, name -> text.replace(" ${words(name)} ", " ") }.trim()
     private val publicTrackers = state.trackers.values.filter { !it.isPrivate && (it.deletedAt == null || restoring) }
     private fun trackersIn(text: String) = ranked(publicTrackers, text, normalizedWords(text).toSet()) { it.name }
     // People log what happened, not the tracker's name: "slept at 2, up at 9", "do glass paani pi liya".
@@ -519,7 +531,7 @@ internal class AssistantContext(
     }.associateBy { it.id }
     // A history question reads trackerHistory; only an edit to entries ("delete yesterday's log") needs many rows.
     private val entryEdit = Regex("""\b(log|delete|remove|edit|change|fix|undo|restore|entry|entries)\b""").containsMatchIn(query)
-    private val historyOnly by lazy { !entryEdit && (historyAsked.containsMatchIn(query) || reviewing.containsMatchIn(query)) }
+    private val historyOnly by lazy { !entryEdit && (historyAsked || reviewing) }
     val entries = state.trackEntries.values.filter { it.trackerId in trackers && it.source != "health" &&
         (it.deletedAt == null || restoring) }.sortedByDescending { it.at }.take(if (historyOnly) 3 else MAX_MATCHES).associateBy { it.id }
     val excuses = state.excuses.values.filter { it.trackerId in trackers }.take(MAX_MATCHES).associateBy { it.id }
