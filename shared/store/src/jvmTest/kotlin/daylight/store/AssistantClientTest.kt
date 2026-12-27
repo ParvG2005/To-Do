@@ -178,6 +178,8 @@ class AssistantClientTest {
         countValue = 5_000 // never fits the 1,024 window
         val tooBig = client.ask(REQUEST, AssistantTier.FLASH) {}.preview.preview()
         assertEquals(AssistantModel.SMALL.tooLong, tooBig.message)
+        // A whole list that doesn't fit is about the list, not the length of the message.
+        assertTrue("That list has more tasks" in client.ask("Move all of Groceries to Friday").preview.preview().message)
         assertTrue(http.paths.none { it == "/v1/generate" })
 
         // A request over the character limit never reaches the server at all.

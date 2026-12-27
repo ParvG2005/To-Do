@@ -111,7 +111,7 @@ class AssistantClient(private val store: DaylightStore, private val backend: Ass
             if (messages == "[]") {
                 // Nothing was counted: the request was turned away before any prompt existed (too long, refused,
                 // private). The store explains why; no model is involved.
-                return if (counted) clarify(tier.model.tooLong)
+                return if (counted) clarify(store.assistantTooLong(request))
                 else AssistantResult(store.assistantModelPreview(request, "", 5), DEVICE, null)
             }
             val grammar = store.assistantModelGrammar(messages, "gbnf")
@@ -120,7 +120,7 @@ class AssistantClient(private val store: DaylightStore, private val backend: Ass
         } catch (e: AssistantBackendException) {
             when (e.error) {
                 AssistantBackendError.RATE_LIMITED -> clarify(TOO_MANY)
-                AssistantBackendError.LIMIT -> clarify(tier.model.tooLong)
+                AssistantBackendError.LIMIT -> clarify(store.assistantTooLong(request))
                 else -> offline(request)
             }
         } catch (_: Exception) {
