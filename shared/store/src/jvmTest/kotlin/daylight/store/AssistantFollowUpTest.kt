@@ -271,4 +271,61 @@ class AssistantFollowUpTest {
         val card = preview(request, propose("addDependency", """{"from":"${shortId(request, sheets)}","to":"${shortId(request, trip)}"}"""))
         assertEquals("A task can’t wait on its own steps, or a step on its own task.", Json.parseToJsonElement(card).jsonObject.text("message"))
     }
+
+    @Test fun aShortCorrectionSeesTheTaskItIsAbout() = scenario {
+        for (i in 1..14) run(CreateTask("Errand $i"))
+        val gym = run(CreateTask("Renew gym pass"))
+        val first = "move Renew gym pass to Friday"
+        for (reply in listOf("actually saturday", "no, 6pm", "sorry sunday", "saturday 11 am", "nahi saturday", "wait not friday, saturday", "tomorrow", "kal shaam 6 baje", "parso")) {
+            store.assistantForget()
+            preview(first, propose("scheduleTasks", """{"deadline":{"date":"2026-12-18"},"ids":["${shortId(first, gym)}"]}"""))
+            assertEquals(listOf("Renew gym pass"), titles(reply), reply)
+        }
+        // A new request is not a correction, however short.
+        for (reply in listOf("add milk tomorrow", "no more errands please, what's due today", "open settings")) {
+            store.assistantForget()
+            preview(first, propose("scheduleTasks", """{"deadline":{"date":"2026-12-18"},"ids":["${shortId(first, gym)}"]}"""))
+            assertFalse("Renew gym pass" in titles(reply), reply)
+        }
+    }
+
+    @Test fun aLookupSeesWhatIsDueThen() = scenario { // Tuesday 15 December 2026
+        for ((title, day) in listOf("Pay rent" to 15, "Buy milk" to 16, "Fix bike" to 17, "Hike" to 19, "Call mum" to 20, "Gym fees" to 23, "Trek kit" to 27))
+            run(CreateTask(title, deadline = Deadline("2026-12-$day")))
+        assertEquals(listOf("Buy milk"), titles("kal kya due hai"))
+        assertEquals(listOf("Buy milk"), titles("what do I have tomorrow, anything due"))
+        assertEquals(listOf("Fix bike"), titles("parso kya kya karna hai"))
+        assertEquals(listOf("Hike", "Call mum"), titles("anything due this weekend?"))
+        assertEquals(listOf("Trek kit"), titles("what's planned next weekend"))
+        assertEquals(listOf("Gym fees", "Trek kit"), titles("what's due next week"))
+        assertEquals(listOf("Pay rent", "Buy milk", "Fix bike", "Hike", "Call mum"), titles("is hafte kya kya baaki hai"))
+        assertFalse("Buy milk" in titles("kal kya karna tha"))
+        assertEquals(emptyList(), titles("add wash the car this weekend"))
+    }
+
+    @Test fun aLookupCountsWhatIsDueEvenWhenItDoesNotFit() = scenario { // Tuesday 15 December 2026, 10:00
+        val home = run(CreateList("Home"))
+        for (i in 1..12) run(CreateTask("Old errand $i", listId = if (i <= 2) home else null, deadline = Deadline("2026-12-0${1 + i % 9}")))
+        run(CreateTask("Call mum", deadline = Deadline("2026-12-16", "18:30")))
+        run(CreateTask("Pay rent", deadline = Deadline("2026-12-16")))
+        run(SetRepeat(run(CreateTask("Water plants")), RepeatRule("daily", startDate = "2026-12-01")))
+        fun due(request: String, model: AssistantModel) = run {
+            store.assistantModel = model
+            Json.parseToJsonElement(Json.parseToJsonElement(store.assistantModelMessages(request, model.responseTokens) { it.length / 4 })
+                .jsonArray.last().jsonObject.text("content")).jsonObject["observations"]?.jsonObject?.get("due")?.jsonObject
+        }
+        for (model in AssistantModel.entries) {
+            val late = due("what's overdue?", model)!!.getValue("overdue").jsonObject
+            assertEquals("12", late.text("count"))
+            assertEquals(10, late.getValue("tasks").jsonArray.size)
+            val kal = due("kal kya due hai", model)!!.getValue("open").jsonObject
+            assertEquals("3", kal.text("count"))
+            assertEquals(listOf("Call mum · 2026-12-16 18:30", "Pay rent · 2026-12-16", "Water plants · 2026-12-16"),
+                kal.getValue("tasks").jsonArray.map { it.jsonPrimitive.content })
+            assertEquals("1", due("anything due on 17 December", model)!!.getValue("open").jsonObject.text("count")) // Water plants
+            assertEquals("2", due("what's overdue in Home", model)!!.getValue("overdue").jsonObject.text("count"))
+            assertNull(due("when is Pay rent due", model))
+            assertNull(due("add buy milk due tomorrow", model))
+        }
+    }
 }

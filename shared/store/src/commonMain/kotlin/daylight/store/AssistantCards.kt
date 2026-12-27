@@ -24,23 +24,27 @@ internal fun State.stillOpen(ids: List<String>): String {
     return "Complete anyway? Still open: " + (names + listOfNotNull(more)).joinToString(", ")
 }
 
+private fun State.saidClock(value: String): String {
+    if (preferences.timeFormat == "24") return value
+    val hour = value.take(2).toInt()
+    val minutes = if (value.takeLast(2) == "00") "" else ":" + value.takeLast(2)
+    return "${(hour + 11) % 12 + 1}$minutes ${if (hour >= 12) "PM" else "AM"}"
+}
+/** "Fri 18 Dec, 6 PM", in the user's clock format; the zone only when it isn't theirs. */
+internal fun State.said(d: Deadline, env: Environment, beforeTime: String = ", "): String {
+    val day = LocalDate.parse(d.date)
+    val weekday = day.dayOfWeek.name.take(3).lowercase().replaceFirstChar { it.uppercase() }
+    val month = day.month.name.take(3).lowercase().replaceFirstChar { it.uppercase() }
+    val zone = d.zone?.takeIf { it != env.zone().id }?.let { " $it" }.orEmpty()
+    return "$weekday ${day.dayOfMonth} $month" + (d.time?.let { beforeTime + saidClock(it) + zone } ?: "")
+}
+
 internal fun State.assistantCard(command: Command, env: Environment): AssistantCard {
     fun label(id: String) = tasks[id]?.title ?: lists[id]?.name ?: trackers[id]?.name
         ?: templates[id]?.name ?: ranges[id]?.name ?: memory[id]?.value?.name ?: presets[id]?.name
         ?: trackEntries[id]?.let { trackers[it.trackerId]?.name } ?: "Item"
-    fun clock(value: String): String {
-        if (preferences.timeFormat == "24") return value
-        val hour = value.take(2).toInt()
-        val minutes = if (value.takeLast(2) == "00") "" else ":" + value.takeLast(2)
-        return "${(hour + 11) % 12 + 1}$minutes ${if (hour >= 12) "PM" else "AM"}"
-    }
-    fun date(d: Deadline): String {
-        val day = LocalDate.parse(d.date)
-        val weekday = day.dayOfWeek.name.take(3).lowercase().replaceFirstChar { it.uppercase() }
-        val month = day.month.name.take(3).lowercase().replaceFirstChar { it.uppercase() }
-        val zone = d.zone?.takeIf { it != env.zone().id }?.let { " $it" }.orEmpty()
-        return "$weekday ${day.dayOfMonth} $month" + (d.time?.let { ", " + clock(it) + zone } ?: "")
-    }
+    fun clock(value: String) = saidClock(value)
+    fun date(d: Deadline) = said(d, env)
     fun reminder(a: Alert): String {
         a.epochMillis?.let {
             val zone = a.zone?.let { name -> TimeZone.of(name) } ?: env.zone()
