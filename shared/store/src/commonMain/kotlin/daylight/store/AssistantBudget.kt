@@ -16,7 +16,8 @@ internal object AssistantBudget {
     private fun JsonObject.text(key: String) = get(key)?.jsonPrimitive?.contentOrNull.orEmpty()
     private fun JsonObject.rows(key: String) = get(key)?.jsonArray?.map { it.jsonObject }.orEmpty()
 
-    fun compact(raw: String): String {
+    /** [alongside] are ids the request is about without naming them exactly; they are kept too. */
+    fun compact(raw: String, alongside: Set<String> = emptySet()): String {
         if (raw.length <= SMALL_CONTEXT) return raw
         val root = Json.parseToJsonElement(raw).jsonObject
         val context = root["context"]?.jsonObject ?: return raw
@@ -47,6 +48,7 @@ internal object AssistantBudget {
         val ids = matches.mapTo(mutableSetOf()) { it.text("id") }
         // "Everything in Groceries except Milk" names only the task to leave alone; the rest of the list is the target.
         ids += AssistantWholeList.ids(root)
+        tasks.mapTo(mutableSetOf()) { it.text("id") }.filterTo(ids) { it in alongside }
         if (Regex("""\b(blockers?|prerequisites?|dependenc(?:y|ies)|depends on)\b""").containsMatchIn(query)) {
             val targets = ids.toSet()
             for (link in context.rows("dependencies")) {
@@ -94,7 +96,7 @@ internal object AssistantBudget {
             for (key in listOf("memory", "templates", "ranges")) {
                 emit(key, context.rows(key).filter(::mentioned))
             }
-            val trackers = context.rows("trackers").filter(::mentioned)
+            val trackers = context.rows("trackers").filter { mentioned(it) || it.text("id") in alongside }
             emit("trackers", trackers)
             if (trackers.isNotEmpty()) {
                 val trackerIds = trackers.map { it.text("id") }.toSet()

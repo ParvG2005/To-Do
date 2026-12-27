@@ -436,4 +436,19 @@ class AssistantFollowUpTest {
         store.assistantForget()
         ask(); assertEquals("propose", outcome(pick("dealer rounds, the later one", later)))
     }
+
+    @Test fun trimmingKeepsWhatIsMeantAlongsideTheNamedTask() = scenario {
+        // Enough similar tasks to make the prompt long, so trimming to the named task takes effect.
+        for (i in 1..14) run(CreateTask("Bring sample box $i for the card counter", notes = "Ask Ravi about sample $i"))
+        val (machine, passbook) = listOf("Take card machine home", "Bring passbook").map { run(CreateTask(it)) }
+        run(SaveTracker(starters.single { it.starterKind == "fitness" }))
+        assertEquals(listOf("Bring passbook"), titles("bring passbook is done"))
+        assertEquals(listOf(snapshot().tracking!!.trackers.single().name), trackers("bring passbook is done, and I ran 5 km"))
+        val request = "take card machine home is done"
+        preview(request, propose("completeTasks", """{"done":true,"ids":["${shortId(request, machine)}"]}"""))
+        val more = "and bring passbook too"
+        assertEquals(setOf("Take card machine home", "Bring passbook"), titles(more).toSet())
+        val both = preview(more, propose("completeTasks", """{"done":true,"ids":["${shortId(more, machine)}","${shortId(more, passbook)}"]}"""))
+        assertEquals("propose", outcome(both), both)
+    }
 }

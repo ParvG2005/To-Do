@@ -653,6 +653,10 @@ internal class AssistantContext(
             spending && moneyName.containsMatchIn(words(t.name))) }
     val trackers = (logged(besideTasks) + followedTrackers + totalled)
         .distinctBy { it.id }.take(MAX_MATCHES).associateBy { it.id }
+    /** What the request is about besides the tasks it names exactly: the proposal or answer it follows, and trackers
+     * for a log said alongside ("bring passbook is done, and I ran 5 km"). Trimming keeps these. */
+    val alongside: Set<String> = (followed.map { it.id } + followedTrackers.map { it.id } +
+        (if (logging.containsMatchIn(besideTasks) || spoken.values.any { it.containsMatchIn(besideTasks) }) trackers.keys else emptySet())).toSet()
     val templates = ranked(state.templates.values.filter {
         it.privateListId == null && it.tasks.all { t -> visible(t.listId) } && privacy.permits(listOf("template:${it.id}"))
     }) { it.name }.associateBy { it.id }

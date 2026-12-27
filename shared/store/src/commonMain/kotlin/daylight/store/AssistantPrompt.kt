@@ -78,7 +78,7 @@ private fun Preferences.publicSettings(query: String) = buildJsonObject {
 /** Enrich only the already-authorized, retained candidates. Never serialize the
  * State, a history entry, an entire preference record, or a tracker wholesale. */
 internal fun AssistantContext.project(raw: String): String {
-    val root = codec.parseToJsonElement(AssistantBudget.compact(raw)).jsonObject
+    val root = codec.parseToJsonElement(AssistantBudget.compact(raw, alongside)).jsonObject
     val context = root.getValue("context").jsonObject.toMutableMap()
     if ("scope" in context) return root.ordered().toString()
     val observations = root["observations"]?.jsonObject.orEmpty().toMutableMap()
