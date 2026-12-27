@@ -271,4 +271,21 @@ class AssistantFollowUpTest {
         val card = preview(request, propose("addDependency", """{"from":"${shortId(request, sheets)}","to":"${shortId(request, trip)}"}"""))
         assertEquals("A task can’t wait on its own steps, or a step on its own task.", Json.parseToJsonElement(card).jsonObject.text("message"))
     }
+
+    @Test fun aShortCorrectionSeesTheTaskItIsAbout() = scenario {
+        for (i in 1..14) run(CreateTask("Errand $i"))
+        val gym = run(CreateTask("Renew gym pass"))
+        val first = "move Renew gym pass to Friday"
+        for (reply in listOf("actually saturday", "no, 6pm", "sorry sunday", "saturday 11 am", "nahi saturday", "wait not friday, saturday", "tomorrow")) {
+            store.assistantForget()
+            preview(first, propose("scheduleTasks", """{"deadline":{"date":"2026-12-18"},"ids":["${shortId(first, gym)}"]}"""))
+            assertEquals(listOf("Renew gym pass"), titles(reply), reply)
+        }
+        // A new request is not a correction, however short.
+        for (reply in listOf("add milk tomorrow", "no more errands please, what's due today", "open settings")) {
+            store.assistantForget()
+            preview(first, propose("scheduleTasks", """{"deadline":{"date":"2026-12-18"},"ids":["${shortId(first, gym)}"]}"""))
+            assertFalse("Renew gym pass" in titles(reply), reply)
+        }
+    }
 }

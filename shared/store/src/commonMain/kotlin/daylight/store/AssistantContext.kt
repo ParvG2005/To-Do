@@ -90,7 +90,11 @@ internal class AssistantContext(
     /** The request answers the assistant's last question, rather than starting something new. */
     private val answering = open.isNotEmpty() && !fresh && query.split(" ").size <= 12 &&
         exact.all { t -> openTasks.any { it.id == t.id } }
-    private val correcting = !answering && !fresh && pointing && exact.isEmpty() && turns.lastOrNull()?.outcome == "propose"
+    // "Actually saturday", "no, 6pm" or just "tomorrow" after a proposal changes it without saying "it".
+    private val amending = query.split(" ").size <= 6 &&
+        (Regex("^(no|nope|nah|nahi|actually|sorry|wait|oops|not|rather|hmm|arre)\\b").containsMatchIn(query) ||
+            DateParser(env).parse("Task $request").let { it.title == "Task" && it.deadline != null })
+    private val correcting = !answering && !fresh && (pointing || amending) && exact.isEmpty() && turns.lastOrNull()?.outcome == "propose"
     private val followed = when {
         answering -> openTasks
         correcting -> namedIn(turns.takeLast(1))
