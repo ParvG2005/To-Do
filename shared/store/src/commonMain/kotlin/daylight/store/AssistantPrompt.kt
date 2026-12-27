@@ -121,6 +121,7 @@ internal fun AssistantContext.project(raw: String): String {
     due()?.let { observations["due"] = it }
     review()?.let { observations["week"] = it }
     trackerHistory()?.let { observations["trackerHistory"] = it }
+    trackerTotals()?.let { observations["trackerTotals"] = it }
     workload()?.let { observations["workload"] = it }
     periodSummary()?.let { observations["review"] = it }
     occurrenceSummary()?.let { observations["occurrenceHistory"] = it }
