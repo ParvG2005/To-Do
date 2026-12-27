@@ -328,4 +328,29 @@ class AssistantFollowUpTest {
             assertNull(due("add buy milk due tomorrow", model))
         }
     }
+
+    @Test fun trackerTotalsAreAddedUpByTheApp() = scenario { // Tuesday 15 December 2026, 10:00
+        fun at(day: Int, hour: Int = 9) = Deadline("2026-12-" + "$day".padStart(2, '0'), "$hour:00".padStart(5, '0'), "Asia/Kolkata").resolved(kotlinx.datetime.TimeZone.of("Asia/Kolkata")).epochMillis
+        run(SaveTracker(Tracker(name = "Café shifts", fields = listOf(TrackField("m", "Minutes", "duration", unit = "min")))))
+        run(SaveTracker(Tracker(name = "Living costs", fields = listOf(TrackField("a", "Amount", "number"),
+            TrackField("c", "Category", "single", required = false, options = listOf(TrackOption("f", "Food"), TrackOption("t", "Travel")))))))
+        val (cafe, costs) = listOf("Café shifts", "Living costs").map { n -> snapshot().tracking!!.trackers.single { it.name == n }.id }
+        for ((day, min) in listOf(14 to "75", 15 to "60", 8 to "300")) run(LogEntry(cafe, listOf(TrackValue("m", min)), at = at(day)))
+        for ((amount, kind) in listOf("120.5" to "f", "40" to "f", "300" to "t"))
+            run(LogEntry(costs, listOf(TrackValue("a", amount), TrackValue("c", choices = listOf(kind))), at = at(14)))
+        fun totals(request: String) = Json.parseToJsonElement(store.assistantContext(request)).jsonObject["observations"]
+            ?.jsonObject?.get("trackerTotals")?.jsonArray.orEmpty().map { it.jsonObject }
+        fun field(row: JsonObject, name: String) = row.getValue(name).jsonObject
+        store.execute("""{"op":"settings","firstWeekday":2}""")
+        val week = totals("how many minutes of cafe shifts this week").single()
+        assertEquals(listOf("135", "min", "2 h 15 min"), listOf("total", "unit", "said").map { field(week, "Minutes").text(it) })
+        assertEquals(listOf("2026-12-14", "2026-12-15", "2", "2"), listOf("from", "to", "entries", "daysLogged").map { week.text(it) })
+        assertEquals("60", field(totals("cafe shifts kitna hua aaj").single(), "Minutes").text("total"))
+        assertEquals("300", field(totals("total cafe shifts last week").single(), "Minutes").text("total"))
+        val food = totals("how much did I spend on food this week").single()
+        assertEquals("Food" to "160.5", food.text("only") to field(food, "Amount").text("total"))
+        assertEquals("460.5", field(totals("kitna kharcha hua is hafte").single(), "Amount").text("total"))
+        assertEquals("0", totals("how much did I spend on travel today").single().text("entries"))
+        assertEquals(emptyList(), totals("log 30 min cafe shifts"))
+    }
 }
