@@ -5,6 +5,7 @@ import kotlinx.datetime.*
 import kotlinx.serialization.json.*
 
 private const val MAX_MATCHES = 12
+private const val DUE_SHOWN = 10
 private val word = Regex("[\\p{L}\\p{N}]+")
 /** Informal and Hinglish ways of saying a task is finished; matched on [words] output, so on whole lowercase words. */
 internal val completionPhrase = Regex(
@@ -163,27 +164,82 @@ internal class AssistantContext(
     // "What's left today", "kya overdue hai", "what's due this week": a lookup names a time, not a title,
     // so word matching finds nothing. Bring in the open tasks due then (and the overdue ones when asked
     // what's left or pending), soonest first. Recurring tasks are found through their occurrences instead.
-    private val dated: List<Task> = run {
+    private class Due(val days: List<Pair<LocalDate, LocalDate>>, val overdue: Boolean, val asked: Boolean)
+    private val dueAsked: Due? = run {
         val today = env.today()
         // A question about state, not an edit: "add X due Friday" must not pull in everything due Friday.
         val question = Regex("""\b(what|whats|which|show|list|any|anything|how many|kya|kaun|kitne|kitna|tell me)\b""")
-        val status = Regex("""\b(left|pending|remaining|due|overdue|agenda|on|todo|to do|planned|scheduled|upcoming|baaki|baki|bacha|bachi|bache)\b""")
+        val status = Regex("""\b(left|pending|remaining|due|overdue|agenda|on|todo|to do|planned|scheduled|upcoming|baaki|baki|bacha|bachi|bache|karna|karne|do i have|have i got)\b""")
         // "Move all my overdue errands to Monday" names its tasks by state, whether or not it is a question.
         // "Add pay the overdue bill" does not: it starts something new.
-        if ((fresh || !named(query, "overdue")) && (!question.containsMatchIn(query) || !status.containsMatchIn(query))) return@run emptyList()
+        val asked = question.containsMatchIn(query) && status.containsMatchIn(query)
+        if ((fresh || !named(query, "overdue")) && !asked) return@run null
         val days = buildList {
             if (Regex("""\b(today|tonight|aaj)\b""").containsMatchIn(query)) add(today to today)
             if (named(query, "tomorrow")) add(today.shift(1) to today.shift(1))
-            if (Regex("""\b(this|next 7|coming) (week|days)\b|\bweek\b""").containsMatchIn(query)) add(today to today.shift(6))
+            // "Kal" and "parso" run both ways in Hindi. What is due looks ahead unless the verb is past.
+            if (!Regex("""\b(tha|thi|kiya|kiye|hua|hui|gaya|gayi)\b""").containsMatchIn(query)) {
+                if (named(query, "kal")) add(today.shift(1) to today.shift(1))
+                if (Regex("""\b(parso|parson)\b""").containsMatchIn(query)) add(today.shift(2) to today.shift(2))
+            }
+            if (named(query, "weekend")) {
+                val sunday = today.shift((7 - today.dayOfWeek.isoDayNumber) + if (named(query, "next weekend")) 7 else 0)
+                add(sunday.shift(-1) to sunday)
+            }
+            if (Regex("""\b(next week|agle hafte|agle week)\b""").containsMatchIn(query)) {
+                val first = state.preferences.firstWeekday.takeIf { it > 0 } ?: env.systemFirstWeekday()
+                val start = today.shift(7 - (today.dayOfWeek.isoDayNumber % 7 - (first - 1) + 7) % 7)
+                add(start to start.shift(6))
+            } else if (Regex("""\b(this|next 7|coming) (week|days)\b|\b(week|hafte|hafta)\b""").containsMatchIn(query)) add(today to today.shift(6))
             requestedDates(today).forEach { add(it to it) }
         }
         val overdue = Regex("""\b(overdue|late|missed|left|pending|remaining|baaki|baki|bacha|bachi|bache)\b""").containsMatchIn(query)
-        if (days.isEmpty() && !overdue) return@run emptyList()
-        val zone = env.zone()
+        if (days.isEmpty() && !overdue) null else Due(days, overdue, asked)
+    }
+    private val datedPool = if (dueAsked == null) emptyList() else
         pool.filter { t -> t.deletedAt == null && !t.done && t.repeatRule == null && t.deadline != null }
-            .map { it to it.deadline!!.localDate(zone) }
-            .filter { (_, day) -> days.any { (from, to) -> day in from..to } || overdue && day < today }
+            .map { it to it.deadline!!.localDate(env.zone()) }
+    private val dated: List<Task> = dueAsked?.let { due ->
+        datedPool.filter { (_, day) -> due.days.any { (from, to) -> day in from..to } || due.overdue && day < env.today() }
             .sortedWith(compareBy({ (t, _) -> namedLists.none { it.id == t.listId } }, { it.second })).map { it.first }
+    }.orEmpty()
+
+    /** "What's due this weekend", "kya overdue hai": the app finds and counts what is due, repeating tasks included,
+     * so the answer is complete even when only a few of those tasks fit in the prompt. */
+    fun due(): JsonObject? {
+        val due = dueAsked?.takeIf { it.asked && exact.isEmpty() && !historyIntent } ?: return null
+        val zone = env.zone()
+        fun inLists(t: Task) = namedLists.isEmpty() || namedLists.any { it.id == t.listId }
+        fun line(title: String, day: LocalDate, time: String?) =
+            Triple(day, time ?: "24:00", "$title · $day" + (time?.let { " $it" } ?: ""))
+        fun time(d: Deadline) = d.epochMillis?.let {
+            Instant.fromEpochMilliseconds(it).toLocalDateTime(zone).time.toString().take(5)
+        } ?: d.time
+        val oneOff = datedPool.filter { inLists(it.first) }
+        val then = oneOff.filter { (_, day) -> due.days.any { (from, to) -> day in from..to } }
+            .map { (t, day) -> line(t.title, day, time(t.deadline!!)) } +
+            pool.filter { it.deletedAt == null && !it.done && it.repeatRule != null && inLists(it) }.flatMap { t ->
+                due.days.flatMap { (from, to) -> recurring.between(t, from, to) }.distinctBy { it.id }
+                    .filter { it.status == "open" || it.status == "postponed" }
+                    .map { o -> (o.deadline ?: o.start).let { line(t.title, it.localDate(zone), time(it)) } }
+                    .filter { (day, _, _) -> due.days.any { (from, to) -> day in from..to } }
+            }
+        val late = if (!due.overdue) emptyList() else
+            oneOff.filter { (t, day) -> t.deadline!!.isOverdue(env.now(), zone) && due.days.none { (from, to) -> day in from..to } }
+                .map { (t, day) -> line(t.title, day, time(t.deadline!!)) }
+        fun JsonObjectBuilder.group(key: String, lines: List<Triple<LocalDate, String, String>>) = putJsonObject(key) {
+            put("count", lines.size)
+            if (lines.isNotEmpty()) putJsonArray("tasks") {
+                lines.sortedWith(compareBy({ it.first }, { it.second })).take(DUE_SHOWN).forEach { add(it.third) }
+            }
+        }
+        return buildJsonObject {
+            if (due.days.isNotEmpty()) {
+                put("from", due.days.minOf { it.first }.toString()); put("to", due.days.maxOf { it.second }.toString())
+                group("open", then)
+            }
+            if (due.overdue) group("overdue", late)
+        }
     }
     // "What should I do first", "kya priority hai aaj", "what have I been avoiding": a priority question names
     // no task either. Bring in, in order: anything timed in the next 3 hours, soonest first (an interview beats

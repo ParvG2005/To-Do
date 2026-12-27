@@ -118,6 +118,7 @@ internal fun AssistantContext.project(raw: String): String {
         }
     }
     if (series.isNotEmpty()) observations["recurrence"] = series
+    due()?.let { observations["due"] = it }
     review()?.let { observations["week"] = it }
     trackerHistory()?.let { observations["trackerHistory"] = it }
     workload()?.let { observations["workload"] = it }
