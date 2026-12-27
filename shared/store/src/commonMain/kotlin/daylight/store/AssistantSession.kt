@@ -287,7 +287,13 @@ internal class AssistantSession(private val store: DaylightStore) {
                     require(answer.commands.isEmpty() && !answer.requiresConfirmation && answer.message.isNotBlank())
                     // An answer reads the user's data back to them, so it gets the longer reply the grammar allows.
                     val limit = if (answer.outcome == "answer") 600 else 300
-                    codec.encodeToString(AssistantPreview(request, answer.outcome, answer.message.take(limit)))
+                    val reply = AssistantReply(scope)
+                    val wrong = if (answer.outcome == "unchanged") reply.correction(answer.message) else null
+                    // "Already done" when it isn't: offer the change the user asked for, or say how things stand.
+                    if (wrong != null) wrong.command?.let { command ->
+                        runCatching { stage(scope, rows, mapOf(1 to command.assistantCall()), version, false) }.getOrNull()
+                    } ?: codec.encodeToString(AssistantPreview(request, "clarify", wrong.text + " What should I change?"))
+                    else codec.encodeToString(AssistantPreview(request, answer.outcome, reply.text(answer.outcome, answer.message).take(limit)))
                 }
             }
         } catch (e: AssistantReason) {
