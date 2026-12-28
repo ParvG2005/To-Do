@@ -85,10 +85,10 @@ internal fun Modifier.reachRight(by: Dp) = layout { content, constraints ->
     TrackLine(title, note, Modifier.toggleable(on, enabled, Role.Switch, onValueChange = change)) { Switch(on, null, enabled = enabled) }
 
 /** A row that opens another page. */
-@Composable internal fun PageLink(title: String, note: String? = null, icon: ImageVector? = null, open: () -> Unit) =
+@Composable internal fun PageLink(title: String, note: String? = null, icon: ImageVector? = null, said: String? = null, open: () -> Unit) =
     Row(Modifier.fillMaxWidth().clickable(onClick = open).heightIn(min = 56.dp).padding(horizontal = 14.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (icon != null) Icon(icon, null, Modifier.iconSize(20.dp), tint = colors.secondary)
+        if (icon != null) Icon(icon, said, Modifier.iconSize(20.dp), tint = colors.secondary)
         Column(Modifier.weight(1f)) {
             Text(title, style = type.bodyLarge)
             if (note != null) Hint(note)

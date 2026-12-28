@@ -237,4 +237,17 @@ class ProgressScreenTest : ScreenTest("2026-12-16T10:29:00Z") {
         tap("Finish 8 Placement tasks each week", part = true)
         assertEquals("goal/${library.goals[0]}", pages.last())
     }
+
+    /** One date of a repeating task is done or not by itself, and has no button that would plan all of them. */
+    @Test fun aDateOfARepeatingTaskStandsForItself() {
+        sample()
+        show("progress")
+        open("Remaining")
+        find(hasText("Thu 17 Dec"))
+        assertEquals(0, ui.onAllNodes(hasContentDescription("Plan time for Morning run")).fetchSemanticsNodes().size)
+        back()
+        open("Finished")
+        val run = hasText("Morning run") and hasText("Mon 14 Dec") and hasClickAction()
+        find(run and hasContentDescription("Done"))
+    }
 }

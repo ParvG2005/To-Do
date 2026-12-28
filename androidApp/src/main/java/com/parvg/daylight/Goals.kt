@@ -308,14 +308,14 @@ private fun Planner.goalOptions(goal: GoalView, move: List<Pair<String, () -> Un
             if (goal.trackerId != null) item { Panel { PageLink("Open ${model.state.tracking?.trackers?.find { it.id == goal.trackerId }?.name}", counted(r.ids.size, "entry", "entries")) { model.open("tracker/${goal.trackerId}") } } }
             else {
                 items("Left to choose from", r.open, model, "Nothing is waiting. Add a task or plan one for these dates.".takeIf { goal.metric == "finish" && r.running && r.met != true }, schedule = true)
-                items(when (goal.metric) { "deadlines" -> "Met"; "planned" -> "Planned"; "overload" -> "Overloaded days"; else -> "Finished" }, r.ids, model, null)
+                items(when (goal.metric) { "deadlines" -> "Met"; "planned" -> "Planned"; "overload" -> "Overloaded days"; else -> "Finished" }, r.ids, model, null, done = if (goal.metric == "planned" || goal.metric == "overload") emptySet() else r.ids.toSet())
             }
         }
     }
 }
 
 /** The items behind a number. Each opens where it can be moved. */
-internal fun LazyListScope.items(title: String, ids: List<String>, model: Planner, none: String?, schedule: Boolean = false) {
+internal fun LazyListScope.items(title: String, ids: List<String>, model: Planner, none: String?, schedule: Boolean = false, done: Set<String> = emptySet()) {
     if (ids.isEmpty() && none == null) return
     item(title) { Row(Modifier.padding(top = 8.dp).semantics(mergeDescendants = true) {}) {
         SectionLabel(title, Modifier.weight(1f))
@@ -325,12 +325,12 @@ internal fun LazyListScope.items(title: String, ids: List<String>, model: Planne
     // The rows of one panel touch, whatever the space between the parts of the page.
     else item("$title rows") { Panel { ids.forEachIndexed { i, id ->
         if (i > 0) HorizontalDivider(color = colors.outlineVariant)
-        ItemRow(model, id, schedule)
+        ItemRow(model, id, schedule, id in done)
     } } }
 }
 
-/** A task, one date of a repeating task ("task@date"), or a day. */
-@Composable internal fun ItemRow(model: Planner, id: String, schedule: Boolean = false) {
+/** A task, one date of a repeating task ("task@date"), or a day. Whether a date is [done] is not in the task itself. */
+@Composable internal fun ItemRow(model: Planner, id: String, schedule: Boolean = false, done: Boolean = false) {
     if (id.length == 10 && id[4] == '-') return PageLink(LocalDate.parse(id).label("EEEE d MMM"), icon = Icons.Rounded.CalendarToday) {
         model.open(tasksRoute("day:$id", ProgressRequest()))
     }
@@ -345,12 +345,13 @@ internal fun LazyListScope.items(title: String, ids: List<String>, model: Planne
     LaunchedEffect(model.modal) { was?.takeIf { model.modal == null }?.let { model.selectedDate = LocalDate.parse(it); was = null } }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f)) {
-            PageLink(task.title, note.ifEmpty { null }, if (task.done) Icons.Rounded.CheckCircle else null) {
+            PageLink(task.title, note.ifEmpty { null }, if (task.done || done) Icons.Rounded.CheckCircle else null, "Done") {
                 model.nextId = id.takeIf { '@' in it }
                 model.open("task/$taskId")
             }
         }
-        if (schedule && !task.done) Action(Icons.Rounded.EditCalendar, "Plan time for ${task.title}") {
+        // Planning from here would be for every date. The row opens this one, where only it can be changed.
+        if (schedule && !task.done && date.isEmpty()) Action(Icons.Rounded.EditCalendar, "Plan time for ${task.title}") {
             was = model.selectedDate.toString()
             model.selectedDate = model.today
             model.sheet("schedule/$taskId")

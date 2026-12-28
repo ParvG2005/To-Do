@@ -448,7 +448,7 @@ private fun MonthGrid(model: Planner, plan: Plan, finished: Map<String, List<Str
                 val done = if (filter == 3) finished[chosen.date] else null
                 if (done != null && done.isNotEmpty()) done.forEach { id ->
                     HorizontalDivider(color = colors.outlineVariant)
-                    ItemRow(model, id)
+                    ItemRow(model, id, done = true)
                 } else if ((done != null || events.isEmpty()) && chosen.privateCount == 0) {
                     Text("No matching commitments", Modifier.padding(16.dp), color = colors.secondary, style = type.bodyMedium)
                 }

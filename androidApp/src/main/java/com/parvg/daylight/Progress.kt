@@ -413,11 +413,12 @@ private fun LazyListScope.page(model: Planner, view: ProgressView, narrowed: Boo
         if (view == null) return Text(answer?.error.orEmpty(), Modifier.padding(20.dp), color = colors.secondary)
         val p = view.current
         val today = model.today.toString()
+        val finished = remember(p) { (p.finished + p.done + p.onTime).toHashSet() }
         LazyColumn(Modifier.fillMaxSize().testTag("progressTasks"), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 30.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            fun list(name: String, ids: List<String>, open: Boolean = false, none: String? = null) = items(name, ids, model, none, open)
+            fun list(name: String, ids: List<String>, open: Boolean = false, none: String? = null) = items(name, ids, model, none, open, finished)
             fun halves(planned: List<String>, done: List<String>) {
-                val finished = done.toHashSet()
-                list("Not done", planned.filter { it !in finished }, true)
+                val there = done.toHashSet()
+                list("Not done", planned.filter { it !in there }, true)
                 list("Done", done)
             }
             fun dates(dates: List<DayProgress>) = item { Rows(dates.map { d -> {
