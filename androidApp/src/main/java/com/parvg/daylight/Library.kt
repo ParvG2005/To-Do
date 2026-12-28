@@ -290,7 +290,7 @@ fun LibraryScreen(model: Planner, id: String?) {
     val scroll = rememberLazyListState()
     var drop by remember { mutableStateOf<String?>(null) }
     var nesting by remember { mutableStateOf(false) }
-    val indent = with(LocalDensity.current) { 36.dp.toPx() }
+    val indent = with(LocalDensity.current) { NEST.toPx() }
     fun archive() {
         if (id != null && model.send(EditList(id, archived = !archived), if (archived) "List restored" else "List archived")) model.back()
     }

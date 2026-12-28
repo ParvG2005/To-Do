@@ -2,6 +2,7 @@ package com.parvg.daylight
 
 import android.app.Application
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.test.*
 import daylight.core.*
@@ -169,6 +170,17 @@ class ProjectScreenTest : ScreenTest("2026-12-16T10:29:00Z") {
         line("Reasoning").performTouchInput { swipeRight(startX = left + 5, endX = left + 90) }; ui.waitForIdle()
         ui.runOnIdle { planner.dismiss() }
         assertEquals(before, tree())
+    }
+
+    /** The grip is at the end of the row, so a drag to the right has only the margin of the screen to do it in. */
+    @Test fun aStepGoesInsideWithTheRoomBesideItsGrip() {
+        placement()
+        show("project/$root")
+        val grip = find(hasTestTag("grip-" + named("Ratios")), true)
+        val by = top("Reasoning") - top("Ratios")
+        grip.performTouchInput { down(center); advanceEventTime(800); for (i in 1..8) moveBy(Offset(24.dp.toPx() / 8, by / 8)); up() }
+        ui.waitForIdle()
+        ui.waitUntil(8000) { planner.item(named("Ratios"))!!.parentId == named("Reasoning") }
     }
 
     @Test fun aProjectOfPrivateClosesWhenItLocks() {

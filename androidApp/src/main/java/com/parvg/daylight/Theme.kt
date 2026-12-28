@@ -150,6 +150,9 @@ private val fonts = Typography(
         confirmButton={TextButton({action(text.trim());close()},enabled=text.isNotBlank()){Text(submit)}},
         dismissButton={TextButton(close){Text("Cancel")}})
 }
+/** How far a dragged row goes sideways to change its level. Its grip is about 44 dp from the edge of the screen, and
+ * the last of those belong to the back gesture. */
+internal val NEST = 20.dp
 /** With [next] the ways out stand above the answer, one below the other, so the answer is never the first thing at hand. */
 @Composable fun Ask(title:String,body:String,positive:String,negative:String="Cancel",close:()->Unit,other:Pair<String,()->Unit>?=null,next:Pair<String,()->Unit>?=null,action:()->Unit) {
     val ways=listOfNotNull(other,next)

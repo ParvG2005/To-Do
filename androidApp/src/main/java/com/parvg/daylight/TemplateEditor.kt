@@ -307,7 +307,7 @@ private class StepDrag(val on: String, val into: Boolean)
 
 /** Drags the step [key] by its grip after a long press. Moving right by a level drops it inside the step it is over. */
 @Composable private fun Modifier.dragStep(draft: TemplateDraft, scroll: LazyListState, key: String, show: (StepDrag?) -> Unit): Modifier {
-    val level = with(LocalDensity.current) { 32.dp.toPx() }
+    val level = with(LocalDensity.current) { NEST.toPx() }
     return pointerInput(draft, key) {
         var x = 0f
         var y = 0f

@@ -92,7 +92,7 @@ private class StepDrop(val on: String, val into: Boolean, val out: Boolean, val 
 
 /** Drags the step [id] by its grip after a long press. A level to the right goes inside, a level to the left goes out. */
 @Composable private fun Modifier.dragRow(id: String, rows: List<ProjectRow>, scroll: LazyListState, show: (StepDrop?) -> Unit, drop: (StepDrop) -> Unit): Modifier {
-    val level = with(LocalDensity.current) { 36.dp.toPx() }
+    val level = with(LocalDensity.current) { NEST.toPx() }
     return pointerInput(id, rows) {
         var x = 0f
         var y = 0f
