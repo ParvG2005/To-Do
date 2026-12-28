@@ -77,7 +77,7 @@ struct TagsScreen: View {
 
     private func row(_ tag: TagSummary) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: "number").font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.blueInk)
+            Image(systemName: "number").iconFont(15, weight: .semibold).foregroundStyle(Color.blueInk)
                 .frame(width: 28, height: 28).background(Color.wash, in: RoundedRectangle(cornerRadius: 6))
             VStack(alignment: .leading, spacing: 4) {
                 Text(tag.name).font(.bodyText(16, bold: true))

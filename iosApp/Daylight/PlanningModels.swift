@@ -104,6 +104,8 @@ extension PlanEvent {
         let segment = Date(timeIntervalSince1970:Double(segmentStart)/1000)
         return !calendar.isDate(segment,inSameDayAs:start.localDate)
     }
+    /// What a chip on the week plan starts with: "9 AM", or "All day".
+    func chipStart(_ format:String) -> String { start.time == nil ? "All day" : startTime(format) }
     /// The block's own time range, never the day's slice: "22:30–01:30", with "↳ Tue" in front on the
     /// day it continues into. Deadlines show their due time.
     func timeRange(_ format:String, calendar:Calendar = .current) -> String {
@@ -128,21 +130,21 @@ struct TodayFocus: Decodable {
     }
 }
 extension PlanEvent {
-    /// Minutes from the clock on screen to a moment, so "10:05" and "25 min left" always agree.
+    /// Minutes from the clock on screen to a moment, so "10:05" and "25m left" always agree.
     private func minutes(from now:Date, to moment:Date) -> Int {
         max(0,Int((moment.timeIntervalSince1970/60).rounded(.down) - (now.timeIntervalSince1970/60).rounded(.down)))
     }
-    /// "until 10:30 AM · 25 min left"
+    /// "until 10:30 AM · 25m left"
     func remaining(_ now:Date, _ format:String) -> String {
         guard let end = blockEnd else { return timeRange(format) }
-        return "until \(Dates.clock(end,format)) · \(minutes(from:now,to:end).timeSpan) left"
+        return "until \(Dates.clock(end,format)) · \(minutes(from:now,to:end).durationLabel) left"
     }
-    /// "3 PM · in 2 h", "Due 6 PM", or the day as well when it is not today.
+    /// "3 PM · in 2h", "Due 6 PM", or the day as well when it is not today.
     func upcoming(_ now:Date, _ format:String, calendar:Calendar = .current) -> String {
         let at = start.localDate, clock = Dates.clock(at,format)
         let today = calendar.isDate(at,inSameDayAs:now)
         if kind == "deadline" { return today ? "Due " + clock : "Due tomorrow " + clock }
-        return today ? "\(clock) · in \(minutes(from:now,to:at).timeSpan)" : "Tomorrow " + clock
+        return today ? "\(clock) · in \(minutes(from:now,to:at).durationLabel)" : "Tomorrow " + clock
     }
 }
 extension WorkBlock {
@@ -197,17 +199,29 @@ extension [String] {
     }
 }
 extension Int {
-    /// Spelled for reading at a glance: "25 min", "2 h", "1 h 30 min".
-    var timeSpan: String {
-        if self < 60 { return "\(self) min" }
-        return "\(self/60) h" + (self%60 == 0 ? "" : " \(self%60) min")
-    }
+    /// The one style for a length of time: "25m", "2h", "1h 30m". VoiceOver gets `inWords`.
     var durationLabel: String {
         if self < 60 { return "\(self)m" }
         return "\(self/60)h" + (self%60 == 0 ? "" : " \(self%60)m")
     }
 }
+/// Text with a length of time in it: shown short ("1h 10m"), read aloud in full words.
+struct LengthText: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+    var body: some View { Text(text).accessibilityLabel(text.inWords) }
+}
 extension String {
+    /// Each length of time in full words: "1h 10m left" becomes "1 hour 10 minutes left".
+    var inWords: String {
+        replacing(/\b(?:(\d+)h(?: (\d+)m)?|(\d+)m)\b/) { found in
+            [(found.1,"hour"),(found.2 ?? found.3,"minute")].compactMap { n, unit in
+                n.map { "\($0) \(unit)" + ($0 == "1" ? "" : "s") }
+            }.joined(separator:" ")
+        }
+    }
+    /// A stored "2026-12-25" as "25 Dec 2026".
+    var dayLabel: String { planDate?.label("d MMM yyyy") ?? self }
     var planDate: Date? { Dates.format("yyyy-MM-dd").date(from:self) }
 }
 extension Date {

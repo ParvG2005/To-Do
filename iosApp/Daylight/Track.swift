@@ -42,7 +42,7 @@ struct TrackScreen: View {
                                     HStack {
                                         Text(t.name).font(.bodyText(15,bold:true))
                                         if let p = book.stats(t.id) {
-                                            Text(t.goal?.period == "week" ? "· " + t.amount(p.total) + " of " + t.amount(t.goal?.target ?? 0) : "· \(p.streak) in a row").font(.bodyText(14))
+                                            LengthText(t.goal?.period == "week" ? "· " + t.progressText(p.total) : "· \(p.streak) in a row").font(.bodyText(14))
                                         }
                                         Spacer()
                                         let first = model.calendar.dateInterval(of:.weekOfYear,for:model.now)?.start ?? model.now
@@ -89,18 +89,20 @@ private struct WeekDots: View {
     }
 }
 
+/// How far along, as a shape only: the amount is written beside it.
 private struct TrackRing: View {
     let t:Tracker, p:TrackProgress
+    var size:CGFloat = 38
     var body: some View {
         if let goal = t.goal {
+            let line:CGFloat = size < 30 ? 3 : 4
             ZStack {
-                Circle().stroke(Color.line,lineWidth:4)
-                Circle().trim(from:0,to:min(1,max(0,p.total/max(0.001,goal.target)))).stroke(t.tint,style:StrokeStyle(lineWidth:4,lineCap:.round))
+                Circle().stroke(Color.line,lineWidth:line)
+                Circle().trim(from:0,to:min(1,max(0,p.total/max(0.001,goal.target)))).stroke(t.tint,style:StrokeStyle(lineWidth:line,lineCap:.round))
                     .rotationEffect(.degrees(-90)).animation(.easeInOut(duration:0.25),value:p.total)
-                if p.met { Image(systemName:"checkmark").foregroundStyle(t.tint) }
-                else { Text(Tracker.ringLabel(p.total,field:t.targetField)).font(.bodyText(12,bold:true)).minimumScaleFactor(0.6).lineLimit(1).padding(4) }
-            }.frame(width:38,height:38).accessibilityLabel(t.amount(p.total) + " of " + t.amount(goal.target))
-        } else { Image(systemName:t.icon).foregroundStyle(t.tint).frame(width:32,height:32) }
+                if p.met { Image(systemName:"checkmark").font(.system(size:size*0.42,weight:.semibold)).foregroundStyle(t.tint).accessibilityLabel("Goal met") }
+            }.frame(width:size,height:size)
+        } else { Image(systemName:t.icon).foregroundStyle(t.tint) }
     }
 }
 
@@ -128,7 +130,7 @@ private struct TrackerTile: View {
                     VStack(alignment:.leading,spacing:4) {
                         Text(model.state.tracking.displayName(t)).font(.bodyText(17,bold:true)).lineLimit(1).minimumScaleFactor(0.75)
                         if !t.locked {
-                            if let g = t.goal { Text(t.amount(p.total) + " / " + t.amount(g.target)).font(.bodyText(13)).foregroundStyle(Color.muted).lineLimit(1).minimumScaleFactor(0.7) }
+                            if t.goal != nil { LengthText(t.progressText(p.total)).font(.bodyText(13)).foregroundStyle(Color.muted).lineLimit(1).minimumScaleFactor(0.7) }
                             else { Text("\(p.todayCount) today").font(.bodyText(14)).foregroundStyle(Color.muted).lineLimit(1).minimumScaleFactor(0.7) }
                         }
                     }
@@ -139,39 +141,27 @@ private struct TrackerTile: View {
     }
 }
 
-struct TrackerCheckIns: View {
-    @Environment(\.horizontalSizeClass) private var sizeClass
+/// One check-in in Today's strip: tap logs, hold opens the entry.
+struct CheckInPill: View {
     @Environment(Planner.self) var model
+    let t:Tracker
+    private let icons = IconScale()
+    init(t:Tracker) { self.t = t }
     var body: some View {
         let book = model.state.tracking
-        let due = book.active.filter { book.stats($0.id)?.due == true }
-        if !due.isEmpty {
-            VStack(alignment:.leading,spacing:12) {
-                Text("Check-ins").sectionLabel()
-                ScrollView(.horizontal) {
-                    HStack(spacing:10) {
-                        ForEach(due) { t in
-                            if let p = book.stats(t.id) {
-                                HStack(spacing:12) {
-                                    TrackRing(t:t,p:p)
-                                    VStack(alignment:.leading) {
-                                        Text(book.displayName(t)).font(.bodyText(15,bold:true)).lineLimit(1)
-                                        if !t.locked { Text(t.goal == nil ? "\(p.todayCount) today" : t.amount(p.total) + " / " + t.amount(t.goal?.target ?? 0)).font(.bodyText(13)).foregroundStyle(Color.muted) }
-                                    }
-                                }.padding(12).frame(minWidth:sizeClass == .regular ? 225 : nil,alignment:.leading).surface().contentShape(Rectangle())
-                                    .onTapGesture { model.trackLog(t,quick:true) }
-                                    .onLongPressGesture { model.trackLog(t) }
-                                    .accessibilityElement(children:.combine).accessibilityAddTraits(.isButton)
-                                    .accessibilityAction { model.trackLog(t,quick:true) }
-                                    .accessibilityAction(named:"Log entry") { model.trackLog(t) }
-                            }
-                        }
-                    }.padding(1)
-                }.scrollIndicators(.hidden)
-                ForEach(due.filter { !$0.locked && $0.starterKind == "medication" }) { t in
-                    DoseRows(t:t)
-                }
-            }
+        if let p = book.stats(t.id) {
+            HStack(spacing:8) {
+                TrackRing(t:t,p:p,size:22*icons.value)
+                Text(book.displayName(t)).font(.type(.labelLg))
+                if !t.locked { LengthText(t.goal == nil ? "\(p.todayCount) today" : t.progressText(p.total)).font(.bodyText(13)).foregroundStyle(Color.muted) }
+            }.lineLimit(1).padding(.horizontal,12).frame(minHeight:48)
+                .background { Capsule().fill(Color.sheet).overlay(Capsule().stroke(Color.line,lineWidth:0.7)).padding(.vertical,3) }
+                .contentShape(Rectangle())
+                .onTapGesture { model.trackLog(t,quick:true) }
+                .onLongPressGesture { model.trackLog(t) }
+                .accessibilityElement(children:.combine).accessibilityAddTraits(.isButton)
+                .accessibilityAction { model.trackLog(t,quick:true) }
+                .accessibilityAction(named:"Log entry") { model.trackLog(t) }
         }
     }
 }
@@ -182,17 +172,23 @@ struct DoseRows: View {
     var body: some View {
         VStack(spacing:0) {
             ForEach(model.state.tracking.stats(t.id)?.doses ?? []) { dose in
-                HStack {
-                    VStack(alignment:.leading) { Text(t.name); Text(dose.time.reminderTime(model.state.settings.timeFormat)).foregroundStyle(Color.muted) }
-                    Spacer()
-                    if let taken = dose.taken { Text(taken ? "Taken" : "Skipped").chip(active:taken) }
-                    else {
-                        Button("Taken") { record(dose,true) }.buttonStyle(.borderedProminent)
-                        Button("Skipped") { record(dose,false) }.buttonStyle(.bordered)
-                    }
+                let name = VStack(alignment:.leading) { Text(t.name); Text(dose.time.reminderTime(model.state.settings.timeFormat)).foregroundStyle(Color.muted) }
+                // Large text: the choices go under the name instead of breaking inside a word.
+                ViewThatFits(in:.horizontal) {
+                    HStack { name; Spacer(); choices(dose) }.lineLimit(1)
+                    VStack(alignment:.leading,spacing:8) { name; choices(dose) }.frame(maxWidth:.infinity,alignment:.leading)
                 }.font(.bodyText(14,bold:true)).padding(12)
             }
         }.surface()
+    }
+    @ViewBuilder private func choices(_ dose:TrackProgress.Dose) -> some View {
+        if let taken = dose.taken { Text(taken ? "Taken" : "Skipped").chip(active:taken) }
+        else {
+            HStack(spacing:8) {
+                Button { record(dose,true) } label: { Text("Taken").fixedSize().foregroundStyle(.white).padding(.horizontal,16).frame(minHeight:44).background(Color.action,in:Capsule()) }
+                Button { record(dose,false) } label: { Text("Skipped").fixedSize().foregroundStyle(Color.ink).padding(.horizontal,16).frame(minHeight:44).background(Color.tray,in:Capsule()) }
+            }.buttonStyle(.plain)
+        }
     }
     func record(_ dose:TrackProgress.Dose,_ taken:Bool) {
         let values = t.fields.compactMap { f -> TrackValue? in

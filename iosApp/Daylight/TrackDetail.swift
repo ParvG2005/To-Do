@@ -25,10 +25,10 @@ struct TrackDetail:View {
                             if goal.period != "custom" {
                                 metric("Current streak","\(p.streak) " + goal.period + (p.streak == 1 ? "" : "s"))
                             }
-                            metric(goal.period == "custom" ? "Progress" : goal.period == "day" ? "Today" : "This " + goal.period,t.amount(p.total) + " of " + t.amount(goal.target))
+                            metric(goal.period == "custom" ? "Progress" : goal.period == "day" ? "Today" : "This " + goal.period,t.progressText(p.total))
                         }.fixedSize(horizontal:false,vertical:true)
                         if goal.period == "custom", let start = p.start, let end = p.end {
-                            Text(start + " – " + end + (p.completed > 0 ? " · Met" : p.missed > 0 ? " · Missed" : "")).font(.bodyText(14))
+                            Text(start.dayLabel + " – " + end.dayLabel + (p.completed > 0 ? " · Met" : p.missed > 0 ? " · Missed" : "")).font(.bodyText(14))
                         } else {
                             let ended = p.completed+p.missed
                             Text("Best \(p.best)" + (ended > 0 ? " · \(p.completed) of \(ended) ended periods met (\(Int((Double(p.completed)/Double(ended)*100).rounded()))%)" : ""))
@@ -40,7 +40,7 @@ struct TrackDetail:View {
                         DoseRows(t:t)
                     }
                     TrackChart(t:t,entries:entries)
-                    HStack { Text("Recent").sectionLabel(); Spacer(); Text(String(entries.count)).sectionLabel() }
+                    HStack { Text("Recent").sectionLabel(); Spacer(); Text(String(entries.count)).sectionText() }
                     if entries.isEmpty { Text("No entries yet.").foregroundStyle(Color.muted).padding() }
                     else {
                         LazyVStack(spacing:0) {
@@ -50,7 +50,7 @@ struct TrackDetail:View {
                                         Image(systemName:t.icon).foregroundStyle(t.tint)
                                         VStack(alignment:.leading,spacing:5) {
                                             if t.starterKind == "sleep", let duration = entry.value("duration").flatMap(Int.init) {
-                                                Text(duration.durationLabel).font(.bodyText(16,bold:true))
+                                                LengthText(duration.durationLabel).font(.bodyText(16,bold:true))
                                                 let details = entry.values.filter { $0.fieldId != "duration" }
                                                 Text(t.summary(details,model.state.settings.timeFormat)).font(.bodyText(14)).foregroundStyle(Color.muted).multilineTextAlignment(.leading)
                                             } else { Text(t.summary(entry.values,model.state.settings.timeFormat)).font(.bodyText(16,bold:true)).multilineTextAlignment(.leading) }
@@ -60,7 +60,7 @@ struct TrackDetail:View {
                                             } else if entry.source == "health" { Text("Apple Health").font(.bodyText(13)).foregroundStyle(Color.muted) }
                                         }
                                         Spacer()
-                                        Text(entry.day == Dates.day(model.now) ? Dates.clock(entry.date, model.state.settings.timeFormat) : entry.day.planDate?.label("MMM d") ?? entry.day)
+                                        Text(entry.day == Dates.day(model.now) ? Dates.clock(entry.date, model.state.settings.timeFormat) : entry.day.planDate?.label("d MMM") ?? entry.day)
                                             .font(.bodyText(13)).foregroundStyle(Color.muted)
                                     }.padding(14).contentShape(Rectangle())
                                 }.buttonStyle(.plain)
@@ -92,7 +92,7 @@ struct TrackDetail:View {
     func metric(_ name:String,_ value:String) -> some View {
         VStack(alignment:.leading,spacing:6) {
             Text(name).font(.bodyText(14)).foregroundStyle(Color.muted)
-            Text(value).font(.head(22))
+            LengthText(value).font(.head(22))
         }.frame(maxWidth:.infinity,minHeight:65,maxHeight:.infinity,alignment:.topLeading).padding(14).surface()
     }
     func option(_ name:String,_ icon:String,_ value:String) -> some View {
@@ -124,7 +124,7 @@ struct TrackExcuses:View {
                         Image(systemName:"calendar.badge.minus")
                         VStack(alignment:.leading) {
                             if !range.note.isEmpty { Text(range.note).font(.bodyText(16,bold:true)) }
-                            Text(range.start + (range.start == range.end ? "" : " – " + range.end)).font(.bodyText(14)).foregroundStyle(Color.muted)
+                            Text(range.start.dayLabel + (range.start == range.end ? "" : " – " + range.end.dayLabel)).font(.bodyText(14)).foregroundStyle(Color.muted)
                         }
                         Spacer()
                         Button("Remove") { model.send("removeExcuse",["id":range.id],toast:"Excuse removed") }
@@ -162,8 +162,7 @@ private enum HistorySpan:String, CaseIterable, Identifiable {
     func heading(_ range:DateInterval) -> String {
         switch self {
         case .week:
-            let last = range.end.daysLater(-1)
-            return range.start.label("MMM d") + " – " + last.label(range.start.label("MMM") == last.label("MMM") ? "d" : "MMM d")
+            return Dates.span(range.start,range.end.daysLater(-1))
         case .month: return range.start.label("MMMM yyyy")
         case .year: return range.start.label("yyyy")
         }
@@ -246,7 +245,7 @@ private struct TrackChart:View {
         let excuses = model.state.tracking.excuses.filter { $0.trackerId == nil || $0.trackerId == t.id }
         let formatter = Dates.format("yyyy-MM-dd")
         let axis = Dates.format(span == .year ? "MMM" : span == .week ? "EEE" : "d")
-        let spoken = Dates.format(span == .year ? "MMMM yyyy" : "EEE, MMM d")
+        let spoken = Dates.format(span == .year ? "MMMM yyyy" : "EEE d MMM")
         return (0..<max(0,count)).compactMap { idx in
             guard let day = cal.date(byAdding:unit,value:idx,to:period.start) else { return nil }
             let id = formatter.string(from:day)
@@ -423,7 +422,7 @@ private struct TrackCycle:View {
             }
             VStack(alignment:.leading,spacing:12) {
                 HStack {
-                    Text(period.start.label(span == .month ? "MMMM yyyy" : "MMM d") + (span == .week ? " – " + period.end.daysLater(-1).label("MMM d") : "")).sectionLabel()
+                    Text(span.heading(period)).sectionLabel()
                     Spacer()
                     Button("Today") { chosen = nil; offset = 0 }.font(.bodyText(14,bold:true))
                 }
@@ -453,7 +452,7 @@ private struct TrackCycle:View {
                     Text("Estimated ovulation · " + short(c.ovulation)).font(.bodyText(13)).foregroundStyle(Color.muted)
                 } else { Text("Log three period starts for an estimate.").font(.bodyText(14)).foregroundStyle(Color.muted) }
             }.padding(16).surface()
-            Text((selectedKey == today ? "Today · " : "") + selected.label("MMM d, yyyy")).sectionLabel()
+            Text((selectedKey == today ? "Today · " : "") + selected.label("d MMM yyyy")).sectionLabel()
             VStack(spacing:0) {
                 ForEach(matches) { entry in
                     Button { model.modal = .trackLog(LogContext(tracker:t,entry:entry)) } label: {
@@ -471,7 +470,7 @@ private struct TrackCycle:View {
                         let stamp = model.calendar.date(bySettingHour:time.hour ?? 12,minute:time.minute ?? 0,second:0,of:selected) ?? selected
                         model.modal = .trackLog(LogContext(tracker:t,initialDate:min(stamp,model.now)))
                     } label: {
-                        Label("Log flow for " + selected.label("MMM d"),systemImage:"plus").font(.bodyText(16,bold:true)).frame(maxWidth:.infinity,minHeight:52)
+                        Label("Log flow for " + selected.label("d MMM"),systemImage:"plus").font(.bodyText(16,bold:true)).frame(maxWidth:.infinity,minHeight:52)
                     }
                 } else { Text("You can log this day when it arrives.").foregroundStyle(Color.muted).padding() }
             }.surface()
@@ -492,7 +491,7 @@ private struct TrackCycle:View {
                 .background(fill,in:RoundedRectangle(cornerRadius:8))
                 .overlay(RoundedRectangle(cornerRadius:8).stroke(border,style:StrokeStyle(lineWidth:active ? 2 : 0.9,dash:(fertile || expected) && !active ? [3,3] : [])))
         }.buttonStyle(.plain).opacity(period.contains(day) ? 1 : 0.55)
-            .accessibilityLabel(day.formatted(date:.complete,time:.omitted))
+            .accessibilityLabel(day.label("EEEE d MMMM yyyy"))
             .accessibilityValue((today ? "Today. " : "") + label)
             .accessibilityAddTraits(active ? .isSelected : [])
     }
@@ -503,5 +502,5 @@ private struct TrackCycle:View {
             Text(label).font(.bodyText(13)).foregroundStyle(Color.muted)
         }
     }
-    private func short(_ key:String) -> String { key.planDate?.label("MMM d") ?? key }
+    private func short(_ key:String) -> String { key.planDate?.label("d MMM") ?? key }
 }

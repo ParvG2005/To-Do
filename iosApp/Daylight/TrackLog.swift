@@ -64,7 +64,7 @@ struct TrackLog: View {
                             DisclosureGroup("Edit history") {
                                 ForEach(Array(entry.history.reversed().enumerated()),id:\.offset) { _,version in
                                     VStack(alignment:.leading) {
-                                        Text(Date(timeIntervalSince1970:Double(version.editedAt)/1000).formatted()).font(.bodyText(13)).foregroundStyle(Color.muted)
+                                        Text({ let d = Date(timeIntervalSince1970:Double(version.editedAt)/1000); return d.label("d MMM yyyy") + " " + Dates.clock(d,model.state.settings.timeFormat) }()).font(.bodyText(13)).foregroundStyle(Color.muted)
                                         Text(t.summary(version.values,model.state.settings.timeFormat))
                                     }.frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,8)
                                 }
