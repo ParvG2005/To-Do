@@ -413,6 +413,14 @@ struct FirstSetTests {
         return try #require(app.state.tasks.last { $0.title == title }?.id)
     }
     private func deadline(_ day:Date) -> [String:Any] { ["date":Dates.day(day)] }
+    /// With room to spare, Today heads each group by what it holds. All-day work is not due, so the header's count still fits.
+    @Test func theWideTodayNamesOverdueAndAllDayApart() {
+        let late = event("deadline",Due(date:"2026-07-13")), work = event("block",Due(date:"2026-07-14")), due = event("deadline",Due(date:"2026-07-14"))
+        let both = DayContent.groups(overdue:[late],allDay:[work,due])
+        #expect(both.map(\.title) == ["Overdue","All day"] && both.map(\.events.count) == [1,2])
+        #expect(DayContent.groups(overdue:[],allDay:[work]).map(\.title) == ["All day"])
+        #expect(DayContent.groups(overdue:[],allDay:[]).isEmpty)
+    }
     private func event(_ kind:String, _ start:Due, minutes:Int = 0, missed:Int = 0) -> PlanEvent {
         PlanEvent(taskId:"t",kind:kind,block:kind == "block" ? WorkBlock(id:"b",date:start.date,time:start.time,durationMin:minutes) : nil,
                   start:start,minutes:minutes,missed:missed,overlap:false,done:false,blockedBy:[],status:"open")

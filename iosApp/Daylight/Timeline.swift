@@ -13,17 +13,18 @@ struct DayContent: View {
         // While locked, only Private work blocks are drawn (untitled); locked deadlines count only in Month density (DESIGN).
         let timed = Self.timed(day,today:today,now:model.now)
         let wide = today && sizeClass == .regular
-        let rows = wide ? overdue.filter { !$0.locked } + strip : strip
         let checkIns = today ? model.state.tracking.checkIns : []
-        if wide && !rows.isEmpty {
-            VStack(spacing:10) {
-                HStack { Text("Due today"); Spacer(); Text("\(rows.count)") }.accessibilityElement(children:.combine).sectionLabel()
-                VStack(spacing:0) {
-                    ForEach(rows) { event in
-                        EventRow(event:event,wide:true)
-                        if event.id != rows.last?.id { Divider() }
-                    }
-                }.surface()
+        if wide {
+            ForEach(Self.groups(overdue:overdue,allDay:strip),id:\.title) { group in
+                VStack(alignment:.leading,spacing:10) {
+                    Text("\(group.title) · \(group.events.count)").sectionLabel()
+                    VStack(spacing:0) {
+                        ForEach(group.events) { event in
+                            EventRow(event:event,wide:true)
+                            if event.id != group.events.last?.id { Divider() }
+                        }
+                    }.surface()
+                }
             }
         } else if !today && !strip.isEmpty {
             // "All day", not "due": the strip also holds all-day work, and timed deadlines are pins on the timeline.
@@ -52,6 +53,10 @@ struct DayContent: View {
 }
 
 extension DayContent {
+    /// The groups above the schedule when Today has room for full rows. An empty one is left out.
+    static func groups(overdue:[PlanEvent], allDay:[PlanEvent]) -> [(title:String, events:[PlanEvent])] {
+        [("Overdue",overdue.filter { !$0.locked }),("All day",allDay)].filter { !$0.1.isEmpty }
+    }
     /// The "All day" strip: date-only deadlines, all-day blocks and all-day repeating occurrences.
     static func allDay(_ day:PlanDay) -> [PlanEvent] { day.events.filter { $0.start.time == nil && !$0.locked } }
     /// What the timeline draws. On Today, deadlines that have passed are in Overdue instead.
