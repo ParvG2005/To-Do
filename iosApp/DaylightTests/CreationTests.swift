@@ -174,6 +174,20 @@ struct CreationTests {
         #expect(app.creation(list: nil, parent: nil).task.title == "Essay")
     }
 
+    @Test func discardingAStepKeepsTheTaskDraftAndADiscardedTaskIsNotWrittenAgain() throws {
+        let app = try planner(), parent = try add(app, "Assignment")
+        form(app, "Essay").keep()
+        app.creating = nil
+        form(app, "Outline", parent: parent).discard()
+        #expect(app.unfinished()?.title == "Essay")
+        app.creating = nil
+        let essay = app.creation(list: nil, parent: nil)
+        essay.discard()
+        essay.task.notes = "Typed just before Discard"
+        essay.keep()
+        #expect(app.unfinished() == nil)
+    }
+
     // MARK: Layout
 
     @Test func theLayoutIsRememberedAndLosesNothing() throws {

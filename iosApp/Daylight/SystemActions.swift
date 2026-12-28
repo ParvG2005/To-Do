@@ -136,7 +136,7 @@ extension Planner {
         let alert = UIAlertController(title:"Discard your changes?",message:"Opening this closes what you’re editing.",preferredStyle:.alert)
         alert.addAction(UIAlertAction(title:"Keep editing",style:.cancel))
         alert.addAction(UIAlertAction(title:"Discard",style:.destructive) { [self] _ in
-            if case .capture = modal { forgetDraft() }
+            if isCapturing { creating?.discard() }
             action()
         })
         top.present(alert,animated:true)

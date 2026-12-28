@@ -178,7 +178,8 @@ struct Reading {
     @ObservationIgnored private var kept: NewTask
     /// What Add another carried over. On its own it is nothing to lose.
     private var carried: NewTask?
-    private var added = false
+    /// Added or discarded: nothing more is saved from this sheet.
+    private var closed = false
 
     init(_ model: Planner, parent: String?, start: NewTask) {
         self.model = model
@@ -205,7 +206,7 @@ struct Reading {
     }
     /// A step is never the one draft: it belongs to the task it was opened from.
     var keeps: Bool { parent == nil }
-    var ready: Bool { !task.input.isEmpty && !added }
+    var ready: Bool { !task.input.isEmpty && !closed }
     var isPrivate: Bool {
         !model.state.isPublic([parent].compactMap(\.self) + task.waitsOn + task.holdsUp) || !model.state.isPublicList(task.listId)
             || task.tracker.map { model.state.tracking.item($0.trackerId)?.isPrivate != false } == true
@@ -256,9 +257,14 @@ struct Reading {
 
     /// Writes the draft when it changed. One about something Private stays in memory.
     func keep() {
-        guard keeps, !added, task != kept else { return }
+        guard keeps, !closed, task != kept else { return }
         kept = task
         if started { model.keepDraft(task) } else { model.forgetDraft() }
+    }
+
+    func discard() {
+        closed = true
+        if keeps { model.forgetDraft() }
     }
 
     /// Saves the task as one change. With `another` the sheet stays for the next one in the same list and on the same day.
@@ -286,7 +292,7 @@ struct Reading {
         let message = another ? "“\(fields["title"] ?? "")” added" : parent == nil ? "Task added" : "Step added"
         guard model.create(fields, skipped == 0 ? message : message + " · \(skipped) not linked", view: !another) else { return false }
         if keeps { model.forgetDraft() }
-        guard another else { added = true; return true }
+        guard another else { closed = true; return true }
         var next = NewTask(listId: task.listId, day: task.day, dropDay: task.dropDay, open: task.open)
         next.work = now.work.map { WorkBlock(date: $0.date) }
         task = next

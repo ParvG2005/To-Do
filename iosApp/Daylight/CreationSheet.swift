@@ -77,7 +77,7 @@ private struct CreationForm: View {
         }
         .onDisappear { model.speech.stop() }
         .alert("Discard draft?", isPresented: $closing) {
-            Button("Discard", role: .destructive) { model.forgetDraft(); dismiss() }
+            Button("Discard", role: .destructive) { form.discard(); dismiss() }
             if form.keeps { Button("Keep for later") { form.keep(); dismiss() } }
             Button("Keep editing", role: .cancel) {}
         } message: { Text(form.parent == nil ? "This task hasn’t been added yet." : "This step hasn’t been added yet.") }
