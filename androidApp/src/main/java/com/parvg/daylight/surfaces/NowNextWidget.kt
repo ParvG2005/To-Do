@@ -5,10 +5,12 @@ import android.content.ComponentName
 import android.content.Context
 import android.text.format.DateFormat
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.glance.*
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
+import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.action.actionStartActivity
 import androidx.glance.layout.*
 import androidx.glance.text.Text
@@ -31,7 +33,10 @@ class NowNextReceiver : DaylightReceiver() {
         refreshWidgets(context)
     }
 }
-internal class NowNextWidget : DaylightWidget(WidgetKind.NOW)
+internal class NowNextWidget : DaylightWidget(WidgetKind.NOW) {
+    // Otherwise the preview is drawn at the smallest height, which has room for one line only.
+    override val previewSizeMode = SizeMode.Responsive(setOf(DpSize(180.dp, 110.dp)))
+}
 
 /** One line of the widget. [open] is what a tap opens: "today", "focus" or "task" with its [id] and [occurrence]. */
 internal data class WidgetRow(val label: String, val title: String, val open: String, val id: String? = null, val occurrence: String? = null, val locked: Boolean = false) {
