@@ -7,7 +7,7 @@ struct PreferencesScreen: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
-                PageHeader(back: "Today", title: "Settings")
+                PageHeader(back: model.backTitle(.settings), title: "Settings")
                 group("General") {
                     Button { model.path.append(.pro) } label: {
                         row("Daylight Pro", model.pro.available ? "Preview active" : "")

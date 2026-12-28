@@ -19,9 +19,7 @@ struct FoldersScreen: View {
     var body: some View {
         ScrollView {
             VStack(alignment:.leading,spacing:18) {
-                HStack {
-                    Text("Lists").font(.head()).tracking(-0.6)
-                    Spacer()
+                TitleBar(words:"Lists") { Text("Lists").font(.head()).tracking(-0.6) } actions: {
                     Button { model.modal = .folder(nil) } label: { Image(systemName:"plus").foregroundStyle(.white).frame(width:44,height:44).background(Color.action,in:Circle()) }.accessibilityLabel("New list")
                     Menu {
                         HistoryButtons()

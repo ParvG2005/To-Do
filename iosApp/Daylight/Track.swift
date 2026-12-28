@@ -8,9 +8,7 @@ struct TrackScreen: View {
         let book = model.state.tracking
         ScrollView {
             VStack(alignment:.leading,spacing:20) {
-                HStack {
-                    Text("Track").font(.head())
-                    Spacer()
+                TitleBar(words:"Track") { Text("Track").font(.head()) } actions: {
                     Menu {
                         Button("New tracker",systemImage:"plus") { model.modal = .trackStart }
                         Button("Excuse all trackers",systemImage:"calendar.badge.minus") { model.path.append(.trackExcuses("")) }

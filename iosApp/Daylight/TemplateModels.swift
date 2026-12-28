@@ -188,7 +188,7 @@ extension Planner {
     var publicTemplatePages: [Page] {
         let stay = path.allSatisfy { page in
             switch page {
-            case .templates, .settings: true
+            case .templates, .settings, .profile, .goals, .goal: true
             case .template(let id): !templates.isPrivate(id)
             default: false
             }

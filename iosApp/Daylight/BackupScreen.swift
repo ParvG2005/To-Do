@@ -19,7 +19,7 @@ struct BackupDocument: FileDocument {
 struct BackupReceipt: Decodable {
     let ok: Bool
     let data, error, exportDate: String?
-    let includesPrivate: Bool?
+    let includesPrivate, includesProfile: Bool?
     let tasks, lists, trackers, entries, schemaVersion: Int?
     struct Failure: LocalizedError {
         let message: String
@@ -37,6 +37,7 @@ struct BackupScreen: View {
     @Environment(\.self) private var environment
     @AppStorage("lastSuccessfulExport") private var lastExport: Double = 0
     @State private var includePrivate = false
+    @State private var includeName = false
     @State private var exporting = false
     @State private var importing = false
     @State private var document: BackupDocument?
@@ -68,6 +69,10 @@ struct BackupScreen: View {
                         }
                     }.padding(16)
                     Divider()
+                    if model.person.name != nil {
+                        Toggle("Include your name",isOn:$includeName).padding(16)
+                        Divider()
+                    }
                     HStack {
                         Text("Last export")
                         Spacer()
@@ -154,8 +159,7 @@ struct BackupScreen: View {
         let privateRequested = includePrivate
         if privateRequested, !(await authorize()) { return }
         do {
-            let version = Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "1.0"
-            let receipt = try BackupReceipt.read(model.store.exportBackup(includePrivate:privateRequested,appVersion:version))
+            let receipt = try model.backup(includePrivate:privateRequested,includeProfile:includeName)
             guard let raw = receipt.data, let bytes = Data(base64Encoded:raw) else { throw CocoaError(.fileReadCorruptFile) }
             document = BackupDocument(bytes:bytes)
             exporting = true
@@ -185,6 +189,7 @@ struct BackupScreen: View {
             model.message = nil
             model.deselect()
             model.lock.lock()
+            model.book.forget()
             model.reload()
             model.syncPrivacy()
             model.reminders.requestRefresh()

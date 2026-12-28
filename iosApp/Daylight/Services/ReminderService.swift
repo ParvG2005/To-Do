@@ -207,6 +207,7 @@ struct ReminderReport: Decodable {
     }
     private func handle(_ raw: String, action: String, authenticated: Bool) async {
         guard let model, let item = try? JSONDecoder().decode(DeviceReminder.self, from: Data(raw.utf8)) else { return }
+        if action == "log" || action == UNNotificationDefaultActionIdentifier { model.visit() }
         if action == "log" || (action == UNNotificationDefaultActionIdentifier && item.category != "task") {
             if item.isPrivate && !model.state.unlocked { guard await model.unlock() else { return } }
             do {

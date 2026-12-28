@@ -35,9 +35,12 @@ struct PlanScreen: View {
         let report = model.report(first,last,list:selection?.listId,tag:selection?.tag)
         ScrollView {
             VStack(alignment:.leading,spacing:16) {
-                Picker("Plan period",selection:$period) {
-                    ForEach(PlanPeriod.allCases,id:\.self) { Text($0.rawValue).tag($0) }
-                }.pickerStyle(.segmented).frame(minHeight:42)
+                HStack(spacing:4) {
+                    Picker("Plan period",selection:$period) {
+                        ForEach(PlanPeriod.allCases,id:\.self) { Text($0.rawValue).tag($0) }
+                    }.pickerStyle(.segmented).frame(minHeight:42)
+                    Avatar()
+                }
                 if period == .custom { customHeader(report,first,last) }
                 else { heading(report,first,last) }
                 switch period {
