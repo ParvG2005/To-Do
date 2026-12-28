@@ -18,10 +18,12 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.*
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import daylight.core.*
@@ -151,7 +153,8 @@ fun PlanScreen(model: Planner, initialMode: Int = 1, provided: Plan? = null) {
         else -> active?.name ?: "Custom range"
     }
     val detail = when (mode) {
-        0 -> if (plan == null) "" else "${duration(plan.minutes)} planned · ${plan.due} due"
+        0 -> if (plan == null) "" else "${duration(plan.minutes)} planned · ${plan.due} due" +
+            if (plan.days.all { it.capacitySet }) "" else " · Capacity not set"
         2 -> start.year.toString()
         else -> spanLabel(start, end) + (if (mode == 3) " · ${1 + end.toEpochDay() - start.toEpochDay()} days" else "") +
             (plan?.let { " · ${duration(it.minutes)} planned" } ?: "")
@@ -470,7 +473,6 @@ private fun PlanTotals(plan: Plan, month: Boolean) {
     }
 }
 
-private data class BlockMove(val item: PlanEvent, val origin: LocalDate, val target: LocalDate)
 private data class DragItem(val id: String, val origin: LocalDate?, val event: PlanEvent? = null)
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
@@ -489,9 +491,13 @@ private fun CapacityDays(model: Planner, plan: Plan, custom: Boolean, open: (Loc
     var drag by remember(plan) { mutableStateOf<DragItem?>(null) }
     var cursor by remember { mutableStateOf(Offset.Zero) }
     var container by remember { mutableStateOf(Offset.Zero) }
-    var move by remember { mutableStateOf<BlockMove?>(null) }
+    // A repeating block that was dropped, until the user says which dates move with it.
+    var move by remember { mutableStateOf<Pair<PlanEvent, MovePreview>?>(null) }
+    var change by remember { mutableStateOf<PlanEvent?>(null) }
+    var full by remember { mutableStateOf<String?>(null) }
+    var clash by remember { mutableStateOf<PlanEvent?>(null) }
     var choose by remember { mutableStateOf<DragItem?>(null) }
-    OnRelock(model) { move = null; choose = null }
+    OnRelock(model) { move = null; choose = null; change = null; full = null; clash = null }
     var viewport by remember { mutableStateOf(Rect.Zero) }
     // Resolve the current visible item in list coordinates, including any auto-scroll
     // since the last pointer event. Offscreen rows never remain as drop targets.
@@ -503,22 +509,20 @@ private fun CapacityDays(model: Planner, plan: Plan, custom: Boolean, open: (Loc
         }?.key as? String ?: return null
         return key.substringBefore('/').takeIf { it in deadlines }?.let(LocalDate::parse)
     }
-    val hit = targetDate()
-    fun commit(edit: BlockMove, scope: String) {
-        val event = edit.item
-        val block = movedBlock(requireNotNull(event.block), edit.origin, edit.target)
-        if (model.send(EditBlock(event.taskId, block, event.occurrenceId, scope), "Work block moved")) {
-            if (model.item(event.taskId)?.warning == true) model.toast("Scheduled before a prerequisite finishes", model.message?.change)
-        }
-    }
+    // Every pass over the list reports a new layout, so only a new day may redraw the page.
+    val hit by remember(deadlines) { derivedStateOf(::targetDate) }
+    fun request(event: PlanEvent, origin: LocalDate, target: LocalDate) =
+        model.moveOf(event, model.startOf(event).plusDays(target.toEpochDay() - origin.toEpochDay()))
     fun drop(item: DragItem, target: LocalDate) {
         val origin = item.origin
         if (item.event == null || origin == null) {
             model.selectedDate = target
             model.sheet("schedule/" + item.id)
         } else if (origin != target) {
-            val edit = BlockMove(item.event, origin, target)
-            if (item.event.occurrenceId != null) move = edit else commit(edit, "all")
+            val event = item.event
+            val preview = model.previewMove(request(event, origin, target))
+            if (preview == null) model.error = "This work can’t be moved. Open the task to change it."
+            else if (event.occurrenceId != null) move = event to preview else model.saveMove(event, preview, "all")
         }
     }
     val wire = DragWire(
@@ -544,7 +548,7 @@ private fun CapacityDays(model: Planner, plan: Plan, custom: Boolean, open: (Loc
                 cursor.y > viewport.bottom - 80 -> 14f
                 else -> break
             }
-            scroll.dispatchRawDelta(delta)
+            if (scroll.dispatchRawDelta(delta) == 0f) break
             kotlinx.coroutines.delay(16)
         }
     }
@@ -560,7 +564,7 @@ private fun CapacityDays(model: Planner, plan: Plan, custom: Boolean, open: (Loc
                 item(key = day.date, contentType = "capacity") {
                     val date = LocalDate.parse(day.date)
                     val closed = day.closed
-                    val over = !closed && day.minutes > day.capacity
+                    val over = day.over > 0
                     val today = date == model.today
                     val target = hit == date
                     CapacitySlice(first = i == 0, last = lastDay && due.isEmpty()) {
@@ -582,14 +586,17 @@ private fun CapacityDays(model: Planner, plan: Plan, custom: Boolean, open: (Loc
                                     }
                                 }
                                 CapacityMeter(day, Modifier.weight(2f))
-                                Column(Modifier.weight(1.2f), horizontalAlignment = Alignment.End) {
+                                Column(Modifier.weight(1.2f).then(if (!over) Modifier else Modifier.heightIn(min = 48.dp)
+                                    .clickable(onClickLabel = "See choices") { full = day.date }),
+                                    horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.Center) {
                                     val load = loadLabel(day.minutes, closed)
-                                    Text(load, Modifier.spoken(load), style = type.titleSmall,
+                                    Text(load, Modifier.spoken(load), style = type.titleSmall, textAlign = TextAlign.End,
                                         color = when { over -> colors.error; closed -> colors.secondary; else -> colors.onSurface })
                                     if (over) {
-                                        val extra = "Over by ${duration(day.minutes - day.capacity)}"
-                                        Text(extra, Modifier.spoken(extra), style = type.labelSmall, color = colors.error)
+                                        val extra = overText(day.over)
+                                        Text(extra, Modifier.spoken(extra), style = type.labelSmall, color = colors.error, textAlign = TextAlign.End)
                                     }
+                                    if (!day.capacitySet) Text("Capacity not set", style = type.labelSmall, color = colors.secondary, textAlign = TextAlign.End)
                                     if (day.recurringMinutes > 0) {
                                         val recurring = "↻ " + duration(day.recurringMinutes)
                                         Text(recurring, Modifier.spoken(recurring), style = type.labelSmall, color = plum)
@@ -603,7 +610,7 @@ private fun CapacityDays(model: Planner, plan: Plan, custom: Boolean, open: (Loc
                                     val timed = item.block?.time != null
                                     DragPill(DragItem(item.taskId, date, item), wire, task.title, item.blockedBy.isNotEmpty(), item.overlap,
                                         drag?.event == item, if (timed) model.time(localStart(item, model, date).toString()) else "All day",
-                                        if (timed) duration(item.minutes) else null)
+                                        if (timed) duration(item.minutes) else null, moveActions(model, item))
                                 }
                             }
                         }
@@ -615,9 +622,12 @@ private fun CapacityDays(model: Planner, plan: Plan, custom: Boolean, open: (Loc
                         Column(Modifier.fillMaxWidth().background(if (hit?.toString() == day.date) colors.primaryContainer else colors.surface)
                             .padding(start = 12.dp, end = 12.dp, bottom = if (last) 2.dp else 0.dp)) {
                             tasks[event.taskId]?.let { task ->
-                                Line(task.title, model.due(event.start), Icons.Rounded.Flag) {
+                                Column(Modifier.fillMaxWidth().clickable {
                                     model.nextId = event.occurrenceId
                                     model.open("task/" + task.id)
+                                }.heightIn(min = 52.dp).padding(horizontal = 14.dp, vertical = 8.dp), verticalArrangement = Arrangement.Center) {
+                                    Text(task.title, style = type.bodyLarge)
+                                    DueMark(model, event.start)
                                 }
                             }
                         }
@@ -660,18 +670,34 @@ private fun CapacityDays(model: Planner, plan: Plan, custom: Boolean, open: (Loc
                 Column {
                     Spacer(Modifier.height(14.dp))
                     PlanTotals(plan, month = false)
-                    val summary = "${plan.taskCount} tasks · ${plan.commitments} commitments · ${duration(plan.capacity)} capacity"
+                    val summary = "${plan.taskCount} tasks · ${plan.commitments} commitments · " +
+                        if (plan.days.any { it.capacitySet }) "${duration(plan.capacity)} capacity" else "Capacity not set"
                     Text(summary, Modifier.spoken(summary).padding(vertical = 12.dp), style = type.bodySmall, color = colors.secondary)
                 }
             }
         }
         drag?.let { current ->
-            Surface(Modifier.offset {
-                IntOffset((cursor.x - container.x).roundToInt() - 80, (cursor.y - container.y).roundToInt() - 70)
-            }.widthIn(max = 220.dp), shape = shape, color = colors.surface, shadowElevation = 6.dp,
+            val event = current.event
+            val origin = current.origin
+            val day = hit
+            val preview = rememberPreview(model, if (event != null && origin != null && day != null) request(event, origin, day) else null)
+            Surface(Modifier.testTag("move-preview").layout { item, limits ->
+                // Above the finger and inside the page, whatever its size.
+                val card = item.measure(limits.copy(minWidth = 0, minHeight = 0))
+                layout(0, 0) {
+                    card.place(((cursor.x - container.x).roundToInt() - card.width / 2).coerceIn(0, (limits.maxWidth - card.width).coerceAtLeast(0)),
+                        ((cursor.y - container.y).roundToInt() - card.height - 28.dp.roundToPx()).coerceAtLeast(0))
+                }
+            }.widthIn(max = 280.dp), shape = shape, color = colors.surface, shadowElevation = 6.dp,
                 border = BorderStroke(1.dp, colors.primary)) {
-                Text(tasks[current.id]?.title.orEmpty(), Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                    style = type.titleSmall, color = colors.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(tasks[current.id]?.title.orEmpty(), style = type.titleSmall, color = colors.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (event != null && preview != null && hit != origin) {
+                        val start = model.startOf(event.copy(start = preview.block.start()))
+                        Text(start.toLocalDate().print("EEE d MMM") + if (event.block?.time == null) "" else " " + model.time(start.toLocalTime().toString()), style = type.bodyMedium)
+                        MoveFacts(model, preview, remember(event) { model.deadlineOf(event) })
+                    }
+                }
             }
         }
     }
@@ -680,27 +706,27 @@ private fun CapacityDays(model: Planner, plan: Plan, custom: Boolean, open: (Loc
             LazyColumn {
                 item {
                     Line("Open task", icon = Icons.Rounded.OpenInNew) { choose = null; model.nextId = item.event?.occurrenceId; model.open("task/" + item.id) }
+                    item.event?.let { event ->
+                        Line("Move or change length", icon = Icons.Rounded.Schedule) { choose = null; change = event }
+                        if (event.overlap) Line("See what it overlaps", icon = Icons.Rounded.FilterNone) { choose = null; clash = event }
+                    }
                     Section("Move block to")
                 }
                 items(plan.days, key = { it.date }) { day ->
                     val date = LocalDate.parse(day.date)
-                    if (date != item.origin) Line(date.print("EEE d MMM"), duration(day.minutes)) {
+                    if (date != item.origin) Line(date.print("EEE d MMM"), loadLabel(day.minutes, day.closed)) {
                         choose = null; drop(item, date)
                     }
                 }
             }
         }, confirmButton = { TextButton({ choose = null }) { Text("Cancel") } })
     }
-    move?.let { edit ->
-        ModalBottomSheet(onDismissRequest = { move = null }, sheetMaxWidth = 600.dp, containerColor = colors.surface) {
-            Column(Modifier.padding(horizontal = 20.dp).verticalScroll(rememberScrollState())) {
-                Text("Move recurring block", style = type.headlineMedium)
-                listOf("one" to "This occurrence", "future" to "This and future occurrences",
-                    "all" to "All occurrences").forEach { (key, label) ->
-                    Line(label) { move = null; commit(edit, key) }
-                }
-            }
-        }
+    move?.let { (event, preview) -> ScopeSheet({ move = null }) { scope -> model.saveMove(event, preview, scope) } }
+    change?.let { MoveSheet(model, it) { change = null } }
+    full?.let { date -> plan.days.firstOrNull { it.date == date && it.over > 0 }?.let { OverSheet(model, it) { full = null } } }
+    clash?.let { event ->
+        plan.days.firstNotNullOfOrNull { day -> clashes(day).firstOrNull { event == it.first || event == it.second }?.let { day to it } }
+            ?.let { (day, found) -> ClashSheet(model, day, found) { clash = null } }
     }
 }
 
@@ -724,7 +750,7 @@ private class DragWire(val start: (DragItem, Offset) -> Unit, val update: (Offse
 
 @Composable
 private fun DragPill(item: DragItem, actions: DragWire, title: String, blocked: Boolean, overlap: Boolean, active: Boolean,
-                     start: String? = null, length: String? = null) {
+                     start: String? = null, length: String? = null, moves: List<CustomAccessibilityAction> = emptyList()) {
     val state = listOfNotNull("Blocked".takeIf { blocked }, "Overlap".takeIf { overlap })
     val quiet = colors.secondary
     var coordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
@@ -749,7 +775,7 @@ private fun DragPill(item: DragItem, actions: DragWire, title: String, blocked: 
                     }
                 )
             } finally { release() }
-        }.clickable { actions.click(item) }.padding(vertical = 4.dp).clip(shape)
+        }.clickable { actions.click(item) }.semantics { if (moves.isNotEmpty()) customActions = moves }.padding(vertical = 4.dp).clip(shape)
         .background(if (active) colors.primaryContainer else colors.surface)
         .border(1.dp, if (active) colors.primary else colors.outlineVariant, shape)
         .padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
@@ -773,9 +799,9 @@ private fun CapacityMeter(day: DayPlan, modifier: Modifier) {
     val marker = colors.secondary
     val ink = colors.onSurface
     Canvas(modifier.height(28.dp).semantics {
-        contentDescription = inWords("${duration(day.minutes)} planned against ${duration(day.capacity)} capacity")
+        contentDescription = inWords("${duration(day.minutes)} planned" + if (day.capacitySet) " against ${duration(day.capacity)} capacity" else ". Capacity not set")
     }) {
-        val max = maxOf(60f, day.minutes.toFloat(), day.capacity * 1.33f)
+        val max = maxOf(if (day.capacitySet) 60f else 480f, day.minutes.toFloat(), day.capacity * 1.33f)
         val y = size.height / 2f
         val scale = size.width / max
         val target = day.capacity * scale
@@ -791,14 +817,15 @@ private fun CapacityMeter(day: DayPlan, modifier: Modifier) {
                     Size((to - start - 2 * gap).coerceAtLeast(1f), stroke), CornerRadius(2.dp.toPx()))
             }
             // A closed day (capacity 0) has nothing to exceed: draw its work neutrally, not as overload.
-            if (day.closed) segment(used, end, if (event.locked) ink else marker)
+            if (!day.capacitySet) segment(used, end, color)
+            else if (day.closed) segment(used, end, if (event.locked) ink else marker)
             else {
                 segment(used, minOf(end, target), color)
                 segment(maxOf(used, target), end, red)
             }
             used = end
         }
-        drawLine(marker, Offset(target, 1f), Offset(target, size.height - 1), 1.dp.toPx(),
+        if (day.capacitySet) drawLine(marker, Offset(target, 1f), Offset(target, size.height - 1), 1.dp.toPx(),
             pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx())))
     }
 }

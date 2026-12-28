@@ -79,7 +79,7 @@ internal fun libraryRows(tasks: List<Task>, collapsed: Set<String>, root: String
 fun TaskRow(model: Planner, task: Task, includeChildren: Boolean = true,
             folds: MutableState<ArrayList<String>> = rememberSaveable(task.id) { mutableStateOf(arrayListOf()) }) {
     if (!includeChildren) {
-        TaskLine(model, BranchRow(task, 0, false))
+        TaskLine(model, BranchRow(task, 0, false), planning = true)
         return
     }
     var folded by folds
@@ -112,7 +112,7 @@ private fun highlight(value: String, query: String): AnnotatedString {
 private fun TaskLine(
     model: Planner, row: BranchRow, folded: Boolean = false, toggle: (() -> Unit)? = null,
     readOnly: Boolean = false, query: String = "", reorder: Modifier? = null, isTarget: Boolean = false,
-    inbox: Boolean = false
+    inbox: Boolean = false, planning: Boolean = false
 ) {
     val task = row.task
     var menu by remember { mutableStateOf(false) }
@@ -197,17 +197,21 @@ private fun TaskLine(
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
                 val details = listOfNotNull(
                     if (blocked) "Blocked by " + (model.item(task.blockedBy.first())?.title ?: "Private task") else null,
-                    task.deadline?.let(model::due),
+                    // In Today and Plan the deadline has its own line, with a flag.
+                    task.deadline?.takeIf { !planning || task.done }?.let(model::due),
                     if (row.expandable || task.total > 1) "${task.completed} of ${task.total}" else null,
                     task.tags.firstOrNull()?.let { "#$it" },
                     if (task.priority != "none") task.priority.replaceFirstChar { it.uppercase() } else null
                 ).joinToString(" · ")
-                if (details.isNotBlank() || blocked || task.repeatRule != null || task.alerts.isNotEmpty()) {
+                val due = task.deadline?.takeIf { planning && !task.done }
+                if (due != null && details.isNotBlank()) DueMark(model, due)
+                if (details.isNotBlank() || blocked || task.repeatRule != null || task.alerts.isNotEmpty() || due != null) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        if (due != null && details.isBlank()) DueMark(model, due, Modifier.weight(1f, fill = false))
                         if (blocked) Icon(Icons.Rounded.Link, "Blocked", Modifier.iconSize(16.dp), tint = colors.secondary)
                         if (task.repeatRule != null) Icon(Icons.Rounded.Repeat, "Repeats", Modifier.iconSize(16.dp), tint = plum)
                         if (task.alerts.isNotEmpty()) Icon(Icons.Rounded.Notifications, "Reminder", Modifier.iconSize(16.dp), tint = colors.secondary)
-                        Text(details, style = type.bodySmall, color = if (model.overdue(task)) colors.error else colors.secondary)
+                        Text(details, style = type.bodySmall, color = if (!planning && model.overdue(task)) colors.error else colors.secondary)
                     }
                 }
                 DropdownMenu(menu, { menu = false }, containerColor = colors.surface) {

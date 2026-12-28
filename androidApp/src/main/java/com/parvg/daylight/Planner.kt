@@ -134,9 +134,13 @@ class Planner @JvmOverloads constructor(val app:Application, val store:daylight.
         message=Notice(text,change,view)
         noticeJob=viewModelScope.launch { delay(noticeMillis(app));message=null }
     }
-    /** Reverses exactly the change a message reported. */
+    // Changes that were made as one step, the last of them first.
+    private var together=emptyList<Long>()
+    /** Reverses exactly the change a message reported, with everything that was saved together with it. */
     fun undo(change:Long) {
-        val reply=codec.parseToJsonElement(store.undoChange(change)).jsonObject
+        val reply=(if(together.firstOrNull()==change)together else listOf(change)).fold(null as JsonObject?){last,each->
+            if(last?.ok==false)last else codec.parseToJsonElement(store.undoChange(each)).jsonObject
+        }!!
         if(reply.ok) saved()
         toast(if(reply.ok)"Undone" else reply.problem)
     }
@@ -241,6 +245,30 @@ class Planner @JvmOverloads constructor(val app:Application, val store:daylight.
         lastId=reply["id"]?.jsonPrimitive?.contentOrNull
         saved(command)
         report(reply,message,lastId.takeIf{command is CreateTask && item(it)?.let(::inSight)==false})
+        return true
+    }
+    /** Saves [commands] as one step with one Undo. If one of them is refused, none stays. */
+    internal fun sendAll(commands:List<Command>,message:String):Boolean {
+        val made=ArrayDeque<Long>()
+        for(command in commands) {
+            val reply=codec.parseToJsonElement(store.execute(codec.encodeToString<Command>(command))).jsonObject
+            if(!reply.ok) {
+                made.forEach{store.undoChange(it)}
+                saved();error=reply.problem
+                return false
+            }
+            reply["change"]?.jsonPrimitive?.longOrNull?.let(made::addFirst)
+        }
+        saved()
+        together=made.toList()
+        toast(message,made.firstOrNull())
+        return made.isNotEmpty()
+    }
+    /** Runs a store call that answers like [send] does. */
+    internal fun save(message:String?,call:(daylight.store.DaylightStore)->String):Boolean {
+        val reply=codec.parseToJsonElement(call(store)).jsonObject
+        if(!reply.ok){error=reply.problem;return false}
+        saved();report(reply,message)
         return true
     }
     /** Whether the screen behind the message shows [task]. */

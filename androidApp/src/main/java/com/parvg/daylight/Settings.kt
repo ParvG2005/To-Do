@@ -38,6 +38,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.*
 import java.time.temporal.ChronoUnit
 import java.util.Base64
@@ -132,7 +133,11 @@ private fun Planner.version():String {
     }
     TrackSection("Planning and privacy")
     TrackBox {
-        SettingsLink(model,"capacity","Daily capacity")
+        SettingsLink(model,"capacity","Daily capacity",prefs.workHours?.let{"Working hours ${model.time(it.start)}–${model.time(it.end)}"})
+        HorizontalDivider(color=colors.outlineVariant)
+        RoutineSwitch(model,MORNING,"Morning priorities","Choose up to three tasks for the day")
+        HorizontalDivider(color=colors.outlineVariant)
+        RoutineSwitch(model,EVENING,"Evening wrap-up","See what is left and move what you choose")
         HorizontalDivider(color=colors.outlineVariant)
         SettingsLink(model,"memory","Memory",if(prefs.pauseLearning) "Learning paused" else null)
         HorizontalDivider(color=colors.outlineVariant)
@@ -156,18 +161,40 @@ private fun Planner.version():String {
     }
 }
 
+@Composable private fun RoutineSwitch(model:Planner,name:String,title:String,note:String) {
+    var on by remember { mutableStateOf(model.routine(name)) }
+    TrackLine(title,note) {
+        Switch(on,{on=it;model.setRoutine(name,it)},Modifier.semantics { contentDescription=title })
+    }
+}
+
 @Composable private fun CapacityEditor(model:Planner) {
     val prefs=model.state.settings
+    val hours=prefs.workHours
+    fun saveHours(start:String?,end:String?) { model.save(if(start==null)"Working hours off" else "Working hours saved") {it.saveWorkHours(start,end)} }
+    TrackSection("Working hours")
+    TrackBox {
+        TrackLine("Suggest times only in working hours") {
+            Switch(hours!=null,{saveHours(if(it)"09:00" else null,if(it)"18:00" else null)},Modifier.semantics { contentDescription="Working hours" })
+        }
+        if(hours!=null) {
+            HorizontalDivider(color=colors.outlineVariant)
+            PickTime("Start",hours.start,model) {saveHours(it.take(5),hours.end)}
+            HorizontalDivider(color=colors.outlineVariant)
+            PickTime("End",hours.end,model) {saveHours(hours.start,it.take(5))}
+        }
+    }
+    TrackSection("Time for planned work")
     val first=model.weekStart().value%7
-    var minutes by rememberSaveable {mutableStateOf(ArrayList(prefs.capacity.map {it.toString()}))}
-    Hint("Set the time available for planned work on each day. Enter minutes, or 0 for a day off.")
+    var minutes by rememberSaveable {mutableStateOf(ArrayList(prefs.capacities.map {it?.toString().orEmpty()}))}
+    Hint("Enter minutes for each day. Use 0 for a day off, or leave it empty for no limit.")
     TrackBox {
         repeat(7) { offset ->
             val i=(first+offset)%7
             Row(Modifier.fillMaxWidth().padding(12.dp),verticalAlignment=Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(weekdays[i],style=MaterialTheme.typography.titleMedium)
-                    Hint(minutes[i].toDoubleOrNull()?.duration() ?: "Enter minutes")
+                    Hint(when(val time=minutes[i].toIntOrNull()) {null->"Not set";0->"Day off";else->duration(time)})
                 }
                 TrackInput("Minutes",minutes[i],Modifier.width(120.dp),number=true) {value ->
                     if(value.length<=4 && value.all {it.isDigit()}) minutes=ArrayList(minutes).apply {set(i,value)}
@@ -175,10 +202,10 @@ private fun Planner.version():String {
             }
         }
     }
-    val valid=minutes.all {it.toIntOrNull() in 0..1440}
+    val valid=minutes.all {it.isEmpty() || it.toIntOrNull() in 0..1440}
     if(!valid) Text("Enter 0 to 1,440 minutes per day.",color=colors.error)
     TrackAction("Save capacity",valid) {
-        if(model.send(Settings(capacity=minutes.map {it.toInt()}),"Capacity updated")) model.back()
+        if(model.save("Capacity updated") {it.saveCapacity(codec.encodeToString(minutes.map {day->day.toIntOrNull()}))}) model.back()
     }
 }
 
