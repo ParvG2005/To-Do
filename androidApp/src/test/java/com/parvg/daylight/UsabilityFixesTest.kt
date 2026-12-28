@@ -339,6 +339,19 @@ class UsabilityFixesTest {
         assertEquals("today", model.destinations.tryReceive().getOrNull())
     }
 
+    /** Enter can reach the field as both a line break and the Done key. */
+    @Test fun enterSavesATaskOnce() {
+        capture("Buy stamps every Tue 7:30am")
+        val field = ui.onNodeWithTag("capture-title").fetchSemanticsNode().config
+        ui.runOnUiThread {
+            field[androidx.compose.ui.semantics.SemanticsActions.OnImeAction].action?.invoke()
+            field[androidx.compose.ui.semantics.SemanticsActions.OnImeAction].action?.invoke()
+        }
+        ui.waitForIdle()
+        assertEquals(1, model.state.tasks.count { it.title == "Buy stamps" })
+        assertEquals(listOf("07:30"), task("Buy stamps").repeatRule?.times)
+    }
+
     @Test fun relockKeepsATypedDraftUnlessItsListIsPrivate() {
         unlock()
         save(CreateList("Secret", isPrivate = true))
