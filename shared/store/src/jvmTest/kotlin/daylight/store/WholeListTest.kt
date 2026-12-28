@@ -134,4 +134,67 @@ class WholeListTest {
         assertEquals(rows(full, "occurrences").take(2), rows(fitted, "occurrences"))
         assertEquals(rows(full, "tasks").size, rows(fitted, "tasks").size)
     }
+
+    /** Four planned tasks: each has a time block, a due date, two reminders and the block's own default one. */
+    private fun Rig.planned(): String {
+        val list = run(CreateList("Makkalu"))
+        for ((i, title) in listOf("Pay school fee", "Buy drawing book", "Call class teacher", "Stitch uniform button").withIndex())
+            run(CreateTask(title, listId = list, deadline = Deadline("2026-12-2${i + 1}", "18:00"),
+                block = WorkBlock(date = "2026-12-2${i + 1}", time = "17:00", durationMin = 45),
+                alerts = listOf(Alert(anchor = "deadline", offsetMin = -60), Alert(anchor = "deadline", offsetMin = -1440))))
+        return list
+    }
+    /** The real tokenizer counts 0.28 to 0.32 tokens per character on these prompts; the estimate above is for longer ones. */
+    private fun Rig.smallPrompt(request: String) =
+        store.assistantModelMessages(request, store.assistantModel.responseTokens) { it.length / 3 }
+    private fun rows(messages: String, key: String) = codec.parseToJsonElement(codec.parseToJsonElement(messages).jsonArray[1]
+        .jsonObject.getValue("content").jsonPrimitive.content).jsonObject.getValue("context").jsonObject[key]?.jsonArray.orEmpty()
+
+    @Test fun aShortListWithBlocksAndRemindersFitsTheSmallModel() = scenario {
+        planned()
+        for (request in listOf("move everything in Makkalu to friday", "delete everything in Makkalu",
+            "Makkalu ka sab friday pe daal do", "mark everything in Makkalu done", "make everything in Makkalu high priority")) {
+            val messages = smallPrompt(request)
+            assertNotEquals("[]", messages, request)
+            assertEquals(4, promptTitles(messages).size, request)
+        }
+    }
+
+    @Test fun movingAShortPlannedListWorksFromTheTrimmedPrompt() = scenario {
+        val list = planned()
+        val request = "move everything in Makkalu to friday"
+        assertNotEquals("[]", smallPrompt(request))
+        val ids = snapshot().tasks.filter { it.listId == list }.map { it.id }
+        val answer = codec.encodeToString(AssistantAnswer("propose",
+            listOf(ScheduleTasks(ids, Deadline("2026-12-25")).assistantCall()), false, ""))
+        assertEquals("propose", codec.decodeFromString<AssistantPreview>(store.assistantModelPreview(request, answer, 5)).outcome)
+    }
+
+    @Test fun aRequestAboutRemindersOrBlocksNeverLosesThem() = scenario {
+        planned()
+        fun kept(request: String, key: String): Int {
+            val fitted = AssistantFit.fit(store.assistantContext(request), request, AssistantFit.MAX_LEVEL)
+            return codec.parseToJsonElement(fitted).jsonObject.getValue("context").jsonObject[key]?.jsonArray.orEmpty().size
+        }
+        for (request in listOf("remove the reminders from everything in Makkalu", "Makkalu ke sab reminder hata do",
+            "turn off notifications for everything in Makkalu")) {
+            assertEquals(12, kept(request, "alerts"), request)
+            assertEquals(0, kept(request, "blocks"), request)
+        }
+        for (request in listOf("delete the time blocks of everything in Makkalu", "push everything in Makkalu by an hour",
+            "Makkalu ka sab ek ghanta aage karo")) {
+            assertEquals(4, kept(request, "blocks"), request)
+            assertEquals(0, kept(request, "alerts"), request)
+        }
+        // A task named on its own keeps its details, even next to the rest of its list.
+        assertEquals(3, kept("reserve an hour for Pay school fee and move everything in Makkalu to friday", "alerts"))
+    }
+
+    @Test fun aPlannedListThatFitsKeepsEveryDetail() = scenario {
+        planned()
+        store.assistantModel = AssistantModel.LARGE
+        val messages = prompt("move everything in Makkalu to friday")
+        assertEquals(12, rows(messages, "alerts").size)
+        assertEquals(4, rows(messages, "blocks").size)
+    }
 }

@@ -16,6 +16,16 @@ internal object AssistantWholeList {
     private val finished = Regex("""\b(finished|completed|done|ticked|checked off)\b""")
     private val finishing = Regex("""\b(mark|complete|finish|tick|check|set)\b""")
 
+    private val alerts = Regex("""\b(alert\w*|remind\w*|notif\w*|alarm\w*|snooz\w*|ping\w*|nudge\w*|heads up|yaad)\b""")
+    // Moving planned time by hours or minutes needs the blocks too; moving it to a day does not.
+    private val blocks = Regex("""\b(block\w*|unblock\w*|slots?|sessions?|reserv\w*|unschedul\w*|calendar|earlier|later|hours?|hrs?|minutes?|mins?|ghant\w*)\b""")
+
+    /** Whether the request is about its tasks' reminders, which must then never be left out. */
+    fun aboutAlerts(texts: List<String>): Boolean = texts.any { alerts.containsMatchIn(words(it)) }
+
+    /** The same for the time planned for its tasks. */
+    fun aboutBlocks(texts: List<String>): Boolean = texts.any { blocks.containsMatchIn(words(it)) }
+
     /** [texts] are the request and, for a reply, the requests it answers. */
     fun asked(texts: List<String>): Boolean = texts.any { text ->
         val query = words(text)
