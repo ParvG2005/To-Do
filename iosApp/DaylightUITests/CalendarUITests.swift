@@ -31,6 +31,8 @@ final class CalendarUITests: XCTestCase {
         tap(app.buttons["Plan"])
         tap(app.buttons["Next"])
         add(app, title, "1 PM")
+        // On a short screen the "added" message lies over the new block.
+        if starting(app.buttons, title).frame.maxY > app.buttons["Capture"].firstMatch.frame.minY - 120 { app.swipeUp(velocity: .slow) }
         return app
     }
     @MainActor
