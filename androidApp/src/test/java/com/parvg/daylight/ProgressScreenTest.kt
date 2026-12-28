@@ -33,6 +33,8 @@ class ProgressScreenTest : ScreenTest("2026-12-16T10:29:00Z") {
         reach(hasText(label), "progress")
         return ui.onAllNodes(hasText(label) and isRow).onFirst().fetchSemanticsNode().config[SemanticsProperties.Text].map { it.toString() }
     }
+    /** A row that comes with the next answer. The last one stays on screen until then. */
+    private fun coming(label: String): List<String> { ui.waitUntil(8000) { runCatching { number(label) }.isSuccess }; return number(label) }
     private fun open(label: String) { ready(); reach(hasText(label), "progress"); find(hasText(label) and hasClickAction()).performClick(); follow() }
     private fun picture(start: String): String {
         val what = hasContentDescription(start, substring = true) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Image)
@@ -144,6 +146,33 @@ class ProgressScreenTest : ScreenTest("2026-12-16T10:29:00Z") {
         tap("Day")
         val line = picture("The day in order")
         assertTrue(line, "9 AM Graph problems, 1 hour, done" in line && "11:30 AM Seminar slides, 1 hour 30 minutes, overlaps" in line)
+    }
+
+    /** Someone who has just begun gets one sentence, not a column of zeros. The rows come with the first finished task. */
+    @Test fun aNewLibraryIsNotAColumnOfZeros() {
+        val essay = save(CreateTask("Essay"))
+        show("progress")
+        reach(hasText("Nothing finished or moved yet."), "progress")
+        for (label in listOf("On time", "Late", "Postponed", "Carried over")) assertEquals(label, 0, count(label))
+        ui.runOnIdle { planner.toggle(listOf(essay), true) }
+        assertTrue("1" in coming("Finished"))
+        assertTrue("0" in number("Postponed"))
+        assertEquals(0, count("Nothing finished or moved yet."))
+    }
+
+    /** Nothing went well or badly on days that have not come. A deadline there that is already met still counts. */
+    @Test fun aWeekToComeHasNotGoneAnywhere() {
+        sample()
+        show("progress")
+        press("Next week")
+        seen("21 – 27 Dec")
+        reach(hasText("Planned time"), "progress")
+        ui.onNodeWithTag("progress").performScrollToIndex(0)
+        assertEquals(0, count("How it went") + count("So far") + count("Postponed") + count("Compared with"))
+        val fee = save(CreateTask("Exam fee", deadline = Deadline("2026-12-22")))
+        done(fee)
+        assertTrue("1" in coming("On time"))
+        assertEquals(0, count("How it went"))
     }
 
     /** With nothing there, one sentence stands where a chart would be. */

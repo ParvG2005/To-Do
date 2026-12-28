@@ -65,7 +65,7 @@ private fun Planner.before(view: ProgressView) = view.earlier.let { called(view.
 
 /** "2 more than this time last week". Null while there is too little to compare, or nothing on the other side. */
 private fun Planner.changeText(view: ProgressView, what: String): String? {
-    val c = view.change(what)?.takeIf { view.enoughData } ?: return null
+    val c = view.change(what)?.takeIf { view.enoughData && view.current.length > 0 } ?: return null
     val percent = what == "done" || what == "onTime"
     // Either side can be the empty one. The page already says so about its own days.
     if (c.nothing) return if (what == "done" && view.earlier.percent == null) "Nothing was planned ${before(view)}"
@@ -159,7 +159,8 @@ private fun priorityName(key: String?) = when (key) { null, "none" -> "No priori
                 Action(Icons.Rounded.ChevronRight, "Next $name") { step(1) }
             }
         }
-        Against(model, ask, start, end, change)
+        // Days to come have nothing to hold against others yet.
+        if (start <= model.today) Against(model, ask, start, end, change)
     }
 }
 
@@ -252,8 +253,12 @@ private fun LazyListScope.page(model: Planner, view: ProgressView, narrowed: Boo
         view.now?.carriedOver?.takeIf { it.isNotEmpty() }?.let { row("Left from yesterday", "yesterday", it.size) },
         row("Conflicts", "conflicts", p.conflicts.size, "Planned at the same time".takeIf { p.conflicts.isNotEmpty() }))) }
 
-    item("so far label") { SectionLabel(if (running) "So far" else "How it went", Modifier.padding(top = 10.dp)) }
-    item("so far") {
+    // Days to come have not gone well or badly yet, and a new library has no zeros to compare.
+    val still = listOf(p.finished, p.onTime, p.late, p.postponed, p.carriedOver, p.missed, p.skipped, p.added).all { it.isEmpty() }
+    val coming = p.start > today
+    if (!still || !coming) item("so far label") { SectionLabel(if (running || coming) "So far" else "How it went", Modifier.padding(top = 10.dp)) }
+    if (still && !coming && !view.enoughData) item("so far") { Hint("Nothing finished or moved" + if (running) " yet." else ".") }
+    else if (!still || !coming) item("so far") {
         val settled = p.onTime.size + p.late.size
         fun kept(what: String, vararg more: String?) = (listOf(*more) + model.changeText(view, what)).filterNotNull().joinToString(" · ").ifEmpty { null }
         val unplanned = p.finished.size - p.finished.count { it in p.planned.toSet() }
