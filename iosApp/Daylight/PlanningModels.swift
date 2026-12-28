@@ -202,7 +202,7 @@ extension Planner {
     /// "Fri 1 Jan 5 PM", or "Fri 1 Jan · End of day".
     func label(_ due:Due) -> String { label(due,nil) }
     func label(_ due:Due, _ days:TemplateDays?) -> String { name(due,days) + (due.time == nil ? " · End of day" : "") }
-    /// The day and time: "Fri 1 Jan 5 PM", or "Day 4 5 PM" in a template.
+    /// The day and time: "Fri 1 Jan 5 PM", or "Day 4, 5 PM" in a template.
     func name(_ due:Due, _ days:TemplateDays?) -> String { days?.name(due,state.settings.timeFormat) ?? due.label(now,state.settings.timeFormat) }
     /// "Every week · Fri · 5 PM".
     func label(_ rule:RepeatRule) -> String {

@@ -98,6 +98,9 @@ final class TemplatesUITests: XCTestCase {
         app.swipeUp()
         XCTAssertTrue(app.buttons["Remove repeat"].waitForExistence(timeout: 6))
         XCTAssertFalse(app.switches["Pause series"].exists)
+        // On iPhone Duo's outer screen iOS puts the bar away while a page scrolls down. A small pull brings it back.
+        let middle = app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5))
+        middle.press(forDuration: 0.05, thenDragTo: middle.withOffset(CGVector(dx: 0, dy: 70)))
         tap(app.navigationBars.buttons["Cancel"])
         XCUIDevice.shared.orientation = .landscapeLeft
         XCTAssertTrue((name.value as? String ?? "").contains("!"), "Turning the phone keeps the open step")
