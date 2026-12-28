@@ -64,8 +64,7 @@ internal fun checkTask(task: Task, zone: TimeZone) {
     require(!task.trashRoot || task.deletedAt != null)
     require(task.readyToStart == task.alerts.any { it.kind == "ready-to-start" })
     validateDeadline(task.deadline, zone)
-    require(task.deadlineMoves.size <= 20)
-    task.deadlineMoves.forEach { validateDeadline(it.from, zone); validateDeadline(it.to, zone) }
+    for (moves in listOf(task.deadlineMoves, task.otherDeadlineMoves)) checkDeadlineMoves(moves, zone)
     validateBlocks(task.blocks, zone)
     checkMoves(task.blockMoves, zone)
     checkAlerts(task.alerts)
@@ -75,6 +74,14 @@ internal fun checkTask(task: Task, zone: TimeZone) {
     checkVersions(task.versions + task.earlierRules.flatMap {
         it.versions + RuleVersion(it.rule, it.rule.startDate, it.blocks, it.deadline)
     }, zone)
+}
+
+private fun checkDeadlineMoves(moves: List<DeadlineMove>, zone: TimeZone) {
+    require(moves.size <= 20)
+    moves.forEach {
+        validateDeadline(it.from, zone); validateDeadline(it.to, zone)
+        require(it.scope in setOf(null, "future", "all"))
+    }
 }
 
 private fun checkMoves(moves: List<BlockMove>, zone: TimeZone) {
@@ -182,10 +189,7 @@ internal fun State.validateBackup(env: Environment) {
         validateDeadline(occ.deadline, zone)
         validateBlocks(occ.blocks, zone)
         checkMoves(occ.blockMoves, zone)
-        for (moves in listOf(occ.startMoves, occ.deadlineMoves)) {
-            require(moves.size <= 20)
-            moves.forEach { validateDeadline(it.from, zone); validateDeadline(it.to, zone) }
-        }
+        for (moves in listOf(occ.startMoves, occ.deadlineMoves, occ.otherDeadlineMoves)) checkDeadlineMoves(moves, zone)
         occ.completedZone?.let(TimeZone::of)
     }
     presets.values.forEach { validateSetup(it, zone) }

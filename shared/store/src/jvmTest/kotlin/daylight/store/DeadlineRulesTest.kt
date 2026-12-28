@@ -92,6 +92,56 @@ class DeadlineRulesTest {
         assertNull(state(diary))
     }
 
+    private fun DeadlineMove.text() = listOfNotNull(from?.date, "->", to?.date, scope).joinToString(" ")
+
+    @Test fun aDeadlineSetAgainIsInTheHistory() = scenario {
+        val id = run(CreateTask("Essay"))
+        set(id, Deadline("2026-12-18")).done()
+        assertEquals(emptyList(), task(id).deadlineHistory, "a first deadline is not a change")
+        now += 1.minutes; set(id, null).done()
+        now += 1.minutes; set(id, Deadline("2026-12-20")).done()
+        now += 1.minutes; set(id, Deadline("2026-12-21")).done()
+        assertEquals(listOf("2026-12-18 ->", "-> 2026-12-20", "2026-12-20 -> 2026-12-21"), task(id).deadlineHistory.map { it.text() })
+        assertEquals(2, task(id).deadlineMoves.size, "what counts as a move stays the same")
+        run(Undo); run(Undo)
+        assertEquals(listOf("2026-12-18 ->"), task(id).deadlineHistory.map { it.text() })
+    }
+
+    @Test fun oneDateOfARepeatRemembersADeadlineSetAgain() = scenario {
+        val id = run(CreateTask("Report", deadline = Deadline("2026-12-14", "17:00"), repeatRule = RepeatRule("daily", "2026-12-14")))
+        set(id, null, "2026-12-16", "one").done()
+        now += 1.minutes; set(id, Deadline("2026-12-17"), "2026-12-16", "one").done()
+        assertEquals(listOf("2026-12-16 ->", "-> 2026-12-17"), store.occurrence(id, "$id@2026-12-16")!!.deadlineHistory.map { it.text() })
+        assertEquals(emptyList(), task(id).deadlineHistory)
+    }
+
+    @Test fun aDeadlineChangedForSeveralDatesIsInTheHistory() = scenario {
+        val id = run(CreateTask("Report", deadline = Deadline("2026-12-14", "17:00"), repeatRule = RepeatRule("daily", "2026-12-14")))
+        set(id, Deadline("2026-12-17", "17:00"), "2026-12-16", "future").done()
+        now += 1.minutes; set(id, null, "2026-12-16", "all").done()
+        now += 1.minutes; set(id, Deadline("2026-12-16", "09:00"), "2026-12-16", "all").done()
+        now += 1.minutes; set(id, Deadline("2026-12-16", "09:00"), "2026-12-16", "all").done()
+        now += 1.minutes; run(EditTask(id, title = "Weekly report"))
+        now += 1.minutes; run(ScheduleTasks(listOf(id)))
+        val wanted = listOf("2026-12-16 -> 2026-12-17 future", "2026-12-17 -> all", "-> 2026-12-16 all", "2026-12-16 -> future")
+        assertEquals(wanted, task(id).deadlineHistory.map { it.text() })
+        assertEquals(emptyList(), task(id).deadlineMoves)
+        val file = backupResult(store.exportBackup(false, "1.3")).data!!
+        run(DeleteTasks(listOf(id)))
+        backupResult(store.restoreBackup(file, true))
+        assertEquals(wanted, task(id).deadlineHistory.map { it.text() })
+        assertEquals(emptyList(), task(run(ApplyTemplate(run(SaveTemplate(id))))).deadlineHistory, "a copy starts clean")
+    }
+
+    @Test fun aDeadlineChangedForAWholeRepeatNamesItsNextDate() = scenario {
+        val id = run(CreateTask("Report", deadline = Deadline("2026-12-14", "17:00"), repeatRule = RepeatRule("daily", "2026-12-14")))
+        run(CompleteTasks(listOf(id), true, occurrenceId = "$id@2026-12-14"))
+        run(ScheduleTasks(listOf(id), Deadline("2026-12-15", "09:00")))
+        val change = task(id).deadlineHistory.single()
+        assertEquals(listOf("2026-12-15", "17:00", "2026-12-15", "09:00", "all"),
+            listOf(change.from?.date, change.from?.time, change.to?.date, change.to?.time, change.scope))
+    }
+
     @Test fun aSeriesDeadlineReachesRepeatsThatWereMoved() = scenario {
         // Work and deadline are separate: the moved date keeps its work time and gets the new deadline.
         val report = run(CreateTask("Report", block = at("2026-12-15", "14:00"), deadline = Deadline("2026-12-15", "17:00"), repeatRule = RepeatRule("daily", "2026-12-15")))

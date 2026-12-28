@@ -25,8 +25,8 @@ import java.time.format.DateTimeFormatter
 internal const val END_OF_DAY="End of day"
 internal const val WORK_ON_IT="Work on it"
 internal const val ENDS_LATE="Ends after the deadline"
-internal fun Planner.deadlineLabel(value:Deadline)=due(value)+if(value.time==null)" · $END_OF_DAY" else ""
-internal fun Planner.workLabel(block:WorkBlock)=due(block.start())+" · "+when {
+internal fun Planner.deadlineLabel(value:Deadline,named:(Deadline,Boolean)->String=::due)=named(value,false)+if(value.time==null)" · $END_OF_DAY" else ""
+internal fun Planner.workLabel(block:WorkBlock,named:(Deadline,Boolean)->String=::due)=named(block.start(),false)+" · "+when {
     block.time!=null->duration(block.durationMin)
     block.days>1->"${block.days} days"
     else->"All day"
@@ -34,20 +34,24 @@ internal fun Planner.workLabel(block:WorkBlock)=due(block.start())+" · "+when {
 /** Whether [block] ends after [deadline]. A deadline without a time lasts until the day is over. */
 internal fun Planner.endsLate(block:WorkBlock,deadline:Deadline?):Boolean {
     val zone=kotlinx.datetime.TimeZone.of(now.zone.id)
-    return deadline!=null && runCatching{block.resolved(zone).ends(zone)>deadline.resolved(zone).closes(zone)}.getOrDefault(false)
+    return deadline!=null && runCatching{block.resolved(zone).endsAfter(deadline.resolved(zone),zone)}.getOrDefault(false)
 }
+/** The quiet line for work that is planned past [deadline]: it names the date, and never stops a save. */
+internal fun Planner.lateNote(deadline:Deadline?,named:(Deadline,Boolean)->String=::due)=ENDS_LATE+deadline?.let{", "+named(it,true)}.orEmpty()
+/** "Due Fri 18 Dec 5 PM", so a deadline never looks like planned work. [soon] is within a day of it. */
+internal fun Planner.dueLabel(value:Deadline,soon:Boolean)=(if(soon)"Due soon, " else "Due ")+due(value,true)
 /** A suggested start for new work, before [deadline] when there is one. */
 internal fun Planner.newWork(deadline:Deadline?,minutes:Int=30)=
     suggestWork(deadline,minutes).let{WorkBlock(date=it.date,time=it.time,zone=it.zone,durationMin=minutes)}
 
-/** One of the two rows: what is set, a tap to set or change it, and × to clear it. */
-@Composable internal fun DateRow(icon:ImageVector,title:String,value:String?,open:Boolean,toggle:()->Unit,clear:()->Unit) {
+/** One row: what is set, or [unset] in a quiet tone, a tap to set or change it, and × to clear it where that means something. */
+@Composable internal fun DateRow(icon:ImageVector,title:String,value:String?,open:Boolean,toggle:()->Unit,unset:String="None",clear:(()->Unit)?) {
     val stack=LocalDensity.current.fontScale>1.3f
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-        Row(Modifier.weight(1f).expander(open,toggle).heightIn(min=52.dp).padding(start=14.dp,top=8.dp,bottom=8.dp,end=if(value==null)14.dp else 0.dp),
+        Row(Modifier.weight(1f).expander(open,toggle).heightIn(min=52.dp).padding(start=14.dp,top=8.dp,bottom=8.dp,end=if(value==null || clear==null)14.dp else 0.dp),
             horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically) {
             Icon(icon,null,Modifier.iconSize(20.dp),tint=colors.secondary)
-            @Composable fun Value()=Text(value?:"None",Modifier.spoken(value.orEmpty()),style=if(value==null)type.bodySmall else type.labelLarge,
+            @Composable fun Value()=Text(value?:unset,Modifier.spoken(value.orEmpty()),style=if(value==null)type.bodySmall else type.labelLarge,
                 color=if(value==null)colors.secondary else colors.primary)
             Column(Modifier.weight(1f)) {
                 Text(title,style=type.bodyLarge)
@@ -55,13 +59,13 @@ internal fun Planner.newWork(deadline:Deadline?,minutes:Int=30)=
             }
             if(!stack)Value()
         }
-        if(value!=null)Action(Icons.Rounded.Close,"Remove "+title.lowercase(),clear)
+        if(value!=null && clear!=null)Action(Icons.Rounded.Close,"Remove "+title.lowercase(),clear)
     }
 }
 /** The controls under an open [DateRow]. */
 @Composable internal fun DateFields(content:@Composable ColumnScope.()->Unit)=
     Column(Modifier.fillMaxWidth().padding(start=14.dp,end=14.dp,bottom=14.dp),verticalArrangement=Arrangement.spacedBy(10.dp),content=content)
-@Composable private fun DateBox(label:String,value:String,modifier:Modifier,choose:()->Unit) {
+@Composable internal fun DateBox(label:String,value:String,modifier:Modifier,choose:()->Unit) {
     Column(modifier.clip(shape).background(colors.surfaceVariant).clickable(role=Role.Button,onClick=choose)
         .heightIn(min=56.dp).padding(horizontal=12.dp,vertical=8.dp),verticalArrangement=Arrangement.Center) {
         Text(label,style=type.bodySmall,color=colors.secondary)
@@ -69,7 +73,7 @@ internal fun Planner.newWork(deadline:Deadline?,minutes:Int=30)=
     }
 }
 /** Two boxes side by side, or one above the other with large text. */
-@Composable private fun DatePair(first:@Composable (Modifier)->Unit,second:@Composable (Modifier)->Unit) {
+@Composable internal fun DatePair(first:@Composable (Modifier)->Unit,second:@Composable (Modifier)->Unit) {
     if(LocalDensity.current.fontScale>1.3f)Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
         first(Modifier.fillMaxWidth());second(Modifier.fillMaxWidth())
     } else Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) { first(Modifier.weight(1f));second(Modifier.weight(1f)) }
@@ -110,7 +114,7 @@ private fun day(date:String)=LocalDate.parse(date).format(DateTimeFormatter.ofPa
     if(late!=null)Text(late,style=type.bodySmall,color=colors.secondary)
 }
 /** A number that may be empty while it is typed; empty counts as 0, which the store refuses with a sentence. */
-@Composable private fun Amount(label:String,value:Int,change:(Int)->Unit) {
+@Composable internal fun Amount(label:String,value:Int,change:(Int)->Unit) {
     var text by rememberSaveable(label){mutableStateOf(value.toString())}
     if((text.toIntOrNull()?:0)!=value)text=value.toString()
     NumberField(label,text){text=it;change(it.toIntOrNull()?:0)}

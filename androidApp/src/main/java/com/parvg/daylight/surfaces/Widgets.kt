@@ -180,7 +180,8 @@ private fun TodayContent(context: Context, day: WidgetDay, tall: Boolean) {
                     }
                     Row(GlanceModifier.defaultWeight().fillMaxHeight()
                         .clickable(actionStartActivity(route(context, "task", task.id))), verticalAlignment = Alignment.CenterVertically) {
-                        if (task.time.isNotBlank()) Text(task.time, GlanceModifier.padding(end = 6.dp),
+                        if (task.due) Glyph(R.drawable.surface_flag, colors.onSurfaceVariant, 14)
+                        if (task.label.isNotBlank()) Text(task.label, GlanceModifier.padding(end = 6.dp),
                             style(colors.onSurfaceVariant, 12, true), maxLines = 1)
                         Text(task.title, GlanceModifier.defaultWeight(), style(colors.onBackground, 14), maxLines = 1)
                     }

@@ -112,12 +112,30 @@ class UsabilityFixesTest {
         ui.waitUntil(5000L) { ui.onAllNodesWithContentDescription("Complete Yoga").fetchSemanticsNodes().isEmpty() }
     }
 
+    @Test fun aClearDayOnlyAsksForTheFirstTaskOnce() {
+        show("today")
+        find(hasText("Capture your first task"))
+        save(CreateTask("Lab record", deadline = Deadline("2026-12-18")))
+        ui.waitForIdle()
+        find(hasText("Nothing is planned for this day."))
+        ui.onNodeWithText("Capture your first task").assertDoesNotExist()
+        ui.onNodeWithText("New task").assertExists()
+    }
+
     @Test fun overdueOneOffOffersChangeDeadline() {
         val rent = save(CreateTask("Pay rent", deadline = Deadline("2026-12-14")))
         show("today")
         find(hasText("Pay rent")).performTouchInput { longClick() }
         tap("Change deadline")
         assertEquals("deadline/$rent", model.modal)
+    }
+
+    @Test fun aRepeatOffersTheDeadlineOfItsDate() {
+        val rent = save(CreateTask("Pay rent", deadline = Deadline(day), repeatRule = RepeatRule("monthly", day)))
+        show("today")
+        find(hasText("Pay rent", substring = true)).performTouchInput { longClick() }
+        tap("Change deadline")
+        assertEquals("deadline/$rent/$rent@$day", model.modal)
     }
 
     @Test fun openingTheDeadlineKeepsTheTypedDay() {
@@ -241,18 +259,24 @@ class UsabilityFixesTest {
     }
 
     @Test fun templateShortcutAsksForTheListAndDate() {
-        val id = save(CreateTask("Weekly review", steps = listOf("Inbox")))
+        val id = save(CreateTask("Weekly review", steps = listOf("Inbox"), block = WorkBlock(date = day, time = "18:00")))
         val home = save(CreateList("Home"))
-        save(SaveTemplate(id, "Review"))
-        show("lists")
+        val review = save(SaveTemplate(id, "Review"))
+        var page by mutableStateOf("lists")
+        ui.setContent { DaylightTheme("light") { Box(Modifier.fillMaxSize()) { Route(model, page) }; Dialogs(model) } }
+        ui.waitForIdle()
         ui.onNodeWithText("Review").performScrollTo().performClick()
         ui.waitForIdle()
         assertEquals(1, model.state.tasks.count { it.parentId == null })
-        ui.onNodeWithText("Anchor", substring = true).assertExists()
-        ui.onNode(hasText("Inbox") and hasAnyAncestor(isDialog())).performClick()
+        page = model.destinations.tryReceive().getOrNull().orEmpty()
+        assertEquals("template/$review", page)
+        find(hasText("Start") and hasText("Today") and hasClickAction()).assertExists()
+        find(hasText("List") and hasText("Inbox") and hasClickAction()).performClick()
         ui.waitForIdle()
         ui.onAllNodesWithText("Home").onLast().performClick()
-        tap("Create copy")
+        ui.waitForIdle()
+        assertEquals(1, model.state.tasks.count { it.parentId == null })
+        tap("Add 1 step")
         assertEquals(1, model.state.tasks.count { it.parentId == null && it.listId == home })
     }
 

@@ -71,6 +71,14 @@ class PlannerFlowTest {
         assertTrue(model.state.tasks.none { it.title == name || it.title == edited })
     }
 
+    @Test fun captureShowsItsMainFieldsAboveTheKeyboard() {
+        ui.onNodeWithText("Capture…").performClick()
+        ui.waitUntil(5000) { ui.onAllNodes(hasTestTag("capture-title") and isFocused()).fetchSemanticsNodes().isNotEmpty() }
+        ui.awaitKeyboardSettled("sheet-content")
+        for (name in listOf("List", "Deadline", "Work on it", "Priority", "Add")) ui.onNodeWithText(name).assertIsDisplayed()
+        ui.onNodeWithText("Cancel").performClick()
+    }
+
     @Test fun captureNestedStepAndUndoCompletion() {
         val m = model
         val title = "Make soup " + System.nanoTime()

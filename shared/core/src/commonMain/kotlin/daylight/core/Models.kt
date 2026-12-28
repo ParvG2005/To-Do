@@ -52,6 +52,9 @@ data class Deadline(
     val missed: Int = 0, val createdAt: Long = 0,
     val alerts: List<Alert> = emptyList(), val readyToStart: Boolean = false,
     val deadlineMoves: List<DeadlineMove> = emptyList(),
+    /** The changes [deadlineMoves] leaves out, because slips are counted from it: a deadline set again after it was
+     * removed and, on a repeating task, one changed for several dates. */
+    @EncodeDefault(NEVER) val otherDeadlineMoves: List<DeadlineMove> = emptyList(),
     /** Every change to where the work was planned. For a repeating task these are changes to the whole series. */
     @EncodeDefault(NEVER) val blockMoves: List<BlockMove> = emptyList(),
     /** What the series was each time "All" replaced it. */
@@ -61,13 +64,17 @@ data class Deadline(
     /** Worked out when the task is read, like [warning]: its deadline is near, or its work is planned past it. */
     @EncodeDefault(NEVER) val dueSoon: Boolean = false, @EncodeDefault(NEVER) val endsLate: Boolean = false
 ) {
-    /** Sets the deadline and, when a one-off task's existing deadline changes, logs the move. A first deadline
-     *  is not a move, and repeating tasks keep their own per-occurrence history. The log keeps the first move
-     *  (the original goal) and the latest 19. */
     val slips: List<DeadlineMove> get() = deadlineMoves.filter { it.isSlip }
 
+    /** Every change to the deadline after the first, oldest first. */
+    val deadlineHistory: List<DeadlineMove> get() = (deadlineMoves + otherDeadlineMoves).sortedBy { it.at }
+
+    /** Sets the deadline and, when a one-off task's existing deadline changes, logs the move. A first deadline
+     *  is not a move, one set again after it was removed is only in [deadlineHistory], and repeating tasks keep their own per-occurrence history. The log keeps the first move
+     *  (the original goal) and the latest 19. */
     fun moveDeadline(to: Deadline?, at: Long): Task =
-        if (to == deadline || deadline == null || repeatRule != null) copy(deadline = to)
+        if (to == deadline || repeatRule != null) copy(deadline = to)
+        else if (deadline == null) copy(deadline = to, otherDeadlineMoves = otherDeadlineMoves.setAgain(deadlineHistory, to, at))
         else copy(deadline = to, deadlineMoves = (deadlineMoves + DeadlineMove(at, deadline, to)).trimmed())
 
     /** Replaces the work blocks and logs each one that was added, moved, resized or removed. */
@@ -79,6 +86,10 @@ data class Deadline(
 
 // Keep the first change, which holds the original plan, and the latest 19.
 fun <T> List<T>.trimmed() = if (size <= 20) this else listOf(first()) + takeLast(19)
+
+/** Adds the deadline [to] that follows a removal. With no [history] it is the first one, which is not a change. */
+internal fun List<DeadlineMove>.setAgain(history: List<DeadlineMove>, to: Deadline?, at: Long) =
+    if (history.isEmpty()) this else (this + DeadlineMove(at, null, to)).trimmed()
 
 /** One change to a work block: when it happened, and the block before and after (null = added or removed). */
 @Serializable data class BlockMove(val at: Long, val from: WorkBlock?, val to: WorkBlock?)
@@ -94,8 +105,9 @@ internal fun List<BlockMove>.logged(from: List<WorkBlock>, to: List<WorkBlock>, 
     val at: Long, val rule: RepeatRule, val blocks: List<WorkBlock>, val deadline: Deadline?, val versions: List<RuleVersion>
 )
 
-/** One change to a one-off task's deadline: when it happened, and the deadline before and after (null = cleared). */
-@Serializable data class DeadlineMove(val at: Long, val from: Deadline?, val to: Deadline?) {
+/** One change to a deadline: when it happened, and the deadline before and after (null = cleared). On a repeating task
+ * [scope] is "future" or "all", and the deadlines are those of the date it was changed on. */
+@Serializable data class DeadlineMove(val at: Long, val from: Deadline?, val to: Deadline?, @EncodeDefault(NEVER) val scope: String? = null) {
     /** Pushed later or dropped. Pulling a deadline earlier is not slipping. An untimed date counts as end of day. */
     val isSlip: Boolean get() = from != null && (to == null || later(to, from))
 
