@@ -244,9 +244,9 @@ class PlanningEngine(
                 events.count { it.kind != "deadline" || it.start.time != null }, completed.getValue(date).size,
                 events.count { it.kind == "deadline" }, hidden.getValue(date).size, events,
                 due = events.count { it.kind == "deadline" || it.kind == "occurrence" && it.start.time == null },
-                closed = settings.capacity[date.weekday() - 1] == 0)
+                closed = settings.capacities[date.weekday() - 1] == 0, capacitySet = settings.capacities[date.weekday() - 1] != null)
         }
-        return Plan(days, days.sumOf { it.minutes }, days.sumOf { it.capacity }, days.sumOf { it.recurringMinutes },
+        return Plan(days, days.sumOf { it.minutes }, days.sumOf { if (it.capacitySet) it.capacity else 0 }, days.sumOf { it.recurringMinutes },
             commitments.size, days.sumOf { it.completed }, days.sumOf { it.deadlines }, included.size, unscheduled,
             overdue.sortedBy { it.start.moment(zone) }, hidden.values.flatMapTo(privateUnscheduled) { it }.size,
             due = days.sumOf { it.due })

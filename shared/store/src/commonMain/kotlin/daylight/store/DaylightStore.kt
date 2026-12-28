@@ -265,7 +265,26 @@ class DaylightStore @JvmOverloads internal constructor(
 
     /** A [Deadline] as JSON: when to start [minutes] of work so it fits before [deadline]. */
     fun suggestWork(deadline: String?, minutes: Int): String =
-        codec.encodeToString(suggestWork(deadline?.let { codec.decodeFromString<Deadline>(it) }, minutes, env))
+        codec.encodeToString(suggestWork(deadline?.let { codec.decodeFromString<Deadline>(it) }, minutes, env, projectionState().preferences.workHours))
+
+    /** A [MovePreview] with "ok" for a [MoveRequest], for use while a block is dragged. It saves nothing. */
+    fun previewMove(request: String): String = answer {
+        val wanted = codec.decodeFromString<MoveRequest>(request)
+        Saved(more = codec.encodeToJsonElement(projectionState().previewMove(wanted, env, unlocked.value)).jsonObject)
+    }
+
+    /** Sets or, with two nulls, turns off working hours. Times are "HH:mm". Answers like [execute]. */
+    fun saveWorkHours(start: String?, end: String?): String = respond {
+        require((start == null) == (end == null)) { "Choose both a start and an end time." }
+        edit("saveWorkHours") { it.saveWorkHours(if (start == null) null else WorkHours(start, end!!)); Saved() }
+    }
+
+    /** Sets the planned minutes for the week, Sunday first, as a JSON array: 0 is a closed day and null a day without
+     * a capacity. Answers like [execute]. */
+    fun saveCapacity(minutes: String): String = respond {
+        val wanted = codec.decodeFromString<List<Int?>>(minutes)
+        edit("saveCapacity") { it.saveCapacity(wanted); Saved() }
+    }
 
     private val unfinished = Draft(db)
 
@@ -301,8 +320,10 @@ class DaylightStore @JvmOverloads internal constructor(
         })
     }
 
-    private fun respond(block: () -> Saved): String = try {
-        val saved = writeTransaction(block)
+    private fun respond(block: () -> Saved): String = answer { writeTransaction(block) }
+
+    private fun answer(block: () -> Saved): String = try {
+        val saved = block()
         JsonObject(codec.encodeToJsonElement(Response(true, saved.id)).jsonObject + saved.more).toString()
     } catch (e: WaitingTasks) {
         JsonObject(codec.encodeToJsonElement(Response(false, error = e.message)).jsonObject +

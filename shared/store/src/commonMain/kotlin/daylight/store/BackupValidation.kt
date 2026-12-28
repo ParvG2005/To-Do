@@ -215,6 +215,8 @@ internal fun State.validateBackup(env: Environment) {
     excuses.values.forEach { require(date(it.start) <= date(it.end) && (it.trackerId == null || it.trackerId in trackers)) }
     with(preferences) {
         Settings(appearance, firstWeekday, timeFormat, lockDelay, capacity, pauseLearning).validate()
+        workHours?.validate()
+        require(noCapacity.all { it in 1..7 } && noCapacity.distinct() == noCapacity)
         capacityChanges.forEach { date(it.since); require(it.from.size == 7 && it.to.size == 7) }
         with(alertDefaults) {
             SetAlertDefaults(timedMin,dateTime,blockMin,allDayTime,urgent,quiet,quietFrom,quietTo,banner,recurringMin).validated()

@@ -16,8 +16,10 @@ internal class CatchUpPlan(private val state: State, private val env: Environmen
     private val series = SeriesEngine(env, state.exceptions)
     private val day = LocalDate.parse(request.date)
     private val laterToday = request.time == null && day == env.today()
-    private val midnight = day.shift(1).atStartOfDayIn(zone).toEpochMilliseconds()
-    private var cursor = request.time?.let { Deadline(request.date, it).resolved(zone).epochMillis!! } ?: nextQuarter()
+    private val hours = state.preferences.workHours
+    private val close = hours?.closes(day, zone) ?: day.shift(1).atStartOfDayIn(zone).toEpochMilliseconds()
+    private var cursor = request.time?.let { Deadline(request.date, it).resolved(zone).epochMillis!! }
+        ?: maxOf(nextQuarter(), hours?.opens(day, zone) ?: 0)
     private var late = 0
 
     /** Time already taken today, so work moved to later today does not land on top of it. */
@@ -82,8 +84,8 @@ internal class CatchUpPlan(private val state: State, private val env: Environmen
         val length = block.durationMin * 60_000L
         var from = cursor
         for (taken in busy) if (from <= taken.last && taken.first < from + length) from = taken.last + 1
-        // What no longer fits before midnight stays on the day without a time.
-        if (laterToday && from + length > midnight) return block.copy(date = request.date, time = null, zone = null, epochMillis = null)
+        // What no longer fits before midnight, or the end of working hours, stays on the day without a time.
+        if (laterToday && from + length > close) return block.copy(date = request.date, time = null, zone = null, epochMillis = null)
         cursor = from + length
         val local = Instant.fromEpochMilliseconds(from).toLocalDateTime(zone)
         return block.copy(date = local.date.toString(), time = local.time.toString().take(5), zone = zone.id, epochMillis = from)

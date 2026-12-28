@@ -380,6 +380,20 @@ internal class Editor(private val state: State, private val env: Environment, pr
         settle(before)
     }
 
+    // The settings command always sends seven numbers, so a day without a capacity keeps none until its number changes.
+    private fun Preferences.setCapacity(minutes: List<Int>?) = if (minutes == null) this else withCapacity(
+        minutes.mapIndexed { i, value -> value.takeIf { it != capacity[i] || capacities[i] != null } }, env.today().toString())
+
+    fun saveCapacity(minutes: List<Int?>) {
+        require(minutes.size == 7 && minutes.all { it == null || it in 0..1440 }) { "Enter up to 24 hours for each of the seven days." }
+        state.preferences = state.preferences.withCapacity(minutes, env.today().toString())
+    }
+
+    fun saveWorkHours(hours: WorkHours?) {
+        hours?.validate()
+        state.preferences = state.preferences.copy(workHours = hours)
+    }
+
     fun setDeadline(change: DeadlineChange) {
         val before = tasks.toMap()
         series.setDeadline(task(change.id), change)
@@ -473,7 +487,7 @@ internal class Editor(private val state: State, private val env: Environment, pr
             is Settings -> state.preferences = state.preferences.let {
                 it.copy(appearance = c.appearance ?: it.appearance, firstWeekday = c.firstWeekday ?: it.firstWeekday,
                     timeFormat = c.timeFormat ?: it.timeFormat, lockDelay = c.lockDelay ?: it.lockDelay,
-                    pauseLearning = c.pauseLearning ?: it.pauseLearning).withCapacity(c.capacity ?: it.capacity, env.today().toString())
+                    pauseLearning = c.pauseLearning ?: it.pauseLearning).setCapacity(c.capacity)
             }
             is SaveAlert -> state.setAlert(task(c.id), c.alert)
             is DeleteAlert -> state.deleteAlert(task(c.id), c.alertId)

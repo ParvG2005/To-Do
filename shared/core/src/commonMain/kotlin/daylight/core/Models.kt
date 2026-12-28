@@ -127,14 +127,20 @@ internal fun List<BlockMove>.logged(from: List<WorkBlock>, to: List<WorkBlock>, 
     val appearance: String = "system", val firstWeekday: Int = 0, val timeFormat: String = "system", val lockDelay: Int = 0,
     val capacity: List<Int> = listOf(120,360,360,360,360,360,120), val pauseLearning: Boolean = false,
     val alertDefaults: AlertDefaults = AlertDefaults(),
-    @EncodeDefault(NEVER) val capacityChanges: List<CapacityChange> = emptyList()
+    @EncodeDefault(NEVER) val capacityChanges: List<CapacityChange> = emptyList(),
+    /** Weekdays (1 is Sunday) that have no capacity. Their number in [capacity] is only the last one used. */
+    @EncodeDefault(NEVER) val noCapacity: List<Int> = emptyList(),
+    @EncodeDefault(NEVER) val workHours: WorkHours? = null
 ) {
+    val capacities: List<Int?> get() = capacity.mapIndexed { i, minutes -> minutes.takeIf { i + 1 !in noCapacity } }
+
     /** Changes the planned minutes from [today] on. Several changes on one day count as one. */
-    fun withCapacity(value: List<Int>, today: String): Preferences {
-        if (value == capacity) return this
-        val from = capacityChanges.lastOrNull()?.takeIf { it.since == today }?.from ?: capacity
+    fun withCapacity(value: List<Int?>, today: String): Preferences {
+        if (value == capacities) return this
+        val from = capacityChanges.lastOrNull()?.takeIf { it.since == today }?.from ?: capacities
         val earlier = capacityChanges.filter { it.since != today }
-        return copy(capacity = value, capacityChanges = if (from == value) earlier else earlier + CapacityChange(today, from, value))
+        return copy(capacity = value.mapIndexed { i, minutes -> minutes ?: capacity[i] },
+            noCapacity = value.indices.filter { value[it] == null }.map { it + 1 }, capacityChanges = if (from == value) earlier else earlier + CapacityChange(today, from, value))
     }
 }
 

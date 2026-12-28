@@ -23,7 +23,8 @@ internal class State(rows: Map<String, String>) {
     val trackLinks = linkedMapOf<String, TrackLink>()
     val excuses = linkedMapOf<String, Excuse>()
     var preferences = Preferences()
-    fun planner(env: Environment) = PlanningEngine(tasks, lists, edges.values, exceptions, env, preferences)
+    fun planner(env: Environment, tasks: Map<String, Task> = this.tasks, exceptions: Map<String, Occurrence> = this.exceptions) =
+        PlanningEngine(tasks, lists, edges.values, exceptions, env, preferences)
 
     init {
         for ((key, value) in rows) {

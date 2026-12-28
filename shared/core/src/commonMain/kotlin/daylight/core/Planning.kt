@@ -117,7 +117,9 @@ import kotlinx.serialization.Serializable
      * neither a deadline nor a block. [deadlines] counts deadlines only. */
     val due: Int = 0,
     /** Capacity is explicitly 0 for this weekday (for example a shop that closes on Mondays). */
-    val closed: Boolean = false
+    val closed: Boolean = false,
+    /** False when this weekday has no capacity: say "Capacity not set" and compare [minutes] with nothing. */
+    val capacitySet: Boolean = true
 )
 @Serializable data class Plan(
     val days: List<DayPlan>, val minutes: Int, val capacity: Int, val recurringMinutes: Int, val commitments: Int,
