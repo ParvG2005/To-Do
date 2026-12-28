@@ -526,7 +526,7 @@ fun ListsScreen(model: Planner) {
                 }
             }
             item {
-                Section("Templates")
+                if (model.state.templates.isNotEmpty()) Section("Templates") else Spacer(Modifier.height(14.dp))
                 Panel {
                     model.state.templates.take(3).forEach { entry ->
                         Line(entry.name, stepCount(entry.count), Icons.Rounded.ContentCopy) { model.open("template/" + entry.id) }
