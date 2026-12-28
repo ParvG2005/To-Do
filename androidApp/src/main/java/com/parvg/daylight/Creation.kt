@@ -49,8 +49,9 @@ import java.time.temporal.ChronoUnit
 
     /** The dates, repeat and reminders that a save would use, with [p] read from the title. */
     fun read(p:ParsedCapture,today:String):Reading {
-        // Text with only a time is read as today; on a chosen day it means that day.
-        fun there(date:String)=if(day!=null && date==today && p.phrase?.contains(namesToday)!=true)day else date
+        // Text with only a time is read as today, or tomorrow once that time has passed. On a chosen day it means that day.
+        val named=p.phrase?.contains(namesDay)==true
+        fun there(date:String)=if(named)date else day?:date
         val typed=p.deadline?.let{if(it.time==null)it else it.copy(date=there(it.date),epochMillis=null)}
         val typedWork=p.block?.let{it.copy(date=there(it.date),epochMillis=null)}
             ?:typed?.takeIf{asWork}?.let{WorkBlock(date=it.date,time=it.time,zone=it.zone)}
@@ -80,7 +81,8 @@ import java.time.temporal.ChronoUnit
     }
 }
 private val hashTag=Regex("""(?<!\S)#([\p{L}\p{N}_-]+)""")
-private val namesToday=Regex("""\b(?:today|tonight|in \d+)\b""",RegexOption.IGNORE_CASE)
+private val namesDay=Regex("""\b(?:today|tonight|\w*tomorrow|tmrw|tmr|in \d+|every|everyday|daily|(?:mon|tue|wed|thu|fri|sat|sun|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*)\b""",
+    RegexOption.IGNORE_CASE)
 
 /** What the title and the fields come to. [day] is a typed day that one tap turns from a deadline into work, or back. */
 internal class Reading(val title:String,val due:Deadline?,val work:WorkBlock?,val rule:RepeatRule?,val alerts:List<Alert>?,val day:String?) {
