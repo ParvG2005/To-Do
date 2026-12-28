@@ -21,7 +21,7 @@ struct LoadChart: View {
                     Button { choose(date) } label: {
                         HStack(spacing:10) {
                             VStack(alignment:.leading,spacing:3) {
-                                Text(date.label("EEE d")).font(.bodyText(16,bold:true))
+                                Text(date.label("EEE d")).font(.bodyText(16,bold:true)).multilineTextAlignment(.leading)
                                 if day.deadlines > 0 { Label("\(day.deadlines)",systemImage:"flag").font(.bodyText(12)) }
                             }.frame(width:67,alignment:.leading)
                             GeometryReader { geo in
@@ -33,7 +33,7 @@ struct LoadChart: View {
                                     Rectangle().fill(Color.muted).frame(width:1,height:20).offset(x:unit*CGFloat(day.capacity))
                                 }.frame(height:9)
                             }.frame(height:10)
-                            LengthText(day.minutes == 0 ? (day.isClosed ? "Closed" : "Free") : day.minutes.durationLabel).monospacedDigit().frame(width:74,alignment:.trailing)
+                            LengthText(day.minutes == 0 ? (day.isClosed ? "Closed" : "Free") : day.minutes.durationLabel).monospacedDigit().multilineTextAlignment(.trailing).frame(width:74,alignment:.trailing)
                                 .foregroundStyle(over ? Color.signal : Color.ink)
                         }.frame(minHeight:44).contentShape(Rectangle())
                     }.foregroundStyle(Self.isToday(day.date,now:model.now) ? Color.blueInk : Color.ink)

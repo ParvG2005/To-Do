@@ -94,7 +94,7 @@ struct PlanScreen: View {
                 VStack(alignment:period == .day ? .center : .leading,spacing:3) {
                     Text(period == .day ? first.label("EEE d MMM") : period == .month ? first.label("MMMM") : "Week \(cal.component(.weekOfYear,from:first))")
                         .font(.head(29)).tracking(-0.7)
-                    LengthText(subtitle(r,first,last)).font(.bodyText(14)).foregroundStyle(Color.muted)
+                    LengthText(subtitle(r,first,last)).font(.bodyText(14)).foregroundStyle(Color.muted).multilineTextAlignment(period == .day ? .center : .leading)
                 }.frame(maxWidth:.infinity,alignment:period == .day ? .center : .leading)
             }
             if period != .day { arrow(-1) }

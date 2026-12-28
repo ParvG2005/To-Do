@@ -83,6 +83,19 @@ final class DaylightUITests: XCTestCase {
         XCTAssertTrue(app.buttons["StartPro"].label.contains("$1.99"))
     }
 
+    /// Typing in a test hides the on-screen keyboard for a few seconds, and a sheet moves and scales with it.
+    /// Waits until the keyboard is back and the element stays put.
+    @MainActor
+    private func settle(_ element: XCUIElement, in app: XCUIApplication) {
+        var last = CGRect.null
+        for _ in 0..<20 {
+            let frame = element.frame
+            if frame == last && app.keyboards.firstMatch.exists { return }
+            last = frame
+            RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        }
+    }
+
     @MainActor
     func testDoubleTapAddsOneTaskAndUndoRemovesIt() {
         let app = start()
@@ -90,6 +103,7 @@ final class DaylightUITests: XCTestCase {
         let title = app.descendants(matching: .any)["TaskTitle"].firstMatch
         tap(title)
         title.typeText("Review draft today")
+        settle(app.buttons["Add"], in: app)
         app.buttons["Add"].doubleTap()
         let item = app.buttons.matching(identifier: "Complete Review draft")
         XCTAssertTrue(item.firstMatch.waitForExistence(timeout: 6))
@@ -190,9 +204,18 @@ final class DaylightUITests: XCTestCase {
         field.typeText("Pay fees by 1 May 2027")
         let day = app.datePickers["Deadline date"]
         XCTAssertTrue(day.waitForExistence(timeout: 5), app.debugDescription)
-        let short = day.frame.width
+        // Against its row, because the sheet shrinks a little while the keyboard is away. Read at once:
+        // the keyboard coming back redraws the picker, which would hide a wrong width.
+        func share() -> CGFloat {
+            for _ in 0..<10 {
+                let before = app.switches["Deadline"].firstMatch.frame.width, width = day.frame.width
+                if app.switches["Deadline"].firstMatch.frame.width == before { return width / before }
+            }
+            return 0
+        }
+        let short = share()
         tap(app.buttons["Details"], until: app.textFields["Tags, separated by commas"].exists)
-        XCTAssertEqual(short, day.frame.width, accuracy: 1, "A wider picker would leave the day indented")
+        XCTAssertEqual(short, share(), accuracy: 0.005, "A wider picker would leave the day indented")
     }
 
     @MainActor

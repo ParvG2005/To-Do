@@ -172,17 +172,23 @@ struct DoseRows: View {
     var body: some View {
         VStack(spacing:0) {
             ForEach(model.state.tracking.stats(t.id)?.doses ?? []) { dose in
-                HStack {
-                    VStack(alignment:.leading) { Text(t.name); Text(dose.time.reminderTime(model.state.settings.timeFormat)).foregroundStyle(Color.muted) }
-                    Spacer()
-                    if let taken = dose.taken { Text(taken ? "Taken" : "Skipped").chip(active:taken) }
-                    else {
-                        Button("Taken") { record(dose,true) }.buttonStyle(.borderedProminent)
-                        Button("Skipped") { record(dose,false) }.buttonStyle(.bordered)
-                    }
+                let name = VStack(alignment:.leading) { Text(t.name); Text(dose.time.reminderTime(model.state.settings.timeFormat)).foregroundStyle(Color.muted) }
+                // Large text: the choices go under the name instead of breaking inside a word.
+                ViewThatFits(in:.horizontal) {
+                    HStack { name; Spacer(); choices(dose) }.lineLimit(1)
+                    VStack(alignment:.leading,spacing:8) { name; choices(dose) }.frame(maxWidth:.infinity,alignment:.leading)
                 }.font(.bodyText(14,bold:true)).padding(12)
             }
         }.surface()
+    }
+    @ViewBuilder private func choices(_ dose:TrackProgress.Dose) -> some View {
+        if let taken = dose.taken { Text(taken ? "Taken" : "Skipped").chip(active:taken) }
+        else {
+            HStack(spacing:8) {
+                Button { record(dose,true) } label: { Text("Taken").fixedSize().foregroundStyle(.white).padding(.horizontal,16).frame(minHeight:44).background(Color.action,in:Capsule()) }
+                Button { record(dose,false) } label: { Text("Skipped").fixedSize().foregroundStyle(Color.ink).padding(.horizontal,16).frame(minHeight:44).background(Color.tray,in:Capsule()) }
+            }.buttonStyle(.plain)
+        }
     }
     func record(_ dose:TrackProgress.Dose,_ taken:Bool) {
         let values = t.fields.compactMap { f -> TrackValue? in

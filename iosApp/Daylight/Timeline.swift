@@ -320,7 +320,7 @@ struct Timeline: View {
             DaylightRail(start:start,end:end).frame(width:6,height:railHeight).offset(x:railX)
             ForEach(start...end,id:\.self) { hour in
                 HStack(spacing:14) {
-                    Text(hourLabel(hour)).font(.bodyText(11,bold:true)).foregroundStyle(Color.muted).monospacedDigit().frame(width:49,alignment:.leading)
+                    Text(hourLabel(hour)).font(.bodyText(11,bold:true)).foregroundStyle(Color.muted).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6).frame(width:49,alignment:.leading)
                     Rectangle().fill(Color.line).frame(height:0.6)
                 }.offset(y:CGFloat(hour-start)*scale-6)
             }
