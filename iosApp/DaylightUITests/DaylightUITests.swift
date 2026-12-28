@@ -83,6 +83,19 @@ final class DaylightUITests: XCTestCase {
         XCTAssertTrue(app.buttons["StartPro"].label.contains("$1.99"))
     }
 
+    /// Typing in a test hides the on-screen keyboard for a few seconds, and a sheet moves and scales with it.
+    /// Waits until the keyboard is back and the element stays put.
+    @MainActor
+    private func settle(_ element: XCUIElement, in app: XCUIApplication) {
+        var last = CGRect.null
+        for _ in 0..<20 {
+            let frame = element.frame
+            if frame == last && app.keyboards.firstMatch.exists { return }
+            last = frame
+            RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        }
+    }
+
     @MainActor
     func testDoubleTapAddsOneTaskAndUndoRemovesIt() {
         let app = start()
@@ -90,6 +103,7 @@ final class DaylightUITests: XCTestCase {
         let title = app.descendants(matching: .any)["TaskTitle"].firstMatch
         tap(title)
         title.typeText("Review draft today")
+        settle(app.buttons["Add"], in: app)
         app.buttons["Add"].doubleTap()
         let item = app.buttons.matching(identifier: "Complete Review draft")
         XCTAssertTrue(item.firstMatch.waitForExistence(timeout: 6))
@@ -141,7 +155,9 @@ final class DaylightUITests: XCTestCase {
         let field = app.descendants(matching: .any)["TaskTitle"].firstMatch
         tap(field)
         field.typeText("Buy milk today")
-        XCTAssertTrue(app.buttons["Remove parsed date"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.switches["Deadline"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.switches["Deadline"].value as? String, "1")
+        XCTAssertFalse(app.buttons["Remove parsed date"].exists, "The deadline shows only in its row")
         tap(app.buttons["Add"])
         let pending = app.buttons["Complete Buy milk"]
         let complete = app.buttons["Reopen Buy milk"]
@@ -159,6 +175,67 @@ final class DaylightUITests: XCTestCase {
         tap(app.buttons["More"])
         tap(app.buttons["Redo"])
         XCTAssertTrue(complete.waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    func testClearingTheDeadlineRowDropsTheTypedDate() {
+        let app = start()
+        tap(app.buttons["FirstCapture"])
+        let field = app.descendants(matching: .any)["TaskTitle"].firstMatch
+        tap(field)
+        field.typeText("Buy milk today")
+        let deadline = app.switches["Deadline"]
+        XCTAssertTrue(deadline.waitForExistence(timeout: 5))
+        let knob = deadline.switches.firstMatch
+        tap(knob.exists ? knob : deadline, until: !deadline.exists)
+        tap(app.buttons["Add"], until: !field.exists)
+        tap(app.buttons["Inbox"])
+        XCTAssertTrue(app.buttons["Complete Buy milk today"].waitForExistence(timeout: 6), app.debugDescription)
+        tap(app.buttons["Today"])
+        XCTAssertFalse(app.staticTexts["All day · 1"].exists, "Nothing is due today")
+    }
+
+    @MainActor
+    func testTypedDayFitsItsDateBeforeDetailsOpens() {
+        let app = start()
+        tap(app.buttons["FirstCapture"])
+        let field = app.descendants(matching: .any)["TaskTitle"].firstMatch
+        tap(field)
+        field.typeText("Pay fees by 1 May 2027")
+        let day = app.datePickers["Deadline date"]
+        XCTAssertTrue(day.waitForExistence(timeout: 5), app.debugDescription)
+        // Against its row, because the sheet shrinks a little while the keyboard is away. Read at once:
+        // the keyboard coming back redraws the picker, which would hide a wrong width.
+        func share() -> CGFloat {
+            for _ in 0..<10 {
+                let before = app.switches["Deadline"].firstMatch.frame.width, width = day.frame.width
+                if app.switches["Deadline"].firstMatch.frame.width == before { return width / before }
+            }
+            return 0
+        }
+        let short = share()
+        tap(app.buttons["Details"], until: app.textFields["Tags, separated by commas"].exists)
+        XCTAssertEqual(short, share(), accuracy: 0.005, "A wider picker would leave the day indented")
+    }
+
+    @MainActor
+    func testListsHasOneSearchAndSettingsHasThreeGroups() {
+        let app = start()
+        tap(app.buttons["Lists"])
+        XCTAssertTrue(app.buttons["Search tasks and notes"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Search"].exists)
+        tap(app.buttons["Search tasks and notes"])
+        XCTAssertTrue(app.textFields["TaskSearch"].waitForExistence(timeout: 5))
+        tap(app.buttons["Cancel"])
+        tap(app.buttons["Today"])
+        tap(app.buttons["Settings"])
+        XCTAssertTrue(app.staticTexts["General"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Planning and privacy"].exists)
+        XCTAssertTrue(app.staticTexts["Data and about"].exists)
+        for old in ["Assistant", "Calendar", "Planning", "Privacy", "Health", "Data", "About"] {
+            XCTAssertFalse(app.staticTexts[old].exists, "\(old) is no longer a group of its own")
+        }
+        XCTAssertTrue(app.buttons["Export and restore"].exists)
     }
 
     @MainActor
@@ -203,8 +280,8 @@ final class DaylightUITests: XCTestCase {
         let log = app.buttons["Log Water"]
         tap(log)
         tap(app.buttons["Today"])
-        XCTAssertTrue(app.staticTexts["Check-ins"].firstMatch.waitForExistence(timeout:5) ||
-                      app.staticTexts["CHECK-INS"].firstMatch.exists)
+        XCTAssertTrue(app.staticTexts["Check-ins · 1"].firstMatch.waitForExistence(timeout:5))
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format:"label CONTAINS %@","1 of 8 glasses")).firstMatch.exists, app.debugDescription)
         tap(app.buttons["Track"])
         XCTAssertTrue(log.waitForExistence(timeout:5))
     }

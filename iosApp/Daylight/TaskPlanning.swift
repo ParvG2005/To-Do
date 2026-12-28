@@ -147,7 +147,7 @@ struct TaskPlanning: View {
                         Image(systemName:"clock")
                         Text(block.start.label(model.now,model.state.settings.timeFormat))
                         Spacer()
-                        Text(block.time == nil ? "All day" : block.durationMin.durationLabel)
+                        LengthText(block.time == nil ? "All day" : block.durationMin.durationLabel)
                     }.frame(minHeight:48)
                 }
                 Divider()
@@ -191,7 +191,7 @@ struct TaskPlanning: View {
                             TaskLine(item:target)
                             if !model.isArchived {
                                 Button { model.send("removeDependency",["from":upstream ? other : item.id,"to":upstream ? item.id : other],toast:"Link removed") } label: {
-                                    Image(systemName:"xmark").font(.system(size:13,weight:.semibold)).foregroundStyle(Color.muted)
+                                    Image(systemName:"xmark").iconFont(13,weight:.semibold).foregroundStyle(Color.muted)
                                         .frame(width:28,height:28).background(Color.tray,in:Circle()).frame(width:44,height:44)
                                 }.accessibilityLabel("Remove link to \(target.title)")
                             }

@@ -36,6 +36,7 @@ struct DeadlineControls: View {
     @Environment(Planner.self) var model
     @Environment(\.dynamicTypeSize) private var textSize
     @State var picking = false
+    @State private var measured: String?
     var body: some View {
         Toggle("Deadline",isOn:Binding(get:{ due != nil },set:{ due = $0 ? Dates.due(model.now,timed:false) : nil; picking = false }))
         if let current = due {
@@ -55,8 +56,11 @@ struct DeadlineControls: View {
         }
     }
     private func date(_ current:Due) -> some View {
-        DatePicker("Deadline date",selection:Binding(get:{ current.localDate },set:{ due = Dates.due($0,timed:current.time != nil) }),displayedComponents:.date)
+        DatePicker("Deadline date",selection:Binding(get:{ measured == current.date ? current.localDate : current.localDate.addingTimeInterval(1) },set:{ due = Dates.due($0,timed:current.time != nil) }),displayedComponents:.date)
             .labelsHidden().fixedSize()
+            // The compact picker measures itself before it has its date and then keeps that width,
+            // which would leave a shorter day indented. One change after it shows measures it again.
+            .task(id:current.date) { try? await Task.sleep(for:.milliseconds(50)); measured = current.date }
     }
     /// A deadline ends with its day until a time is picked.
     private func time(_ current:Due) -> some View {
@@ -154,16 +158,6 @@ struct CaptureSheet: View {
                     }.frame(minHeight:44)
                     if let message = model.speech.message { Text(message).font(.bodyText(13)).foregroundStyle(Color.signal) }
                     if model.speech.denied { OpenSettingsButton() }
-                    if let due {
-                        Button { manual = nil; ignoreDate = true } label: {
-                            HStack { Image(systemName:"calendar"); Text(due.label(model.now,model.state.settings.timeFormat)); Image(systemName:"xmark") }.chip(active:true)
-                        }.accessibilityLabel("Remove parsed date")
-                    }
-                    if let planBlock {
-                        Button { editPlan(); block = nil } label: {
-                            Label(planBlock.start.label(model.now,model.state.settings.timeFormat) + " · " + planBlock.durationMin.durationLabel,systemImage:"xmark.circle").chip(active:true)
-                        }
-                    }
                     if let planRule {
                         Button { editPlan(); rule = nil } label: { Label(planRule.description,systemImage:"xmark.circle").chip(active:true) }
                     }
@@ -190,11 +184,14 @@ struct CaptureSheet: View {
                             Button { expand() } label: { Label("Details",systemImage:"slider.horizontal.3") }
                         }.foregroundStyle(Color.ink).frame(minHeight:44)
                     }
-                    if expanded {
+                    // A typed deadline or work time shows in its own row, also before Details is open.
+                    let dated = expanded || due != nil, worked = expanded || planBlock != nil
+                    if dated || worked {
                         VStack(spacing:14) {
-                            DeadlineControls(due:Binding(get:{ due },set:{ manual = $0; ignoreDate = true }))
-                            Divider()
-                            WorkControls(block:Binding(get:{ planBlock },set:{ editPlan(); block = $0 }),due:due)
+                            if dated { DeadlineControls(due:Binding(get:{ due },set:{ manual = $0; ignoreDate = true })) }
+                            if dated && worked { Divider() }
+                            if worked { WorkControls(block:Binding(get:{ planBlock },set:{ editPlan(); block = $0 }),due:due) }
+                            if expanded {
                             Divider()
                             TextField("Prerequisites, one title per line",text:$prerequisites,axis:.vertical)
                             if !unmatched.isEmpty {
@@ -209,6 +206,7 @@ struct CaptureSheet: View {
                             TextField("Notes",text:$notes,axis:.vertical).lineLimit(2...8)
                             Divider()
                             TextField("Links, one per line",text:$links,axis:.vertical).textInputAutocapitalization(.never).autocorrectionDisabled()
+                            }
                         }.padding().surface()
                     } else if heightClass != .compact || !focused {
                         Text("Try “Book train tickets tomorrow 3pm”").font(.bodyText(13)).foregroundStyle(Color.muted)
@@ -253,12 +251,12 @@ struct CaptureSheet: View {
                             VStack(alignment:.leading,spacing:3) {
                                 Text(preset.name).font(.bodyText(16,bold:true))
                                 let line = preset.summary(model.state)
-                                if !line.isEmpty { Text(line).font(.bodyText(13)).foregroundStyle(Color.muted) }
+                                if !line.isEmpty { LengthText(line).font(.bodyText(13)).foregroundStyle(Color.muted) }
                             }
                         }.frame(maxWidth:.infinity,minHeight:50,alignment:.leading).contentShape(Rectangle())
                     }
                     Button { if model.send("dismissSuggestion",["id":preset.id]) { parsed.suggestions.removeAll { $0.id == preset.id } } } label: {
-                        Image(systemName:"xmark").font(.system(size:13)).frame(width:44,height:44)
+                        Image(systemName:"xmark").iconFont(13).frame(width:44,height:44)
                     }.accessibilityLabel("Dismiss \(preset.name)")
                 }.padding(.leading,14).padding(.vertical,3)
                     .background(preset.id == parsed.suggestions.first?.id ? Color.wash : Color.sheet,in:RoundedRectangle(cornerRadius:12))

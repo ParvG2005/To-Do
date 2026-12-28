@@ -17,7 +17,7 @@ struct TaskReminder: Codable, Identifiable, Equatable {
         if kind == "ready-to-start" { return "Ready to start" }
         if let epochMillis {
             let date = Date(timeIntervalSince1970: Double(epochMillis) / 1000)
-            return date.formatted(.dateTime.day().month(.abbreviated)) + " " + Dates.clock(date, format)
+            return date.label("d MMM") + " " + Dates.clock(date, format)
         }
         if daysBefore != 0 {
             let days = daysBefore == 1 ? "1 day before" : "\(daysBefore) days before"

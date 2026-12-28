@@ -30,10 +30,14 @@ struct TrackField: Codable, Identifiable, Equatable {
         return storing ? value/multiplier : value*multiplier
     }
     func formatted(_ value:Double) -> String {
+        if type == "duration" || formula == "elapsed" { return number(value) }
+        let unit = displayUnit == "glasses" && convert(value) == 1 ? "glass" : displayUnit
+        return number(value) + (unit.isEmpty ? "" : " " + unit)
+    }
+    /// The amount without its unit. A length of time keeps its "1h 10m".
+    func number(_ value:Double) -> String {
         if type == "duration" || formula == "elapsed" { return Int(value.rounded()).durationLabel }
-        let shown = convert(value)
-        let unit = displayUnit == "glasses" && shown == 1 ? "glass" : displayUnit
-        return shown.formatted(.number.precision(.fractionLength(0...(displayUnit == "ml" ? 0 : (displayUnit == "oz" || displayUnit == "glasses" ? 1 : 2))))) + (unit.isEmpty ? "" : " " + unit)
+        return convert(value).formatted(.number.precision(.fractionLength(0...(displayUnit == "ml" ? 0 : (displayUnit == "oz" || displayUnit == "glasses" ? 1 : 2)))))
     }
 }
 struct TrackGoal: Codable, Equatable {
@@ -162,6 +166,11 @@ struct Tracker: Codable, Identifiable, Equatable {
         return shown.formatted(.number.precision(.fractionLength(0...1)))
     }
     func amount(_ n:Double) -> String { targetField?.formatted(n) ?? n.formatted(.number.precision(.fractionLength(0...2))) }
+    /// Progress in words, with the unit once: "5 of 8 glasses".
+    func progressText(_ total:Double) -> String {
+        guard let goal else { return amount(total) }
+        return (targetField?.number(total) ?? amount(total)) + " of " + amount(goal.target)
+    }
     func summary(_ values:[TrackValue], _ timeFormat:String) -> String {
         fields.compactMap { f -> String? in
             guard let v = values.first(where:{ $0.fieldId == f.id }) else { return nil }
@@ -232,6 +241,8 @@ struct TrackData: Decodable {
     /// The templates of a group, in its order.
     func templates(_ group:StarterGroup) -> [Tracker] { group.kinds.compactMap { kind in starters.first { $0.starterKind == kind } } }
     var active:[Tracker] { trackers.filter(\.active) }
+    /// Trackers to check in on today.
+    var checkIns:[Tracker] { active.filter { stats($0.id)?.due == true } }
     func item(_ id:String) -> Tracker? { trackers.first { $0.id == id } }
     func stats(_ id:String) -> TrackProgress? { progress.first { $0.trackerId == id } }
     func logs(_ id:String) -> [TrackEntry] { entries.filter { $0.trackerId == id && $0.deletedAt == nil }.sorted { $0.at > $1.at } }

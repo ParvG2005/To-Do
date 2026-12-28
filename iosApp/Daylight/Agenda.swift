@@ -31,10 +31,10 @@ struct TodayScreen: View {
                         Button { model.capture() } label: { Text("⌘N  New task").chip() }
                     } else {
                         VStack(alignment:.leading,spacing:4) {
-                            Text(model.now.label("EEEE")).sectionLabel()
+                            Text(model.now.label("EEEE")).sectionText()
                             Text(model.now.label("d MMMM"))
                                 .font(.head()).tracking(-0.6).fixedSize(horizontal:false,vertical:true)
-                            Text("\(report.minutes.durationLabel) planned · \(due) due").font(.bodyText(14)).foregroundStyle(Color.muted)
+                            LengthText("\(report.minutes.durationLabel) planned · \(due) due").font(.bodyText(14)).foregroundStyle(Color.muted)
                         }
                         Spacer()
                     }
@@ -61,7 +61,7 @@ struct TodayScreen: View {
                 if listed || !missed.isEmpty {
                     VStack(alignment:.leading,spacing:8) {
                         if listed { pile("Overdue",late,.signal,$overdueChoice) }
-                        if !missed.isEmpty { pile("Missed work",missed,.ink,$missedChoice) }
+                        if !missed.isEmpty { pile("Missed work",missed,.muted,$missedChoice) }
                     }
                 }
                 if let day { DayContent(day:day,today:true,overdue:late) }
@@ -98,11 +98,21 @@ struct TodayScreen: View {
     @ViewBuilder private func pile(_ title:String, _ events:[PlanEvent], _ tint:Color, _ choice:Binding<Int>) -> some View {
         let expanded = choice.wrappedValue == 0 ? events.count <= Self.overdueAutoCollapse : choice.wrappedValue == 1
         Button { choice.wrappedValue = expanded ? 2 : 1 } label: {
-            HStack { Text("\(title) · \(events.count)"); Spacer(); Image(systemName:expanded ? "chevron.up":"chevron.down") }
-                .font(.bodyText(13,bold:true)).textCase(.uppercase).foregroundStyle(tint)
-                .frame(minHeight:44).contentShape(Rectangle())
-        }.accessibilityValue(expanded ? "Expanded" : "Collapsed")
-        if expanded { ForEach(events) { EventRow(event:$0).surface() } }
+            HStack {
+                Text("\(title) · \(Text("\(events.count)").foregroundStyle(tint))")
+                Spacer()
+                Image(systemName:expanded ? "chevron.up":"chevron.down")
+            }.sectionText().frame(minHeight:44).contentShape(Rectangle())
+        }.accessibilityAddTraits(.isHeader).accessibilityValue(expanded ? "Expanded" : "Collapsed")
+        if expanded {
+            // Clipped, so a row swiped aside for Skip stays inside the panel.
+            VStack(spacing:0) {
+                ForEach(events) { event in
+                    if event.id != events.first?.id { Divider() }
+                    EventRow(event:event)
+                }
+            }.clipShape(RoundedRectangle(cornerRadius:12)).surface()
+        }
     }
 }
 
@@ -148,14 +158,14 @@ private struct FocusRow: View {
                                         .accessibilityLabel("Blocked by \(event.blockedBy.count)")
                                 }
                             }
-                            Text(now ? event.remaining(model.now,format) : event.upcoming(model.now,format))
+                            LengthText(now ? event.remaining(model.now,format) : event.upcoming(model.now,format))
                                 .font(.bodyText(14)).monospacedDigit().foregroundStyle(Color.muted).multilineTextAlignment(.leading)
                         }
                     }.padding(.vertical,11).padding(.leading,14).frame(maxWidth:.infinity,minHeight:56,alignment:.leading).contentShape(Rectangle())
                 }.accessibilityHint(event.locked ? "Unlocks Private" : "")
                 if now && !event.locked {
                     Button { model.toggle([event.taskId],complete:true,occurrence:event.occurrenceId) } label: {
-                        Image(systemName:"circle").font(.system(size:24,weight:.light)).foregroundStyle(Color.blueInk).frame(width:52,height:56)
+                        Image(systemName:"circle").iconFont(24,weight:.light).foregroundStyle(Color.blueInk).frame(width:52,height:56)
                     }.accessibilityLabel("Complete \(title)")
                 }
             }.buttonStyle(.borderless)
@@ -219,11 +229,11 @@ struct CatchUpSheet: View {
             let on = !left.contains(event.id)
             Button { if on { left.insert(event.id) } else { left.remove(event.id) } } label: {
                 HStack(spacing:4) {
-                    Image(systemName:on ? "checkmark.circle.fill" : "circle").font(.system(size:22,weight:.light))
+                    Image(systemName:on ? "checkmark.circle.fill" : "circle").iconFont(22,weight:.light)
                         .foregroundStyle(on ? Color.blueInk : Color.muted).frame(width:44,height:44)
                     VStack(alignment:.leading,spacing:3) {
                         Text(task.title).foregroundStyle(Color.ink)
-                        Text(Self.detail(event,model.now,model.state.settings.timeFormat)).font(.bodyText(13)).foregroundStyle(Color.muted)
+                        LengthText(Self.detail(event,model.now,model.state.settings.timeFormat)).font(.bodyText(13)).foregroundStyle(Color.muted)
                     }.multilineTextAlignment(.leading)
                 }.padding(.vertical,8).padding(.trailing,12).frame(maxWidth:.infinity,minHeight:56,alignment:.leading).contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
@@ -249,12 +259,15 @@ struct CatchUpSheet: View {
                 Button { move(date,time:time.map { $0.label("HH:mm") }) } label: { Text("Move to \(date.label("EEE d MMM"))").fullButton() }
                 Button("Back") { choosing = false }.font(.type(.titleMd)).foregroundStyle(Color.blueInk).frame(minHeight:44)
             } else {
-                let pair = Group {
-                    Button { move(model.now) } label: { Text("Later today").fullButton() }
-                    Button { move(model.now.daysLater(1)) } label: { Text("Tomorrow").fullButton() }
+                let choices = Group {
+                    Button { move(model.now) } label: { Text("Later today").fixedSize().tonalButton() }
+                    Button { move(model.now.daysLater(1)) } label: { Text("Tomorrow").fixedSize().tonalButton() }
+                    Button { choosing = true } label: { Text("Choose date").fixedSize().tonalButton() }
                 }
-                if textSize.isAccessibilitySize { pair } else { HStack(spacing:10) { pair } }
-                Button("Choose date") { choosing = true }.font(.type(.titleMd)).foregroundStyle(Color.blueInk).frame(minHeight:44)
+                ViewThatFits(in:.horizontal) {
+                    HStack(spacing:8) { choices }
+                    VStack(spacing:8) { choices }
+                }
             }
         }.disabled(count == 0).opacity(count == 0 ? 0.5 : 1)
     }
@@ -296,7 +309,8 @@ struct InboxScreen: View {
                     .frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,20).padding(.bottom,4)
                 List {
                     ForEach(items) { item in
-                        TaskLine(item:item)
+                        let chosen = model.selecting && model.selected.contains(item.id)
+                        TaskLine(item:item,wash:false)
                             .padding(.leading,6).padding(.trailing,4)
                             .swipeActions(edge:.leading,allowsFullSwipe:true) {
                                 // First action = full-swipe action: "Swipe right to file" files it.
@@ -308,7 +322,7 @@ struct InboxScreen: View {
                             }
                             .listRowInsets(EdgeInsets(top:4,leading:20,bottom:4,trailing:20))
                             .listRowSeparator(.hidden)
-                            .listRowBackground(RoundedRectangle(cornerRadius:12).fill(Color.sheet)
+                            .listRowBackground(RoundedRectangle(cornerRadius:12).fill(chosen ? Color.wash : Color.sheet)
                                 .overlay(RoundedRectangle(cornerRadius:12).stroke(Color.line,lineWidth:0.7))
                                 .padding(.horizontal,20).padding(.vertical,4))
                     }
@@ -330,13 +344,15 @@ struct TaskGroup: View {
                 if nested { Branch(item:item,depth:0,outline:outline) }
                 else { TaskLine(item:item,query:query) }
             }
-        }.surface()
+        }.clipShape(RoundedRectangle(cornerRadius:12)).surface()
     }
 }
 struct TaskLine: View {
     @Environment(Planner.self) var model
     let item: Item
     var query = ""
+    /// False where the row around this line shows the selection, so it covers the full width.
+    var wash = true
     var body: some View {
         let selected = model.selected.contains(item.id)
         let late = item.deadline?.overdue(at:model.now) == true && !item.done
@@ -345,7 +361,7 @@ struct TaskLine: View {
                 if model.selecting { select() } else { model.toggle([item.id],complete:!item.done) }
             } label: {
                 Image(systemName:(model.selecting ? selected:item.done) ? "checkmark.circle.fill" : item.completed > 0 && !model.selecting ? "minus.circle" : "circle")
-                    .font(.system(size:22,weight:.light))
+                    .iconFont(22,weight:.light)
                     .foregroundStyle(model.selecting && selected ? Color.blueInk : !model.selecting && item.done ? Color.moss : late ? Color.signal : Color.muted)
                     .frame(width:44,height:48)
             }.accessibilityLabel(model.selecting ? "Select \(item.title)" : item.done ? "Reopen \(item.title)" : "Complete \(item.title)")
@@ -369,7 +385,7 @@ struct TaskLine: View {
                 .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
             }
         }.opacity(item.blockedBy.isEmpty ? 1 : 0.72).buttonStyle(.borderless).padding(.trailing,8)
-            .background(model.selecting && selected ? Color.wash : Color.clear)
+            .background(wash && model.selecting && selected ? Color.wash : Color.clear)
             .contextMenu {
                 if !model.isArchived && !model.selecting {
                     Button("Add step", systemImage:"plus") { model.modal = .capture(item.listId,item.id,false) }

@@ -14,9 +14,10 @@ struct DayContent: View {
         let timed = Self.timed(day,today:today,now:model.now)
         let wide = today && sizeClass == .regular
         let rows = wide ? overdue.filter { !$0.locked } + strip : strip
+        let checkIns = today ? model.state.tracking.checkIns : []
         if wide && !rows.isEmpty {
             VStack(spacing:10) {
-                HStack { Text("Due today"); Spacer(); Text("\(rows.count)") }.sectionLabel()
+                HStack { Text("Due today"); Spacer(); Text("\(rows.count)") }.accessibilityElement(children:.combine).sectionLabel()
                 VStack(spacing:0) {
                     ForEach(rows) { event in
                         EventRow(event:event,wide:true)
@@ -24,7 +25,7 @@ struct DayContent: View {
                     }
                 }.surface()
             }
-        } else if !strip.isEmpty {
+        } else if !today && !strip.isEmpty {
             // "All day", not "due": the strip also holds all-day work, and timed deadlines are pins on the timeline.
             // The header's "N due" is the shared plan's own count, so the two no longer claim the same thing.
             Text("All day · \(strip.count)").sectionLabel()
@@ -32,13 +33,17 @@ struct DayContent: View {
                 ForEach(strip) { event in EventRow(event:event) }
             }.surface()
         }
+        if today {
+            TodayStrip(allDay:wide ? [] : strip,checkIns:checkIns)
+            // Each dose keeps its own Taken and Skipped, apart from the one-tap check-ins.
+            ForEach(checkIns.filter { !$0.locked && $0.starterKind == "medication" && model.state.tracking.stats($0.id)?.doses.isEmpty == false }) { DoseRows(t:$0) }
+        }
         if day.privateCount > 0 {
             Button { Task { await model.unlock() } } label: {
                 Label(day.privateCount == 1 ? "1 private task" : "\(day.privateCount) private tasks",systemImage:"lock")
                     .frame(maxWidth:.infinity,alignment:.leading).padding().surface()
             }.foregroundStyle(Color.muted)
         }
-        if today { TrackerCheckIns() }
         if !timed.isEmpty || !today {
             if wide { Text("Schedule").sectionLabel() }
             Timeline(day:day,events:timed)
@@ -53,6 +58,29 @@ extension DayContent {
     static func timed(_ day:PlanDay, today:Bool, now:Date) -> [PlanEvent] {
         day.events.filter { $0.start.time != nil && !($0.locked && $0.kind == "deadline") }
             .filter { !(today && !$0.done && $0.kind == "deadline" && $0.start.overdue(at:now)) }
+    }
+}
+
+/// Today's all-day items and check-ins in one strip that scrolls sideways.
+struct TodayStrip: View {
+    let allDay: [PlanEvent]
+    let checkIns: [Tracker]
+    /// The count says that more may wait past the edge of the strip.
+    static func title(allDay:Int, checkIns:Int) -> String {
+        (checkIns == 0 ? "All day" : allDay == 0 ? "Check-ins" : "All day and check-ins") + " · \(allDay + checkIns)"
+    }
+    var body: some View {
+        if !allDay.isEmpty || !checkIns.isEmpty {
+            VStack(alignment:.leading,spacing:6) {
+                Text(Self.title(allDay:allDay.count,checkIns:checkIns.count)).sectionLabel()
+                ScrollView(.horizontal) {
+                    HStack(spacing:8) {
+                        ForEach(allDay) { EventRow(event:$0,pill:true) }
+                        ForEach(checkIns) { CheckInPill(t:$0) }
+                    }.padding(.horizontal,1)
+                }.scrollIndicators(.hidden)
+            }
+        }
     }
 }
 
@@ -88,17 +116,34 @@ struct EventRow: View {
     var wide = false
     /// Side-by-side timeline column: the options menu moves to the context menu.
     var narrow = false
+    /// An all-day item in Today's strip.
+    var pill = false
+    @Environment(\.dynamicTypeSize) private var textSize
     @State private var deleting = false
     @State private var offset:CGFloat = 0
     var body: some View {
         if event.locked {
             LockedEventRow(event:event,compact:compact)
+        } else if let task = model.state.item(event.taskId), pill {
+            HStack(spacing:0) {
+                tick(task)
+                Button { model.path.append(.item(task.id)) } label: {
+                    HStack(spacing:6) {
+                        if event.kind == "deadline" { Image(systemName:"flag").accessibilityLabel("Due") }
+                        if event.occurrenceId != nil { Image(systemName:"repeat").foregroundStyle(Color.plum).accessibilityLabel("Repeats") }
+                        Text(task.title).foregroundStyle(event.done ? Color.muted : Color.ink).strikethrough(event.done)
+                        if !event.blockedBy.isEmpty { Label("\(event.blockedBy.count)",systemImage:"link").accessibilityLabel("Blocked by \(event.blockedBy.count)") }
+                        if event.missed > 0 { Text("\(event.missed) missed").foregroundStyle(Color.signal) }
+                    }.font(.type(.labelLg)).foregroundStyle(Color.muted).lineLimit(1)
+                        .padding(.trailing,options ? 0 : 14).frame(minHeight:48).contentShape(Rectangle())
+                }
+                if options { menu(task) }
+            }.background { Capsule().fill(Color.tray).padding(.vertical,3) }
+            .contextMenu { actions }
+            .confirmationDialog("Delete repeating task",isPresented:$deleting,titleVisibility:.visible) { deletions(task) }
         } else if let task = model.state.item(event.taskId) {
             HStack(spacing:0) {
-                Button { model.toggle([task.id],complete:!event.done,occurrence:event.occurrenceId) } label: {
-                    Image(systemName:event.done ? "checkmark.circle.fill" : "circle").font(.system(size:20,weight:.light))
-                        .foregroundStyle(event.done ? Color.moss : Color.muted).frame(width:narrow ? 30 : 40,height:44)
-                }.accessibilityLabel((event.done ? "Reopen " : "Complete ") + task.title)
+                tick(task)
                 Button { model.path.append(.item(task.id)) } label: {
                     if wide {
                         HStack {
@@ -120,7 +165,10 @@ struct EventRow: View {
                         // (the card's position already shows the range), then drops if the card is too short.
                         // VoiceOver still hears the whole title, range and overlap.
                         ViewThatFits(in:.vertical) {
-                            VStack(alignment:.leading,spacing:2) { narrowTitle(task); narrowMeta }
+                            if event.overlap {
+                                VStack(alignment:.leading,spacing:2) { narrowTitle(task); narrowMeta(false); overlapMark.font(.bodyText(12)).foregroundStyle(Color.muted).lineLimit(1).minimumScaleFactor(0.75) }
+                            }
+                            VStack(alignment:.leading,spacing:2) { narrowTitle(task); narrowMeta(event.overlap) }
                             narrowTitle(task)
                         }
                         .frame(maxWidth:.infinity,minHeight:44,alignment:.leading).contentShape(Rectangle())
@@ -130,30 +178,23 @@ struct EventRow: View {
                         VStack(alignment:.leading,spacing:2) {
                             Text(task.title).font(.bodyText(compact ? 14 : 16,bold:compact)).foregroundStyle(Color.ink).strikethrough(event.done).lineLimit(compact ? 1 : 3)
                                 .multilineTextAlignment(.leading)
-                            HStack(spacing:4) {
-                                if event.kind == "deadline" { Image(systemName:"flag") }
-                                if event.occurrenceId != nil { Image(systemName:"repeat").foregroundStyle(Color.plum) }
-                                if event.missed > 0 { Text("\(event.missed) missed").foregroundStyle(Color.signal) }
-                                if !event.blockedBy.isEmpty { Label("\(event.blockedBy.count)",systemImage:"link") }
-                                if compact { Text(timeRange).monospacedDigit() }
-                                else if let block = event.blockEnd != nil ? event.block : nil {
-                                    // A timed block: its day, the whole range and the whole duration, so a block that
-                                    // crosses midnight reads the same on both days ("Tue 15 Dec 22:30–01:30 · 3h").
-                                    let format = model.state.settings.timeFormat
-                                    Text((event.continues() ? "↳ " : "") + event.start.label(model.now,format) + "–" + Dates.clock(event.blockEnd ?? event.start.localDate,format))
-                                    Text("· \(block.durationMin.durationLabel)")
-                                } else {
-                                    Text(event.start.label(model.now,model.state.settings.timeFormat))
-                                    if event.minutes > 0 { Text("· \(event.minutes.durationLabel)") }
+                            Group {
+                                if compact { HStack(spacing:4) { signs; Text(timeRange).monospacedDigit() }.lineLimit(1) }
+                                else {
+                                    // Large text: the length and the overlap move to a line of their own.
+                                    ViewThatFits(in:.horizontal) {
+                                        HStack(spacing:4) { signs; Text(moment); if let length { LengthText("· " + length) }; if event.overlap { overlapMark } }.lineLimit(1)
+                                        VStack(alignment:.leading,spacing:2) {
+                                            HStack(spacing:4) { signs; Text(moment).multilineTextAlignment(.leading) }
+                                            HStack(spacing:8) { if let length { LengthText(length) }; if event.overlap { overlapMark } }
+                                        }
+                                    }
                                 }
-                                if event.overlap && !compact { Text("· Overlap") }
-                            }.font(.bodyText(12)).lineLimit(1).foregroundStyle(Color.muted)
+                            }.font(.bodyText(12)).foregroundStyle(Color.muted)
                         }.frame(maxWidth:.infinity,minHeight:44,alignment:.leading).contentShape(Rectangle())
                     }
                 }
-                if (event.occurrenceId != nil || event.block != nil) && !narrow {
-                    Menu { actions } label: { Image(systemName:"ellipsis").frame(width:38,height:44) }.accessibilityLabel("Options for \(task.title)")
-                }
+                if options && !narrow { menu(task) }
             }.padding(.vertical,compact ? 0 : 5).padding(.trailing,6)
             .contextMenu { actions }
             .offset(x:offset)
@@ -163,14 +204,46 @@ struct EventRow: View {
                     withAnimation { offset = value.translation.width < -25 ? -60 : 0 }
                 }
             })
-            .confirmationDialog("Delete repeating task",isPresented:$deleting,titleVisibility:.visible) {
-                Button("This one",role:.destructive) { model.changeOccurrence(event,status:"canceled") }
-                Button("This and future",role:.destructive) {
-                    if let key = event.occurrenceId { model.endSeries(task.id,from:key) }
-                }
-                Button("All",role:.destructive) { model.send("deleteTasks",["ids":[task.id]],toast:"Task deleted") }
-            }
+            .confirmationDialog("Delete repeating task",isPresented:$deleting,titleVisibility:.visible) { deletions(task) }
         }
+    }
+    private var options: Bool { event.occurrenceId != nil || event.block != nil }
+    private func tick(_ task:Item) -> some View {
+        Button { model.toggle([task.id],complete:!event.done,occurrence:event.occurrenceId) } label: {
+            Image(systemName:event.done ? "checkmark.circle.fill" : "circle").iconFont(20,weight:.light)
+                .foregroundStyle(event.done ? Color.moss : Color.muted).frame(width:narrow ? (textSize.isAccessibilitySize ? 38 : 30) : 40,height:44)
+        }.accessibilityLabel((event.done ? "Reopen " : "Complete ") + task.title)
+    }
+    private func menu(_ task:Item) -> some View {
+        Menu { actions } label: { Image(systemName:"ellipsis").frame(width:38,height:44) }.accessibilityLabel("Options for \(task.title)")
+    }
+    @ViewBuilder private func deletions(_ task:Item) -> some View {
+        Button("This one",role:.destructive) { model.changeOccurrence(event,status:"canceled") }
+        Button("This and future",role:.destructive) {
+            if let key = event.occurrenceId { model.endSeries(task.id,from:key) }
+        }
+        Button("All",role:.destructive) { model.send("deleteTasks",["ids":[task.id]],toast:"Task deleted") }
+    }
+    @ViewBuilder private var signs: some View {
+        if event.kind == "deadline" { Image(systemName:"flag") }
+        if event.occurrenceId != nil { Image(systemName:"repeat").foregroundStyle(Color.plum) }
+        if event.missed > 0 { Text("\(event.missed) missed").foregroundStyle(Color.signal) }
+        if !event.blockedBy.isEmpty { Label("\(event.blockedBy.count)",systemImage:"link") }
+    }
+    /// A timed block: its day and the whole range, so a block that crosses midnight reads the same on both
+    /// days ("Tue 15 Dec 22:30–01:30"). Anything else: when it is due.
+    private var moment: String {
+        let format = model.state.settings.timeFormat
+        guard let end = event.blockEnd else { return event.start.label(model.now,format) }
+        return (event.continues() ? "↳ " : "") + event.start.label(model.now,format) + "–" + Dates.clock(end,format)
+    }
+    /// The whole length of a timed block, not only this day's part.
+    private var length: String? {
+        let minutes = event.blockEnd != nil ? event.block?.durationMin ?? 0 : event.minutes
+        return minutes > 0 ? minutes.durationLabel : nil
+    }
+    private var overlapMark: some View {
+        HStack(spacing:3) { Image(systemName:"square.on.square").accessibilityHidden(true); Text("Overlap") }
     }
     func narrowTitle(_ task:Item) -> some View {
         // A long single word ("Computing") shrinks a little before it truncates.
@@ -178,7 +251,7 @@ struct EventRow: View {
             .lineLimit(2).minimumScaleFactor(0.92).multilineTextAlignment(.leading).fixedSize(horizontal:false,vertical:true)
     }
     /// Kind icons, then the range, else the start time; the overlap icon goes first when room runs out.
-    var narrowMeta: some View {
+    func narrowMeta(_ marked:Bool) -> some View {
         let format = model.state.settings.timeFormat
         let icons = HStack(spacing:4) {
             if event.kind == "deadline" { Image(systemName:"flag") }
@@ -186,8 +259,8 @@ struct EventRow: View {
         }
         let overlap = Image(systemName:"square.on.square")
         return ViewThatFits(in:.horizontal) {
-            HStack(spacing:4) { icons; Text(timeRange).monospacedDigit(); if event.overlap { overlap } }
-            HStack(spacing:4) { icons; Text(event.startTime(format)).monospacedDigit(); if event.overlap { overlap } }
+            HStack(spacing:4) { icons; Text(timeRange).monospacedDigit(); if marked { overlap } }
+            HStack(spacing:4) { icons; Text(event.startTime(format)).monospacedDigit(); if marked { overlap } }
             HStack(spacing:4) { icons; Text(event.startTime(format)).monospacedDigit() }
             Text(event.startTime(format)).monospacedDigit()
         }.frame(maxWidth:.infinity,alignment:.leading).font(.bodyText(12)).lineLimit(1).foregroundStyle(Color.muted)
@@ -247,7 +320,7 @@ struct Timeline: View {
             DaylightRail(start:start,end:end).frame(width:6,height:railHeight).offset(x:railX)
             ForEach(start...end,id:\.self) { hour in
                 HStack(spacing:14) {
-                    Text(hourLabel(hour)).font(.bodyText(11,bold:true)).foregroundStyle(Color.muted).monospacedDigit().frame(width:49,alignment:.leading)
+                    Text(hourLabel(hour)).font(.bodyText(11,bold:true)).foregroundStyle(Color.muted).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6).frame(width:49,alignment:.leading)
                     Rectangle().fill(Color.line).frame(height:0.6)
                 }.offset(y:CGFloat(hour-start)*scale-6)
             }

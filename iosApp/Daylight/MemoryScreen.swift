@@ -57,7 +57,7 @@ struct MemoryScreen: View {
                         Button { model.modal = .memory(item) } label: {
                             VStack(alignment:.leading,spacing:3) {
                                 Text(item.name).font(.bodyText(16,bold:true)).foregroundStyle(Color.ink)
-                                Text(item.muted ? "Muted · dismissed \(item.dismissed)×" : item.summary(model.state)).font(.bodyText(13)).foregroundStyle(Color.muted)
+                                LengthText(item.muted ? "Muted · dismissed \(item.dismissed)×" : item.summary(model.state)).font(.bodyText(13)).foregroundStyle(Color.muted)
                             }.frame(maxWidth:.infinity,minHeight:56,alignment:.leading).contentShape(Rectangle())
                         }
                         if item.muted { Button("Unmute") { model.send("editMemory",["id":item.id,"muted":false]) } }
@@ -176,7 +176,7 @@ struct CapacityScreen: View {
                     }),in:0...1440,step:15) {
                         VStack(alignment:.leading) {
                             Text(model.calendar.weekdaySymbols[i])
-                            Text(minutes == 0 ? "Day off" : minutes.durationLabel).foregroundStyle(Color.muted).monospacedDigit()
+                            LengthText(minutes == 0 ? "Day off" : minutes.durationLabel).foregroundStyle(Color.muted).monospacedDigit()
                         }
                     }.padding().surface()
                 }
