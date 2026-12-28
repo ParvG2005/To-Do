@@ -41,11 +41,13 @@ private fun family(id:Int) = FontFamily(*listOf(400,500,600,700).map { weight ->
 }.toTypedArray())
 private val heading = family(R.font.bricolage)
 private val body = family(R.font.atkinson)
-private fun style(size:Int,line:Int,bold:Boolean=false,title:Boolean=false,space:Float=0f) = TextStyle(
+/** [figures] keep one width, so times and counts line up. Screen and tracker names do not need it. */
+private fun style(size:Int,line:Int,bold:Boolean=false,title:Boolean=false,space:Float=0f,figures:Boolean=!title) = TextStyle(
     fontFamily=if(title) heading else body,fontWeight=if(bold) FontWeight.SemiBold else FontWeight.Normal,
-    fontSize=size.sp,lineHeight=line.sp,letterSpacing=space.em)
+    fontSize=size.sp,lineHeight=line.sp,letterSpacing=space.em,fontFeatureSettings=if(figures) "tnum" else null)
 private val fonts = Typography(
-    headlineLarge=style(32,38,true,true,-.02f), headlineMedium=style(24,30,true,true,-.015f),headlineSmall=style(20,26,true,true,-.01f),
+    headlineLarge=style(32,38,true,true,-.02f), headlineMedium=style(24,30,true,true,-.015f),headlineSmall=style(20,26,true,true,-.01f,figures=true),
+    displayLarge=style(57,64), // the digits of the time picker
     titleLarge=style(18,24,true),titleMedium=style(16,22,true),titleSmall=style(14,20,true),
     bodyLarge=style(16,24),bodyMedium=style(15,22),bodySmall=style(13,18),
     labelLarge=style(14,18,true),labelMedium=style(12,16,true,space=.04f),labelSmall=style(11,14,true))

@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.*
 import daylight.core.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import com.parvg.daylight.track.weekStart
 import java.time.LocalDate
 import java.time.Instant
 import java.time.format.DateTimeFormatter
@@ -227,8 +228,8 @@ fun PlanScreen(model: Planner, initialMode: Int = 1, provided: Plan? = null) {
     }
     val close = { dialog = null }
     when (dialog) {
-        "jump" -> CalendarPicker(selected, null, close) { date, _ -> model.selectedDate = date }
-        "range" -> CalendarPicker(start, end, close) { a, b -> range(a, b) }
+        "jump" -> DateDialog(selected, model.weekStart(), close, "Go") { model.selectedDate = it }
+        "range" -> RangePicker(start, end, close) { a, b -> range(a, b) }
         "name" -> Prompt("Range name", active?.name.orEmpty(), close = close) { text ->
             if (model.send(SaveRange(text, active?.id, start.toString().takeIf { rolling == 0 },
                     end.toString().takeIf { rolling == 0 }, rolling.takeIf { it > 0 }, list, tag),
@@ -331,30 +332,22 @@ private fun DeadlineDialog(model: Planner, close: () -> Unit, choose: (LocalDate
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun CalendarPicker(start: LocalDate, end: LocalDate?, close: () -> Unit, select: (LocalDate, LocalDate) -> Unit) {
+private fun RangePicker(start: LocalDate, end: LocalDate, close: () -> Unit, select: (LocalDate, LocalDate) -> Unit) {
     fun millis(date: LocalDate) = date.toEpochDay() * 86400000L
     fun parse(value: Long) = LocalDate.ofEpochDay(value / 86400000L)
-    if (end == null) {
-        val state = rememberDatePickerState(initialSelectedDateMillis = millis(start))
-        DatePickerDialog(onDismissRequest = close, confirmButton = {
-            TextButton({ state.selectedDateMillis?.let { select(parse(it), parse(it)) }; close() },
-                enabled = state.selectedDateMillis != null) { Text("Go") }
-        }, dismissButton = { TextButton(close) { Text("Cancel") } }) { DatePicker(state) }
-    } else {
-        val state = rememberDateRangePickerState(millis(start), millis(end))
-        val a = state.selectedStartDateMillis?.let(::parse)
-        val b = state.selectedEndDateMillis?.let(::parse)
-        val valid = a != null && b != null && b.toEpochDay() - a.toEpochDay() in 1L..91L
-        ModalBottomSheet(onDismissRequest = close, sheetMaxWidth = 600.dp, containerColor = colors.surface,
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-            Column(Modifier.fillMaxWidth().fillMaxHeight(.9f)) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Choose 2–92 days", Modifier.weight(1f), style = type.titleMedium)
-                    TextButton(close) { Text("Cancel") }
-                    TextButton({ if (a != null && b != null) { select(a, b); close() } }, enabled = valid) { Text("Apply") }
-                }
-                DateRangePicker(state, Modifier.weight(1f), title = null)
+    val state = rememberDateRangePickerState(millis(start), millis(end))
+    val a = state.selectedStartDateMillis?.let(::parse)
+    val b = state.selectedEndDateMillis?.let(::parse)
+    val valid = a != null && b != null && b.toEpochDay() - a.toEpochDay() in 1L..91L
+    ModalBottomSheet(onDismissRequest = close, sheetMaxWidth = 600.dp, containerColor = colors.surface,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.fillMaxWidth().fillMaxHeight(.9f)) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Choose 2–92 days", Modifier.weight(1f), style = type.titleMedium)
+                TextButton(close) { Text("Cancel") }
+                TextButton({ if (a != null && b != null) { select(a, b); close() } }, enabled = valid) { Text("Apply") }
             }
+            DateRangePicker(state, Modifier.weight(1f), title = null)
         }
     }
 }

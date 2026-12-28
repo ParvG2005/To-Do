@@ -20,6 +20,8 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.parvg.daylight.datePicker
+import com.parvg.daylight.timePicker
 import com.parvg.daylight.Planner
 import com.parvg.daylight.R
 import com.parvg.daylight.iconSize
@@ -203,32 +205,13 @@ internal val Tracker.glyph get() = glyphs[icon] ?: Icons.Rounded.GridView
         if (bold && p.met) Icon(Icons.Rounded.Check,null,tint=accent,modifier=Modifier.size(18.dp))
     }
 }
-@Composable internal fun TrackDate(day:LocalDate,label:String?=null,onChoose:(LocalDate)->Unit) {
-    var open by rememberSaveable { mutableStateOf(false) }
-    TextButton({ open=true }) {
+@Composable internal fun TrackDate(model:Planner,day:LocalDate,label:String?=null,onChoose:(LocalDate)->Unit) {
+    TextButton(datePicker(model,day.toString()) {onChoose(LocalDate.parse(it))}) {
         Icon(Icons.Rounded.CalendarToday,null,Modifier.iconSize(17.dp))
         Spacer(Modifier.width(6.dp))
         Text(listOfNotNull(label,day.label("EEE d MMM yyyy")).joinToString(" · "))
     }
-    if (open) {
-        val picker = rememberDatePickerState(initialSelectedDateMillis=day.toEpochDay()*86400000)
-        DatePickerDialog(onDismissRequest={ open=false },confirmButton={
-            TextButton({ picker.selectedDateMillis?.let { onChoose(LocalDate.ofEpochDay(it/86400000)) }; open=false }) { Text("OK") }
-        },dismissButton={ TextButton({open=false}) { Text(stringResource(R.string.track_cancel)) } }) {
-            DatePicker(picker)
-        }
-    }
 }
 @Composable internal fun TrackTime(model:Planner,value:String,onChoose:(String)->Unit) {
-    var open by rememberSaveable { mutableStateOf(false) }
-    TextButton({ open=true }) { Text(model.clock(value)) }
-    if (open) {
-        val time = LocalTime.parse(value)
-        val picker = rememberTimePickerState(initialHour=time.hour,initialMinute=time.minute,
-            is24Hour=model.state.settings.timeFormat.let { it=="24" || (it=="system" && android.text.format.DateFormat.is24HourFormat(androidx.compose.ui.platform.LocalContext.current)) })
-        AlertDialog(onDismissRequest={open=false},title={Text(stringResource(R.string.track_choose_time))},
-            text={ Column(Modifier.verticalScroll(rememberScrollState())) { TimePicker(picker) } },
-            confirmButton={ TextButton({onChoose(LocalTime.of(picker.hour,picker.minute).toString());open=false}) { Text("OK") } },
-            dismissButton={TextButton({open=false}) { Text(stringResource(R.string.track_cancel)) }})
-    }
+    TextButton(timePicker(model,value,onChoose)) { Text(model.clock(value)) }
 }

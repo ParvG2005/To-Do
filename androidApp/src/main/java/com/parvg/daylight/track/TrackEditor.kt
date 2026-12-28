@@ -367,8 +367,8 @@ internal fun Tracker.replacing(field:TrackField):Tracker =
                         } }
                     }
                     if(goal.rangeId==null) {
-                        TrackDate(goal.start?.let {LocalDate.parse(it)} ?: today,"Start") { change(goal.copy(start=it.toString())) }
-                        TrackDate(goal.end?.let {LocalDate.parse(it)} ?: today,"End") { change(goal.copy(end=it.toString())) }
+                        TrackDate(model,goal.start?.let {LocalDate.parse(it)} ?: today,"Start") { change(goal.copy(start=it.toString())) }
+                        TrackDate(model,goal.end?.let {LocalDate.parse(it)} ?: today,"End") { change(goal.copy(end=it.toString())) }
                     }
                 }
                 Hint(stringResource(R.string.track_select_goal))

@@ -20,6 +20,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.parvg.daylight.TimeDialog
 import com.parvg.daylight.Header
 import com.parvg.daylight.Panel
 import com.parvg.daylight.Section
@@ -234,20 +235,7 @@ private fun TimeRow(label: String, value: String?, use24: Boolean, display: Stri
     var open by rememberSaveable { mutableStateOf(false) }
     SettingRow("$label · $display") { open = true }
     if (open) {
-        val time = LocalTime.parse(value ?: "09:00")
-        val state = rememberTimePickerState(time.hour, time.minute, use24)
-        AlertDialog(onDismissRequest = { open = false }, title = { Text(label) },
-            text = { Column(Modifier.verticalScroll(rememberScrollState())) { TimeInput(state) } },
-            confirmButton = {
-                TextButton(onClick = { open = false; update(LocalTime.of(state.hour, state.minute).toString()) }) {
-                    Text("Save")
-                }
-            },
-            dismissButton = {
-                Row {
-                    if (allowOff) TextButton(onClick = { open = false; update(null) }) { Text("Off") }
-                    TextButton(onClick = { open = false }) { Text("Cancel") }
-                }
-            })
+        TimeDialog(LocalTime.parse(value ?: "09:00"), use24, { open = false }, label, "Save",
+            if (allowOff) ({ update(null) }) else null) { update(it.toString()) }
     }
 }

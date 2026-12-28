@@ -158,7 +158,7 @@ private fun Planner.alertLabel(alert:Alert,owner:Task):String {
                 options.forEach {(key,name) -> Chip(name,anchor==key) {anchor=key}}
             }
             if(anchor=="none") {
-                PickDate("Date",date) {date=it}
+                PickDate("Date",date,model) {date=it}
                 PickTime("Time",time,model) {time=it}
                 ZoneChoice(zone) {zone=it}
                 if(!valid) Text("Choose a future date and time.",color=colors.error)

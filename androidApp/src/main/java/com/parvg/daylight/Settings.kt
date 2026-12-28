@@ -75,8 +75,14 @@ private val sections=mapOf("settings" to "Settings","memory" to "Memory","capaci
 @Composable private fun <T> ChooseSetting(title:String,current:T,choices:List<Pair<T,String>>,change:(T)->Unit) {
     var menu by remember { mutableStateOf(false) }
     Box {
-        TrackLine(title,modifier=Modifier.clickable {menu=true}) {
-            Text(choices.firstOrNull {it.first==current}?.second.orEmpty(),color=colors.primary,modifier=Modifier.widthIn(max=146.dp))
+        Row(Modifier.fillMaxWidth().clickable {menu=true}.heightIn(min=52.dp).padding(horizontal=14.dp,vertical=6.dp),
+            verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+            // With large text, or a long name, the value goes under the title instead of breaking inside a word.
+            FlowRow(Modifier.weight(1f),horizontalArrangement=Arrangement.SpaceBetween,itemVerticalAlignment=Alignment.CenterVertically,
+                maxItemsInEachRow=if(LocalDensity.current.fontScale>1.3f)1 else 2) {
+                Text(title,Modifier.padding(end=10.dp),style=type.titleMedium)
+                Text(choices.firstOrNull {it.first==current}?.second.orEmpty(),color=colors.primary)
+            }
             Icon(Icons.Rounded.UnfoldMore,null,Modifier.iconSize(),tint=colors.secondary)
         }
         DropdownMenu(menu,{menu=false}) {
@@ -528,7 +534,7 @@ private fun Planner.recentlyDeleted():List<DeletedItem> {
     AlertDialog(onDismissRequest=close,title={Text("Use ${item.name}")},
         text={Column(Modifier.verticalScroll(rememberScrollState())) {
             Hint("Dates and alerts move with the anchor date.")
-            TrackDate(anchor,"Anchor") {anchor=it}
+            TrackDate(model,anchor,"Anchor") {anchor=it}
             ChooseSetting("List",listId,listOf("" to "Inbox")+model.lists.map {it.id to it.name}) {listId=it}
         }},confirmButton={
             TextButton({

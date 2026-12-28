@@ -59,8 +59,8 @@ import java.time.temporal.ChronoUnit
         }
         if(adding) {
             TrackBox {
-                TrackDate(start,"From") {start=it;if(end<start) end=start}
-                TrackDate(end,"Through") {end=it}
+                TrackDate(model,start,"From") {start=it;if(end<start) end=start}
+                TrackDate(model,end,"Through") {end=it}
                 TrackInput("Note (optional)",note,Modifier.padding(horizontal=12.dp),multiline=true) {note=it}
                 Row(Modifier.padding(12.dp),verticalAlignment=Alignment.CenterVertically) {
                     TextButton({adding=false}) {Text(stringResource(R.string.track_cancel))}

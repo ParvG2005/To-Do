@@ -118,7 +118,7 @@ private fun TrackField.stored(v:TrackValue,original:TrackValue?):TrackValue {
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)) {
         if(taskId!=null) Hint(stringResource(R.string.track_link_explanation))
         else FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.Center) {
-            TrackDate(local.toLocalDate()) { day ->
+            TrackDate(model,local.toLocalDate()) { day ->
                 stamp=day.atTime(local.toLocalTime()).atZone(current.zone).toInstant().toEpochMilli()
             }
             TrackTime(model,local.toLocalTime().truncatedTo(ChronoUnit.MINUTES).toString()) { time ->

@@ -59,7 +59,7 @@ private val PlanEvent.key get()=occurrenceId?:taskId
         }
         if(choosing && chosen.isNotEmpty()) {
             Panel {
-                PickDate("Date",date){date=it}
+                PickDate("Date",date,model){date=it}
                 Option("Set time",time!=null){time=if(it)"09:00" else null}
                 time?.let{PickTime("Time",it,model){value->time=value}}
             }
