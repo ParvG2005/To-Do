@@ -49,8 +49,9 @@ import java.time.temporal.ChronoUnit
 
     /** The dates, repeat and reminders that a save would use, with [p] read from the title. */
     fun read(p:ParsedCapture,today:String):Reading {
-        // Text with only a time is read as today; on a chosen day it means that day.
-        fun there(date:String)=if(day!=null && date==today && p.phrase?.contains(namesToday)!=true)day else date
+        // Text with only a time is read as today, or tomorrow once that time has passed. On a chosen day it means that day.
+        val named=p.phrase?.contains(namesDay)==true
+        fun there(date:String)=if(named)date else day?:date
         val typed=p.deadline?.let{if(it.time==null)it else it.copy(date=there(it.date),epochMillis=null)}
         val typedWork=p.block?.let{it.copy(date=there(it.date),epochMillis=null)}
             ?:typed?.takeIf{asWork}?.let{WorkBlock(date=it.date,time=it.time,zone=it.zone)}
@@ -63,9 +64,8 @@ import java.time.temporal.ChronoUnit
         val day=typed?.date?.takeIf{this.due==null && if(asWork)this.work==null && !dropWork else work==null && !dropDue}
         return Reading(p.title,due,work,rule,alerts,day)
     }
-    /** Blank rows are left out, and what was under them moves up. */
     fun tree():List<DetailedTask> {
-        val rows=steps.filter{it.title.isNotBlank()}
+        val rows=steps.named()
         fun under(from:Int,depth:Int):Pair<List<DetailedTask>,Int> {
             val made=mutableListOf<DetailedTask>()
             var i=from
@@ -80,7 +80,8 @@ import java.time.temporal.ChronoUnit
     }
 }
 private val hashTag=Regex("""(?<!\S)#([\p{L}\p{N}_-]+)""")
-private val namesToday=Regex("""\b(?:today|tonight|in \d+)\b""",RegexOption.IGNORE_CASE)
+private val namesDay=Regex("""\b(?:today|tonight|\w*tomorrow|tmrw|tmr|in \d+|every|everyday|daily|(?:mon|tue|wed|thu|fri|sat|sun|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*)\b""",
+    RegexOption.IGNORE_CASE)
 
 /** What the title and the fields come to. [day] is a typed day that one tap turns from a deadline into work, or back. */
 internal class Reading(val title:String,val due:Deadline?,val work:WorkBlock?,val rule:RepeatRule?,val alerts:List<Alert>?,val day:String?) {
@@ -100,6 +101,9 @@ internal fun List<NewStep>.nested(at:Int,by:Int):List<NewStep> {
     return mapIndexed{i,step->if(i in at until last)step.copy(depth=step.depth+by) else step}
 }
 /** Where the rows under [at] end. */
+/** Without the rows that have no name. What was under them moves up. */
+internal fun List<NewStep>.named():List<NewStep> =
+    indices.reversed().filter{this[it].title.isBlank()}.fold(this){rows,at->rows.nested(at,-1).filterIndexed{i,_->i!=at}}
 internal fun List<NewStep>.branchEnd(at:Int)=(at+1..lastIndex).firstOrNull{this[it].depth<=this[at].depth}?:size
 /** The nearest row above [at] on the same level, which can take it in. */
 internal fun List<NewStep>.above(at:Int)=(at-1 downTo 0).firstOrNull{this[it].depth<=this[at].depth}?.takeIf{this[it].depth==this[at].depth}
@@ -107,11 +111,11 @@ internal fun List<NewStep>.above(at:Int)=(at-1 downTo 0).firstOrNull{this[it].de
 /** Set while the form edits a step of a template. Its dates are days counted from [dayOne], it is linked to the
  * template's other [steps], and [mayLink] tells whether it can wait on one of them or, with false, hold it up. */
 internal class StepScene(private val model:Planner,private val dayOne:LocalDate,val steps:()->List<Task>,val mayLink:(String,Boolean)->Boolean) {
-    /** "Day 4 6 PM", or "day 4" [within] a sentence. */
+    /** "Day 4, 6 PM", or "day 4" [within] a sentence. */
     fun named(value:Deadline,within:Boolean):String {
         val n=ChronoUnit.DAYS.between(dayOne,LocalDate.parse(value.date))+1
         val day=if(n>0)"day $n" else if(n==0L)"1 day before day 1" else "${1-n} days before day 1"
-        return (if(within)day else day.replaceFirstChar{it.uppercase()})+value.time?.let{" "+model.time(it)}.orEmpty()
+        return (if(within)day else day.replaceFirstChar{it.uppercase()})+value.time?.let{", "+model.time(it)}.orEmpty()
     }
 }
 

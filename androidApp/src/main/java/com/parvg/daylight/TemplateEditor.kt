@@ -136,7 +136,9 @@ internal class TemplateDraft(private val model: Planner, val source: Template, v
         val alerts = now.alerts.orEmpty().mapNotNull { chosen ->
             val alert = old.alerts.find { it.kind == "normal" && plain(it, old.blocks) == chosen } ?: chosen
             // One for a block of the repeating task above stays with that block.
-            if (chosen.blockId != null) alert else read.fit(alert)?.let { if (it.anchor == "block") it else it.copy(blockId = null) }
+            if (chosen.blockId != null) alert
+            // Its work time can have been cleared and set again. The store then ties it to the new one.
+            else read.fit(alert)?.let { if (it.anchor == "block" && it.blockId == read.work?.id) it else it.copy(blockId = null) }
         }
         val task = old.copy(notes = now.notes.trim(), tags = now.allTags, links = now.allLinks, priority = now.priority, deadline = read.due,
             blocks = listOfNotNull(read.work) + now.more, repeatRule = read.rule,
@@ -200,7 +202,7 @@ internal class TemplateDraft(private val model: Planner, val source: Template, v
     fun template(): Template {
         val now = current()
         val rows = steps.mapIndexed { i, row -> row.copy(title = row.title.trim().ifEmpty { names[row.key].orEmpty() }.ifEmpty { if (i == 0) name.trim() else "" }) }
-            .filterIndexed { i, row -> i == 0 || row.title.isNotEmpty() }
+            .let { it.take(1) + it.drop(1).named() }
         val places = mutableMapOf<String?, Int>()
         val tasks = rows.mapIndexed { i, row ->
             val parent = rows.parent(i)?.let { rows[it].key }

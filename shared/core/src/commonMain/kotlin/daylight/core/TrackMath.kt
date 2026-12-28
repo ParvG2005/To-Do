@@ -1,6 +1,8 @@
 package daylight.core
 
 import kotlinx.datetime.*
+import kotlin.math.abs
+import kotlin.math.round
 import kotlin.math.roundToInt
 
 object TrackMath {
@@ -11,6 +13,13 @@ object TrackMath {
         require(listOf(setOf("ml", "oz", "glasses"), setOf("kg", "lb"), setOf("cm", "in")).any { from in it && to in it })
         return value * scales.getValue(from) / scales.getValue(to)
     }
+
+    /** [value] in [unit] as [f] stores it. Glasses are kept to the millilitre, so a can of 330 ml stays 330 ml. */
+    fun stored(f: TrackField, value: Double, unit: String): Double =
+        convert(value, unit, f.unit).let { if (f.unit == "glasses") round(it * ML) / ML else it }
+    private const val ML = 250
+    /** With room for what a division leaves behind. */
+    private fun wholeMl(glasses: Double) = (glasses * ML).let { abs(it - round(it)) < 1e-6 }
 
     fun values(t: Tracker, input: List<TrackValue>, health: Boolean = false): List<TrackValue> {
         val map = input.associateBy { it.fieldId }.toMutableMap()
@@ -26,7 +35,7 @@ object TrackMath {
                 "time" -> raw.length == 5 && runCatching { LocalTime.parse(raw) }.isSuccess
                 "number", "duration", "count" -> raw.toDoubleOrNull()?.let { number ->
                     number.isFinite() && (f.type == "number" || number >= 0) &&
-                        (f.type != "count" || number % 1.0 == 0.0 || (f.unit == "glasses" && number * 10 % 1 == 0.0))
+                        (f.type != "count" || number % 1.0 == 0.0 || (f.unit == "glasses" && wholeMl(number)))
                 } == true
                 "scale" -> raw.toIntOrNull() in 1..5
                 "yesNo" -> raw == "true" || raw == "false"

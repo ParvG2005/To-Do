@@ -41,6 +41,14 @@ class CreationTest : CoreScreenTest() {
         for (name in listOf("New task with all fields", "Add task")) ui.onAllNodesWithContentDescription(name).assertCountEquals(0)
     }
 
+    /** It is 10:05. "9am" alone is read as tomorrow, but on an opened day it means that day, like "5pm" does. */
+    @Test fun aTimeOnAnOpenedDayBelongsToThatDayEvenWhenItHasPassedToday() {
+        fun due(text: String) = NewTask(title = text, day = "2026-12-18").read(codec.decodeFromString<ParsedCapture>(store.parse(text)), day).due
+        for (text in listOf("Lab report 9am", "Lab report 5pm")) assertEquals(text, "2026-12-18", due(text)?.date)
+        for ((text, date) in listOf("Lab report today 5pm" to day, "Lab report tomorrow 9am" to "2026-12-16", "Lab report wed 9am" to "2026-12-16",
+            "Lab report 16 dec 9am" to "2026-12-16", "Lab report in 2 hours" to day)) assertEquals(text, date, due(text)?.date)
+    }
+
     // ---- Fewer fields and all fields
 
     @Test fun theLastLayoutIsRememberedAfterARestart() {
@@ -406,5 +414,11 @@ class CreationTest : CoreScreenTest() {
         group.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Collapsed"))
         tap("Description")
         group.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Expanded"))
+    }
+
+    @Test fun whatIsUnderASubtaskWithoutANameMovesUp() {
+        val task = NewTask(steps = listOf(NewStep("a", "Pack"), NewStep("b"), NewStep("c", "Tickets", 1), NewStep("d", "Seats", 2)))
+        assertEquals(listOf("Pack", "Tickets"), task.tree().map { it.title })
+        assertEquals(listOf("Seats"), task.tree()[1].steps.map { it.title })
     }
 }

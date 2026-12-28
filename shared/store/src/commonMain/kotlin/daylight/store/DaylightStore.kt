@@ -102,6 +102,8 @@ class DaylightStore @JvmOverloads internal constructor(
                 expired.forEach { editor.purge(it) }
                 commit(rows, state.records(), editor, "purge")
             }
+            db.markHistory(state, env)
+            keepFocus()
         }
     }
 
@@ -136,7 +138,11 @@ class DaylightStore @JvmOverloads internal constructor(
     }
 
     fun exportBackup(includePrivate: Boolean, appVersion: String): String =
-        makeBackup(includePrivate, unlocked.value, appVersion)
+        exportBackup(includePrivate, false, appVersion)
+
+    /** With [includeProfile] the file also holds the name from Profile; without it, the name stays on this phone. */
+    fun exportBackup(includePrivate: Boolean, includeProfile: Boolean, appVersion: String): String =
+        makeBackup(includePrivate, includeProfile, unlocked.value, appVersion)
 
     fun inspectBackup(data: String): String = readBackup(data, replace = false, confirmed = false)
 
@@ -146,7 +152,7 @@ class DaylightStore @JvmOverloads internal constructor(
 
     // Only read projections may share this source. Editors always start from new,
     // transaction-local records and apply the privacy policy at the point of use.
-    private fun projectionState() = projectionSource?.invoke() ?: State(readRows())
+    internal fun projectionState() = projectionSource?.invoke() ?: State(readRows())
 
     internal fun snapshotValue(): Snapshot = db.transactionWithResult {
         val history = queries.historyFlags(env.now().toEpochMilliseconds() - 30 * DAY).executeAsList()
@@ -409,7 +415,9 @@ class DaylightStore @JvmOverloads internal constructor(
         if (key.startsWith("task:")) {
             val id = key.substringAfter(':')
             queries.deleteTags(id)
-            if (value != null) codec.decodeFromString<Task>(value).tags.forEach { queries.addTag(id, it) }
+            val task = value?.let { codec.decodeFromString<Task>(it) }
+            task?.tags?.forEach { queries.addTag(id, it) }
+            if (task?.deletedAt != null || task == null) focusLost(id)
         }
     }
 

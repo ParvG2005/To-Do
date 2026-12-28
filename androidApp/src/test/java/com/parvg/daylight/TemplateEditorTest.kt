@@ -129,6 +129,26 @@ class TemplateEditorTest : CoreScreenTest() {
         assertEquals(listOf("Trip", "-Pack", "--Clothes", "--Charger", "-Tickets", "-Hotel"), outline(id))
         assertNull(model.message)
     }
+    @Test fun whatIsUnderAStepWithoutANameMovesUp() {
+        val draft = TemplateDraft(model, read(trip()), false)
+        draft.add(draft.steps.lastIndex, false)
+        draft.add(draft.steps.lastIndex, true)
+        draft.rename(draft.open!!, "Photos")
+        assertEquals("root", draft.template().tasks.single { it.title == "Photos" }.parentId)
+    }
+    @Test fun aReminderFollowsAWorkTimeThatWasClearedAndSetAgain() {
+        val id = trip()
+        val draft = TemplateDraft(model, read(id), false)
+        draft.open("tickets")
+        val form = draft.form!!
+        val work = form.reading.work!!
+        form.task = form.task.withWork(null)
+        form.task = form.task.withWork(WorkBlock(date = work.date, time = "19:00"))
+        store.saveTemplate(codec.encodeToString(draft.template())).reply()
+        val step = read(id).tasks.single { it.title == "Tickets" }
+        assertEquals("19:00", step.blocks.single().time)
+        assertEquals(listOf(step.blocks.single().id to -10), step.alerts.map { it.blockId to it.offsetMin })
+    }
     @Test fun stepsMoveWithEverythingUnderThem() {
         val id = trip()
         edit(id)
@@ -223,10 +243,10 @@ class TemplateEditorTest : CoreScreenTest() {
         val id = trip()
         edit(id)
         seen("Day 1 is today while you edit")
-        reach(hasText("Day 4 6 PM · 30m · due day 6", substring = true))
+        reach(hasText("Day 4, 6 PM · 30m · due day 6", substring = true))
         step("Tickets")
         seen("Day 6 · End of day")
-        seen("Day 4 6 PM · 30m")
+        seen("Day 4, 6 PM · 30m")
         tap("Deadline")
         find(hasText("Date") and hasText("Sun 20 Dec"))
         tap("Tomorrow")

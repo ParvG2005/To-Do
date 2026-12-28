@@ -1,5 +1,14 @@
--- For the name a later release asks for. Kept apart from the library so undo and restore never touch it.
+-- The name and what was asked about it. Kept apart from the library so undo never touches it.
 CREATE TABLE profile (
     key TEXT NOT NULL PRIMARY KEY,
     value TEXT NOT NULL
 );
+
+read:
+SELECT value FROM profile WHERE key = ?;
+
+write:
+INSERT OR REPLACE INTO profile(key, value) VALUES (?, ?);
+
+remove:
+DELETE FROM profile WHERE key = ?;

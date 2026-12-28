@@ -45,4 +45,10 @@ class TrackRulesTest {
         assertEquals(listOf(WeekDot.None, WeekDot.Met) + List(5) { WeekDot.None },
             water.weekDots(TrackProgress("t"), start, mapOf("2026-12-15" to listOf(entry("2026-12-15", "9")))))
     }
+
+    @Test fun theLogSheetKeepsEveryMillilitre() {
+        val water = TrackField("amount", "Amount", "count", unit = "glasses", displayUnit = "ml")
+        assertEquals("1.32", water.stored(TrackValue("amount", "330"), null).value)
+        assertEquals("1.0", water.stored(TrackValue("amount", "250"), null).value)
+    }
 }
