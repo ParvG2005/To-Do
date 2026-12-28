@@ -155,6 +155,21 @@ class TrackerScreenTest : ScreenTest("2026-12-15T10:29:00Z") {
         assertNull(planner.modal)
     }
 
+    /** It used to open an empty form, or ask to log the same dose again. */
+    @Test fun aDoseThatIsLoggedOpensWhatWasSaved() {
+        val meds = add("medication") { copy(name = "Vitamin D", isPrivate = false, fields = fields.map { if (it.id == "dose") it.copy(defaultValue = "10") else it },
+            repeatRule = RepeatRule("daily", "2026-12-15", times = listOf("09:00"))) }
+        show("tracker/$meds")
+        find(hasText("Taken") and hasClickAction()).performClick(); ui.waitForIdle()
+        find(hasText("Log dose") and hasClickAction()).performClick(); ui.waitForIdle()
+        for (answer in listOf("Taken", "Skipped")) {
+            find(hasText(answer) and hasClickAction()).performClick(); ui.waitForIdle()
+            assertNull(planner.confirmation)
+            assertEquals("trackEntry/$meds/${entries().single().id}", planner.modal)
+            ui.runOnIdle { planner.modal = null }; ui.waitForIdle()
+        }
+    }
+
     @Test fun favouritesComeFirstAndAmountsAreChosenOnThePage() {
         add("water"); val calm = add("meditation")
         fun names() = ui.onAllNodes(hasContentDescription("View ", substring = true)).fetchSemanticsNodes().map { it.config[SemanticsProperties.ContentDescription].single() }

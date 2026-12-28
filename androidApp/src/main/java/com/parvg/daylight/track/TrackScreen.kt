@@ -213,6 +213,9 @@ internal fun Planner.dosesDue(due:List<Tracker>) = due.filter { !it.locked && it
             val answers:@Composable ()->Unit={
                 for (taken in listOf(true,false)) {
                     TrackChip(stringResource(if(taken) R.string.track_taken else R.string.track_skipped),dose.taken==taken) {
+                        // A dose that has its answer opens it, so a correction keeps the rest of what was saved.
+                        val saved=if(dose.taken==null) null else model.state.tracking?.entries?.find { it.trackerId==t.id && it.sourceId==dose.occurrenceId && it.deletedAt==null }
+                        if(saved!=null) return@TrackChip model.sheet("trackEntry/${t.id}/${saved.id}")
                         val inputs=t.fields.filterNot { it.hidden || it.type=="derived" }.mapNotNull { f->
                             when(f.role) {
                                 "medicationTaken" -> TrackValue(f.id,taken.toString())
