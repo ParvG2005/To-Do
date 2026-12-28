@@ -18,6 +18,7 @@ internal class Editor(private val state: State, private val env: Environment, pr
     private val now = env.now().toEpochMilliseconds()
     private val tracking = TrackEditor(state, env, ::requireUnlocked)
     private val goals = GoalEditor(state, env, ::requireUnlocked, { list(it, true) }, tracking)
+    private val smartLists = SmartListEditor(state) { list(it, true) }
     val purged = mutableSetOf<String>()
     var privateAccess = false
         private set
@@ -291,7 +292,7 @@ internal class Editor(private val state: State, private val env: Environment, pr
         state.focusTimes.entries.removeAll { it.value.taskId in removed }
         state.ranges.entries.removeAll { it.value.listId == id }
         state.templates.entries.removeAll { it.value.privateListId == id }
-        if (l != null) state.dropLostGoals()
+        if (l != null) { state.dropLostGoals(); state.dropLostSmartLists() }
     }
 
     private fun saveTemplate(c: SaveTemplate): String {
@@ -361,7 +362,7 @@ internal class Editor(private val state: State, private val env: Environment, pr
             val tags = t.tags.mapNotNull { if (it.equals(old, true)) new else it }.clean()
             tasks[t.id] = t.copy(tags = tags)
         }
-        if (new != null) state.renameGoalTag(old, new)
+        if (new != null) { state.renameGoalTag(old, new); state.renameSmartTag(old, new) }
     }
 
     /** Reminders and progress that follow from any change to tasks. */
@@ -415,6 +416,38 @@ internal class Editor(private val state: State, private val env: Environment, pr
         if (time.runs.isEmpty()) return
         if (lists[task.listId]?.isPrivate == true) privateAccess = true
         state.focusTimes[time.id] = time
+    }
+
+    fun saveSmartList(input: SmartListInput) = smartLists.save(input)
+    fun changeSmartList(id: String, change: (SmartList) -> SmartList?) = smartLists.change(id, change)
+    fun orderSmartLists(ids: List<String>) = smartLists.order(ids)
+
+    fun editTasks(edits: TaskEdits) {
+        require(edits.ids.isNotEmpty()) { "Choose at least one task." }
+        require(edits.priority in setOf(null, "none", "low", "medium", "high"))
+        for (id in edits.ids.distinct()) task(id).let { t ->
+            tasks[id] = t.copy(priority = edits.priority ?: t.priority,
+                tags = (t.tags.filter { tag -> edits.removeTags.none { it.trim().equals(tag, true) } } + edits.addTags).clean())
+        }
+    }
+
+    /** Works out the place and moves everything there at once. */
+    fun moveSteps(m: StepMove) {
+        require(m.ids.isNotEmpty()) { "Choose at least one task." }
+        val moving = m.ids.toSet()
+        val tree = Tree(tasks)
+        val chosen = m.ids.map(::task)
+        val target = if (m.where == "out") {
+            val parents = chosen.map { it.parentId }.distinct()
+            require(parents.size == 1) { "These steps are in different tasks. Move them one at a time." }
+            task(requireNotNull(parents.single()) { "This task isn’t inside another one." })
+        } else task(requireNotNull(m.target) { "Choose where to move it." })
+        require(target.id !in moving && tree.ancestors(target.id).none { it in moving }) { "A task can’t be moved inside itself." }
+        if (m.where == "into") { applyCommand(MoveTasks(m.ids, parentId = target.id)); return }
+        require(m.where in setOf("before", "after", "out"))
+        val place = tasks.values.filter { it.parentId == target.parentId && it.listId == target.listId && it.deletedAt == null && it.id !in moving }
+            .sortedBy { it.order }.indexOfFirst { it.id == target.id }
+        applyCommand(MoveTasks(m.ids, target.listId, target.parentId, if (m.where == "before") place else place + 1))
     }
 
     fun setDeadline(change: DeadlineChange) {

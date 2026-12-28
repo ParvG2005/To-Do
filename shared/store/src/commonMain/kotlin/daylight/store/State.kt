@@ -100,7 +100,7 @@ internal class State(rows: Map<String, String>) {
                     .sortedBy { it.order }.map { it.title }
                 TemplateSummary(template.id, template.name, template.tasks.size, template.lastUsedAt, sections)
             },
-            availablePresets(), preferences.copy(goals = emptyList()), canUndo, canRedo, privateCount, unlocked,
+            availablePresets(), preferences.copy(goals = emptyList(), smartLists = emptyList()), canUndo, canRedo, privateCount, unlocked,
             edges.values.filter { (it.from in visibleIds || it.to in visibleIds) &&
                 tasks[it.from]?.deletedAt == null && tasks[it.to]?.deletedAt == null },
             ranges.values.filter { it.listId !in hidden }.sortedBy { it.order }, memoryItems(env).map { it.value },

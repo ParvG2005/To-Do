@@ -109,7 +109,8 @@ private fun State.excludePrivate(env: Environment) {
         prerequisites = p.prerequisites.filterNot { it in privateTitles },
         steps = p.steps.filterNot { it in privateTitles }
     )
-    preferences = preferences.copy(goals = preferences.goals.filterNot(::isPrivate))
+    preferences = preferences.copy(goals = preferences.goals.filterNot(::isPrivate),
+        smartLists = preferences.smartLists.filterNot { it.filter.listId in privateLists })
     lists.keys.removeAll(privateLists)
     tasks.keys.removeAll(privateTasks)
     tasks.replaceAllValues(::withoutPrivateSource)
@@ -245,6 +246,7 @@ internal fun DaylightStore.readBackup(data: String, replace: Boolean, confirmed:
             db.recordsQueries.clearLibrary()
             db.draftQueries.clear()
             db.forgetFocus()
+            db.forgetRecent()
             backup.profile?.let(db::storeProfile)
             db.markHistory(state, env, again = true)
             db.healthQueries.clearCursors()

@@ -227,6 +227,8 @@ internal fun State.validateBackup(env: Environment) {
             goal.validate()
             require((goal.trackerId == null || goal.trackerId in trackers) && goal.versions.all { it.rule.listId == null || it.rule.listId in lists })
         }
+        require(smartLists.distinctBy { it.id }.size == smartLists.size)
+        for (smart in smartLists) { smart.validate(); require(smart.filter.listId.let { it == null || it == SearchFilter.INBOX || it in lists }) }
         require(noCapacity.all { it in 1..7 } && noCapacity.distinct() == noCapacity)
         capacityChanges.forEach { date(it.since); require(it.from.size == 7 && it.to.size == 7) }
         with(alertDefaults) {
