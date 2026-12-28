@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 import UIKit
 @testable import Daylight
@@ -508,9 +509,9 @@ struct FirstSetTests {
     @Test func nowAndNextLines() throws {
         let format = Dates.format("yyyy-MM-dd HH:mm")
         let now = try #require(format.date(from:"2026-12-15 10:05")).addingTimeInterval(40)
-        #expect(event("block",Due(date:"2026-12-15",time:"09:30"),minutes:60).remaining(now,"12") == "until 10:30 AM · 25 min left")
-        #expect(event("block",Due(date:"2026-12-15",time:"15:05"),minutes:60).upcoming(now,"12") == "3:05 PM · in 5 h")
-        #expect(event("block",Due(date:"2026-12-15",time:"11:35"),minutes:60).upcoming(now,"24") == "11:35 · in 1 h 30 min")
+        #expect(event("block",Due(date:"2026-12-15",time:"09:30"),minutes:60).remaining(now,"12") == "until 10:30 AM · 25m left")
+        #expect(event("block",Due(date:"2026-12-15",time:"15:05"),minutes:60).upcoming(now,"12") == "3:05 PM · in 5h")
+        #expect(event("block",Due(date:"2026-12-15",time:"11:35"),minutes:60).upcoming(now,"24") == "11:35 · in 1h 30m")
         #expect(event("deadline",Due(date:"2026-12-15",time:"18:00")).upcoming(now,"12") == "Due 6 PM")
         #expect(event("block",Due(date:"2026-12-16",time:"07:00"),minutes:30).upcoming(now,"12") == "Tomorrow 7 AM")
     }
@@ -689,5 +690,64 @@ struct FirstSetTests {
         #expect(data.starters.filter { $0.starterKind == nil }.count == 1)
         let water = try #require(data.starters.first { $0.starterKind == "water" })
         #expect(water.goalSummary == "At least 8 glasses a day")
+    }
+}
+
+/// One way to write lengths, dates and amounts, the same as on Android.
+@MainActor
+struct WordingTests {
+    private func moment(_ text:String) throws -> Date { try #require(Dates.format("yyyy-MM-dd HH:mm").date(from:text)) }
+    private func event(_ start:Due, minutes:Int = 0) -> PlanEvent {
+        PlanEvent(taskId:"t",kind:"block",start:start,minutes:minutes,missed:0,overlap:false,done:false,blockedBy:[],status:"open")
+    }
+
+    @Test func lengthsAreReadInFullWords() {
+        #expect("until 10:30 AM · 1h 10m left".inWords == "until 10:30 AM · 1 hour 10 minutes left")
+        #expect("8:30 PM · in 2h".inWords == "8:30 PM · in 2 hours")
+        #expect("1m".inWords == "1 minute")
+        #expect("0m of 7h".inWords == "0 minutes of 7 hours")
+        #expect("5 of 8 glasses".inWords == "5 of 8 glasses")
+        #expect("Run 5km at 10 AM".inWords == "Run 5km at 10 AM")
+    }
+    @Test func datesPutTheDayFirst() throws {
+        let now = try moment("2026-12-15 10:05")
+        #expect(Due(date:"2026-12-25").label(now,"12") == "Fri 25 Dec")
+        #expect(Due(date:"2026-12-25",time:"17:00").label(now,"12") == "Fri 25 Dec 5 PM")
+        #expect(Due(date:"2026-12-16").label(now,"12") == "Tomorrow")
+        #expect("2026-12-25".dayLabel == "25 Dec 2026")
+        #expect(Dates.span(try moment("2026-12-07 00:00"),try moment("2026-12-13 00:00")) == "7 – 13 Dec")
+        #expect(Dates.span(try moment("2026-12-28 00:00"),try moment("2027-01-03 00:00")) == "28 Dec – 3 Jan")
+    }
+    @Test func progressNamesItsUnitOnce() {
+        func tracker(_ field:TrackField?, _ target:Double) -> Tracker {
+            Tracker(id:"t",name:"T",fields:field.map { [$0] } ?? [],icon:"drop",color:"blue",isPrivate:false,checkIn:"daily",
+                    goal:TrackGoal(target:target,fieldId:field?.id),alerts:[],healthRead:false,healthWrite:false,archived:false,order:0)
+        }
+        let water = TrackField(name:"Amount",type:"count",unit:"glasses",displayUnit:"glasses")
+        #expect(tracker(water,8).progressText(5) == "5 of 8 glasses")
+        #expect(tracker(water,1).progressText(0) == "0 of 1 glass")
+        let sleep = TrackField(name:"Duration",type:"duration",unit:"min",displayUnit:"min")
+        #expect(tracker(sleep,420).progressText(70) == "1h 10m of 7h")
+        #expect(tracker(nil,1).progressText(0) == "0 of 1")
+    }
+    @Test func weekChipsStartWithTheirTime() {
+        #expect(event(Due(date:"2026-12-15",time:"09:00"),minutes:60).chipStart("12") == "9 AM")
+        #expect(event(Due(date:"2026-12-15",time:"13:30"),minutes:60).chipStart("24") == "13:30")
+        #expect(event(Due(date:"2026-12-15")).chipStart("12") == "All day")
+    }
+    @Test func todaysStripSaysWhatItHolds() {
+        #expect(TodayStrip.title(allDay:2,checkIns:0) == "All day · 2")
+        #expect(TodayStrip.title(allDay:0,checkIns:3) == "Check-ins · 3")
+        #expect(TodayStrip.title(allDay:2,checkIns:3) == "All day and check-ins · 5")
+    }
+    @Test func iconsGrowWithTextUpToHalfAgain() {
+        func width(_ size:DynamicTypeSize) -> CGFloat {
+            UIHostingController(rootView:Image(systemName:"circle").iconFont(40).environment(\.dynamicTypeSize,size)).sizeThatFits(in:CGSize(width:500,height:500)).width
+        }
+        let normal = width(.large)
+        #expect(width(.small) == normal)
+        #expect(width(.xxLarge) > normal)
+        #expect(abs(width(.accessibility3)/normal - 1.5) < 0.05)
+        #expect(width(.accessibility5) == width(.accessibility3))
     }
 }

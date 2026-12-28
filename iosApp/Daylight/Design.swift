@@ -126,8 +126,16 @@ extension View {
     func typeStyle(_ token: TypeToken) -> some View {
         font(token.font).tracking(token.tracking).lineSpacing(max(0, token.lineHeight - token.size * 1.2))
     }
-    func sectionLabel() -> some View {
-        typeStyle(.labelMd).textCase(.uppercase).foregroundStyle(Color.muted)
+    /// The heading above a group of rows. VoiceOver can move from one to the next.
+    func sectionLabel() -> some View { sectionText().accessibilityAddTraits(.isHeader) }
+    /// The same look for a count or caption that is not a heading itself.
+    func sectionText() -> some View { typeStyle(.labelLg).foregroundStyle(Color.muted) }
+    /// An icon that grows with the text size, up to half as big again.
+    func iconFont(_ size: CGFloat, weight: Font.Weight = .regular) -> some View { modifier(IconFont(size: size, weight: weight)) }
+    /// The quiet version of `fullButton`, for choices of equal weight.
+    func tonalButton() -> some View {
+        font(.type(.titleMd)).foregroundStyle(Color.blueInk).frame(maxWidth:.infinity,minHeight:48)
+            .background(Color.wash,in: RoundedRectangle(cornerRadius:12)).contentShape(Rectangle())
     }
     func fullButton() -> some View {
         font(.type(.titleMd)).foregroundStyle(.white).frame(maxWidth:.infinity,minHeight:48)
@@ -154,6 +162,19 @@ extension View {
             if phase != .active { Color.paper.ignoresSafeArea().overlay(Image(systemName:"sunrise").font(.largeTitle).foregroundStyle(Color.blueInk)) }
         }
     }
+}
+/// How much icons grow with the text size: never smaller than drawn, at most half as big again.
+struct IconScale: DynamicProperty {
+    @ScaledMetric(relativeTo: .body) private var hundred: CGFloat = 100
+    init() {}
+    var value: CGFloat { min(1.5, max(1, hundred / 100)) }
+}
+private struct IconFont: ViewModifier {
+    private let scale = IconScale()
+    let size: CGFloat
+    let weight: Font.Weight
+    init(size: CGFloat, weight: Font.Weight) { self.size = size; self.weight = weight }
+    func body(content: Content) -> some View { content.font(.system(size: size * scale.value, weight: weight)) }
 }
 struct PageHeader: View {
     @Environment(\.dismiss) var dismiss

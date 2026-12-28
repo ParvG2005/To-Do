@@ -33,13 +33,13 @@ struct LoadChart: View {
                                     Rectangle().fill(Color.muted).frame(width:1,height:20).offset(x:unit*CGFloat(day.capacity))
                                 }.frame(height:9)
                             }.frame(height:10)
-                            Text(day.minutes == 0 ? (day.isClosed ? "Closed" : "Free") : day.minutes.durationLabel).monospacedDigit().frame(width:74,alignment:.trailing)
+                            LengthText(day.minutes == 0 ? (day.isClosed ? "Closed" : "Free") : day.minutes.durationLabel).monospacedDigit().frame(width:74,alignment:.trailing)
                                 .foregroundStyle(over ? Color.signal : Color.ink)
                         }.frame(minHeight:44).contentShape(Rectangle())
                     }.foregroundStyle(Self.isToday(day.date,now:model.now) ? Color.blueInk : Color.ink)
                     .accessibilityValue(Self.isToday(day.date,now:model.now) ? "Today" : "")
-                    if over { Label(day.load,systemImage:"exclamationmark.triangle").font(.bodyText(13,bold:true)).foregroundStyle(Color.signal).frame(maxWidth:.infinity,alignment:.trailing) }
-                    else if day.isClosed && day.minutes > 0 { Label(day.load,systemImage:"moon.zzz").font(.bodyText(13,bold:true)).foregroundStyle(Color.muted).frame(maxWidth:.infinity,alignment:.trailing) }
+                    if over { Label(day.load,systemImage:"exclamationmark.triangle").accessibilityLabel(day.load.inWords).font(.bodyText(13,bold:true)).foregroundStyle(Color.signal).frame(maxWidth:.infinity,alignment:.trailing) }
+                    else if day.isClosed && day.minutes > 0 { Label(day.load,systemImage:"moon.zzz").accessibilityLabel(day.load.inWords).font(.bodyText(13,bold:true)).foregroundStyle(Color.muted).frame(maxWidth:.infinity,alignment:.trailing) }
                     let blocks = day.events.filter { $0.block != nil }
                     if !blocks.isEmpty {
                         ScrollView(.horizontal,showsIndicators:false) {
@@ -54,8 +54,11 @@ struct LoadChart: View {
                                         }.accessibilityLabel("Private task")
                                     } else {
                                         Button { model.modal = .block(event.taskId,event.block!,event.occurrenceId) } label: {
-                                            Label(model.state.item(event.taskId)?.title ?? "Work",systemImage:event.blockedBy.isEmpty ? "circle.grid.2x2" : "link")
-                                                .font(.bodyText(13,bold:true)).padding(.horizontal,10).padding(.vertical,6).background(Color.paper,in:Capsule())
+                                            HStack(spacing:6) {
+                                                Text(event.chipStart(model.state.settings.timeFormat)).font(.bodyText(13)).monospacedDigit().foregroundStyle(Color.muted)
+                                                if !event.blockedBy.isEmpty { Image(systemName:"link").accessibilityLabel("Blocked by \(event.blockedBy.count)") }
+                                                Text(model.state.item(event.taskId)?.title ?? "Work")
+                                            }.font(.bodyText(13,bold:true)).padding(.horizontal,10).padding(.vertical,6).background(Color.paper,in:Capsule())
                                         }.draggable(event.id)
                                     }
                                 }
@@ -169,7 +172,7 @@ struct MonthGrid: View {
                     }.frame(maxWidth:.infinity,minHeight:65)
                     .background(day.date == Dates.day(selected) ? Color.wash : Color.clear)
                     .overlay(Rectangle().stroke(Color.line,lineWidth:0.5))
-                }.accessibilityLabel("\(date.label("EEEE, MMMM d"))\(today ? ", today" : ""), \(oneOff) one-off and \(recurring) recurring, \(day.deadlines) deadlines, \(day.completed) done" + (late > 0 ? ", \(late) overdue" : ""))
+                }.accessibilityLabel("\(date.label("EEEE d MMMM"))\(today ? ", today" : ""), \(oneOff) one-off and \(recurring) recurring, \(day.deadlines) deadlines, \(day.completed) done" + (late > 0 ? ", \(late) overdue" : ""))
             }
         }.clipShape(RoundedRectangle(cornerRadius:12)).surface()
         if let day = report.days.first(where:{$0.date == Dates.day(selected)}) {
@@ -191,10 +194,10 @@ struct UnscheduledTray: View {
                 ForEach(ids,id:\.self) { id in
                     if let item = model.state.item(id) {
                         HStack {
-                            TaskLine(item:item)
+                            TaskLine(item:item,wash:false)
                             Button { model.modal = .schedule([id]) } label: { Image(systemName:"calendar.badge.plus").frame(width:44,height:44) }
                                 .accessibilityLabel("Schedule \(item.title)")
-                        }.draggable("unscheduled:" + id)
+                        }.background(model.selecting && model.selected.contains(id) ? Color.wash : Color.clear).draggable("unscheduled:" + id)
                     }
                 }
             }.padding(.vertical,14).padding(.horizontal,4).background(Color.tray,in:RoundedRectangle(cornerRadius:14))

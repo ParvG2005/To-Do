@@ -201,7 +201,7 @@ struct SearchScreen: View {
                         focused = true
                     } label: {
                         Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 22)).foregroundStyle(Color.muted.opacity(0.75))
+                            .iconFont(22).foregroundStyle(Color.muted.opacity(0.75))
                             .frame(width: 44, height: 44)
                     }.accessibilityLabel("Clear search")
                 }
@@ -227,8 +227,7 @@ struct SearchScreen: View {
                     choosingDates = true
                 } label: {
                     let date = range.map { interval in
-                        let format = Date.FormatStyle.dateTime.day().month(.abbreviated)
-                        return interval.lowerBound.formatted(format) + " – " + interval.upperBound.formatted(format)
+                        interval.lowerBound.label("d MMM") + " – " + interval.upperBound.label("d MMM")
                     }
                     filterLabel(date ?? "Date", active: range != nil)
                 }
@@ -262,7 +261,7 @@ struct SearchScreen: View {
     private func filterLabel(_ label: String, active: Bool, symbol: String = "chevron.down") -> some View {
         HStack(spacing: 8) {
             Text(label)
-            Image(systemName: symbol).font(.system(size: 10, weight: .semibold))
+            Image(systemName: symbol).iconFont(10, weight: .semibold)
         }
         .font(.bodyText(13, bold: true))
         .foregroundStyle(active ? Color.blueInk : Color.ink)
