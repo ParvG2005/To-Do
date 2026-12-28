@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.sp
 import com.parvg.daylight.HoldDraft
 import com.parvg.daylight.Planner
 import com.parvg.daylight.R
+import com.parvg.daylight.iconSize
 import daylight.core.*
 import java.time.*
 import java.time.format.DateTimeFormatter
@@ -154,7 +155,7 @@ private fun Tracker.flowDays(entries:List<TrackEntry>):Set<String> {
         TrackSection(day.label("EEE d MMM"))
         entries.filter { it.day==day.toString() }.forEach { e ->
             TrackLine(t.summary(model,e.values),modifier=Modifier.clickable {model.sheet("trackEntry/${t.id}/${e.id}")}) {
-                Icon(Icons.Rounded.Edit,"Edit entry")
+                Icon(Icons.Rounded.Edit,"Edit entry",Modifier.iconSize())
             }
         }
         TrackAction("Log ${day.label("d MMM")}",enabled=day<=now) { model.sheet("trackDay/${t.id}/$day") }
@@ -176,8 +177,8 @@ private fun Tracker.flowDays(entries:List<TrackEntry>):Set<String> {
         Column(Modifier.padding(horizontal=10.dp,vertical=12.dp)) {
             Row(verticalAlignment=Alignment.CenterVertically) {
                 Text(first.label("MMMM yyyy"),Modifier.weight(1f).clickable {first=today.withDayOfMonth(1)},style=fonts.titleMedium)
-                IconButton({first=first.minusMonths(1)}) {Icon(Icons.Rounded.ChevronLeft,"Previous month",tint=palette.primary)}
-                IconButton({first=first.plusMonths(1)}) {Icon(Icons.Rounded.ChevronRight,"Next month",tint=palette.primary)}
+                IconButton({first=first.minusMonths(1)}) {Icon(Icons.Rounded.ChevronLeft,"Previous month",Modifier.iconSize(),tint=palette.primary)}
+                IconButton({first=first.plusMonths(1)}) {Icon(Icons.Rounded.ChevronRight,"Next month",Modifier.iconSize(),tint=palette.primary)}
             }
             Row {
                 repeat(7) {i -> Text(firstCell.plusDays(i.toLong()).label("EEEEE"),Modifier.weight(1f),

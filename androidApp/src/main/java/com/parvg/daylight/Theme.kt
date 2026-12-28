@@ -10,7 +10,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.ui.*
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.*
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -25,12 +25,16 @@ import androidx.compose.ui.text.font.*
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.geometry.*
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
 
 val colors: ColorScheme @Composable get() = MaterialTheme.colorScheme
 val type: Typography @Composable get() = MaterialTheme.typography
 val fillBlue: Color @Composable get() = if(colors.background == Color(0xff141518)) Color(0xff3d55f0) else colors.primary
 val plum: Color @Composable get() = if(colors.background == Color(0xff141518)) Color(0xffc3a2f2) else Color(0xff7a4fb5)
-val shape = RoundedCornerShape(12.dp)
+private val RADIUS = 12.dp
+val shape = RoundedCornerShape(RADIUS)
 
 private fun family(id:Int) = FontFamily(*listOf(400,500,600,700).map { weight ->
     Font(id, FontWeight(weight), variationSettings=FontVariation.Settings(FontVariation.weight(weight)))
@@ -78,7 +82,7 @@ private val fonts = Typography(
     }
 }
 @Composable fun Action(icon:ImageVector,description:String,onClick:()->Unit) {
-    IconButton(onClick=onClick) { Icon(icon,description,tint=colors.secondary) }
+    IconButton(onClick=onClick) { Icon(icon,description,Modifier.iconSize(),tint=colors.secondary) }
 }
 @Composable fun Menu(label:String="More",options:List<Pair<String,()->Unit>>) {
     var show by remember { mutableStateOf(false) }
@@ -106,10 +110,10 @@ private val fonts = Typography(
 @Composable fun Line(title:String,value:String?=null,icon:ImageVector?=null,alert:Boolean=false,onClick:()->Unit) {
     Row(Modifier.fillMaxWidth().clickable(onClick=onClick).heightIn(min=52.dp).padding(horizontal=14.dp,vertical=10.dp),
         horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically) {
-        if(icon!=null) Icon(icon,null,Modifier.size(20.dp),tint=colors.secondary)
+        if(icon!=null) Icon(icon,null,Modifier.iconSize(20.dp),tint=colors.secondary)
         Text(title,Modifier.weight(1f),style=type.bodyLarge,color=if(alert)colors.error else colors.onSurface)
         if(!value.isNullOrEmpty()) Text(value,Modifier.widthIn(max=156.dp).spoken(value),style=type.bodySmall,color=colors.secondary)
-        Icon(Icons.Rounded.ChevronRight,null,Modifier.size(18.dp),tint=colors.secondary)
+        Icon(Icons.Rounded.ChevronRight,null,Modifier.iconSize(18.dp),tint=colors.secondary)
     }
 }
 @Composable fun Primary(title:String,enabled:Boolean=true,action:()->Unit) {
@@ -150,9 +154,26 @@ private val fonts = Typography(
 internal fun Modifier.expander(open:Boolean,change:()->Unit)=
     clickable(onClickLabel=if(open)"Collapse" else "Expand",role=Role.Button,onClick=change)
         .semantics{stateDescription=if(open)"Expanded" else "Collapsed"}
+/** Ticks and icons beside text grow with it, up to half as large again, which still fits a 48 dp target. */
+@Composable internal fun Modifier.iconSize(size:Dp=24.dp)=size(size*LocalDensity.current.fontScale.coerceIn(1f,1.5f))
+/** One row of a [Panel] whose rows load as they scroll into view: corners only at its ends, a divider between rows. */
+@Composable internal fun PanelRow(index:Int,count:Int,content:@Composable ()->Unit) {
+    val line=colors.outlineVariant
+    val top=if(index==0)RADIUS else 0.dp
+    val bottom=if(index==count-1)RADIUS else 0.dp
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(top,top,bottom,bottom)).background(colors.surface).drawWithContent {
+        drawContent()
+        // The panel's outline, drawn past the cut edges so that only the part of this row shows.
+        val r=RADIUS.toPx();val w=1.dp.toPx();val up=if(index==0)0f else r*2;val down=if(index==count-1)0f else r*2
+        drawRoundRect(line,Offset(w/2,w/2-up),Size(size.width-w,size.height-w+up+down),CornerRadius(r-w/2),Stroke(w))
+    }) {
+        if(index>0)HorizontalDivider(color=line)
+        content()
+    }
+}
 /** The mark on something that can be dragged. Quiet, so the name beside it stands out. */
 @Composable internal fun Grip(description:String,size:Dp=20.dp)=
-    Icon(Icons.Rounded.DragHandle,description,Modifier.size(size),tint=colors.secondary.copy(alpha=.7f))
+    Icon(Icons.Rounded.DragHandle,description,Modifier.iconSize(size),tint=colors.secondary.copy(alpha=.7f))
 
 /** The one style for a length of time: "45m", "1h", "1h 10m". Screen readers get [inWords]. */
 internal fun duration(minutes:Int):String=when {

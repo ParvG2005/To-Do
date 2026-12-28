@@ -81,8 +81,8 @@ private val PlanEvent.key get()=occurrenceId?:taskId
                         Text(model.item(event.taskId)?.title.orEmpty(),style=type.bodyLarge)
                         Text(when {
                             event.missed>1->"Latest of ${event.missed} missed · "+model.due(event.start)
-                            event.kind=="deadline"->"due "+model.due(event.start)
-                            else->"planned "+model.due(event.start)
+                            event.kind=="deadline"->"due "+model.due(event.start,true)
+                            else->"planned "+model.due(event.start,true)
                         },style=type.bodySmall,color=colors.secondary)
                     }
                 }

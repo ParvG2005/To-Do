@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.parvg.daylight.Planner
 import com.parvg.daylight.R
+import com.parvg.daylight.iconSize
 import com.parvg.daylight.SectionLabel
 import com.parvg.daylight.duration
 import com.parvg.daylight.spoken
@@ -205,7 +206,7 @@ internal val Tracker.glyph get() = glyphs[icon] ?: Icons.Rounded.GridView
 @Composable internal fun TrackDate(day:LocalDate,label:String?=null,onChoose:(LocalDate)->Unit) {
     var open by rememberSaveable { mutableStateOf(false) }
     TextButton({ open=true }) {
-        Icon(Icons.Rounded.CalendarToday,null,Modifier.size(17.dp))
+        Icon(Icons.Rounded.CalendarToday,null,Modifier.iconSize(17.dp))
         Spacer(Modifier.width(6.dp))
         Text(listOfNotNull(label,day.label("EEE d MMM yyyy")).joinToString(" · "))
     }

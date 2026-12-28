@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.parvg.daylight.Planner
 import com.parvg.daylight.R
+import com.parvg.daylight.iconSize
 import daylight.core.*
 import java.time.*
 import java.time.format.DateTimeFormatter
@@ -125,8 +126,8 @@ private data class Bar(val date:LocalDate,val value:Double?,val excused:Boolean)
             }
             Row(verticalAlignment=Alignment.CenterVertically) {
                 Text(title,Modifier.weight(1f).clickable {shift=0},style=fonts.titleMedium)
-                IconButton({shift--}) { Icon(Icons.Rounded.ChevronLeft,"Previous $span") }
-                IconButton({shift++},enabled=shift<0) { Icon(Icons.Rounded.ChevronRight,"Next $span") }
+                IconButton({shift--}) { Icon(Icons.Rounded.ChevronLeft,"Previous $span",Modifier.iconSize()) }
+                IconButton({shift++},enabled=shift<0) { Icon(Icons.Rounded.ChevronRight,"Next $span",Modifier.iconSize()) }
             }
             if(t.starterKind=="medication") {
                 val adherence by produceState<List<Int>?>(null,t,entries,start to end) {
@@ -141,7 +142,7 @@ private data class Bar(val date:LocalDate,val value:Double?,val excused:Boolean)
             Box {
                 TextButton({menu=true}) {
                     Text(field?.name ?: "Entries")
-                    Icon(Icons.Rounded.ArrowDropDown,"Choose chart field")
+                    Icon(Icons.Rounded.ArrowDropDown,"Choose chart field",Modifier.iconSize())
                 }
                 DropdownMenu(menu,{menu=false}) {
                     DropdownMenuItem({Text("Entries")},{fieldId=null;option="";menu=false})

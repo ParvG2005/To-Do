@@ -237,7 +237,7 @@ internal fun postponeDefault(start:Deadline,today:LocalDate):Deadline {
                 value.time?.let{time->PickTime("Time",time,model){value=Deadline(value.date,it,zone)}}
             }
             // Separate work time moves on its own. A repeat with only a deadline moves that deadline.
-            instance?.deadline?.let{Text(if(instance.blocks.isEmpty())"The deadline moves with it." else "The deadline stays ${model.due(it)}.",
+            instance?.deadline?.let{Text(if(instance.blocks.isEmpty())"The deadline moves with it." else "The deadline stays ${model.due(it,true)}.",
                 style=type.bodySmall,color=colors.secondary)}
         }
     }

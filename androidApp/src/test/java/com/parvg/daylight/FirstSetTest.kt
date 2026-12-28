@@ -310,7 +310,7 @@ class FirstSetTest {
         save(CreateTask("Read paper", block = block("2026-12-14", "09:00")))
         show("today")
         seen("Missed work")
-        seen("planned Yesterday 9 AM")
+        seen("planned yesterday 9 AM")
         ui.onAllNodesWithText("Catch up").assertCountEquals(1)
         save(CreateTask("Pay rent", deadline = Deadline("2026-12-14")))
         seen("Overdue")
@@ -323,7 +323,7 @@ class FirstSetTest {
         val missed = save(CreateTask("Read paper", block = block("2026-12-14", "09:00")))
         val loose = save(CreateTask("Buy milk"))
         show("today")
-        seen("planned Yesterday 9 AM")
+        seen("planned yesterday 9 AM")
         ui.onNodeWithTag("day-agenda").performScrollToNode(hasText("Unscheduled", substring = true))
         seen("Unscheduled · 1")
         // Only Today leaves it out: the shared plan, which the Plan tab shows, still counts both.
@@ -594,7 +594,7 @@ class FirstSetTest {
             .performScrollTo().performClick()
         ui.waitForIdle()
         group("Health & body").assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Collapsed"))
-        ui.onNode(hasText("Reading") and hasText("Pages")).performClick().assertIsSelected()
+        ui.onNode(hasText("Reading") and hasText("Book")).performClick().assertIsSelected()
         tap("Continue")
         find(hasSetTextAction() and hasText("Reading")).assertExists()
     }

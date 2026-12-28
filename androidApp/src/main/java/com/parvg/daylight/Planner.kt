@@ -319,10 +319,12 @@ class Planner @JvmOverloads constructor(val app:Application, val store:daylight.
         val military=state.settings.timeFormat=="24" || state.settings.timeFormat=="system" && android.text.format.DateFormat.is24HourFormat(app)
         return t.format(DateTimeFormatter.ofPattern(if(military)"HH:mm" else if(t.minute==0)"h a" else "h:mm a"))
     }
-    fun due(value:Deadline):String {
+    /** [within] a sentence "yesterday" has no capital. Names of days and months keep theirs. */
+    fun due(value:Deadline,within:Boolean=false):String {
         val date=value.epochMillis?.let { Instant.ofEpochMilli(it).atZone(now.zone) }
         val d=date?.toLocalDate()?:LocalDate.parse(value.date)
-        val prefix=when(d){today->"Today";today.plusDays(1)->"Tomorrow";today.minusDays(1)->"Yesterday";else->d.format(DateTimeFormatter.ofPattern("EEE d MMM"))}
+        val prefix=when(d){today->"Today";today.plusDays(1)->"Tomorrow";today.minusDays(1)->"Yesterday";else->null}
+            ?.let{if(within)it.lowercase() else it}?:d.format(DateTimeFormatter.ofPattern("EEE d MMM"))
         return prefix+(value.time?.let { " "+time(date?.toLocalTime()?.toString()?:it) }?:"")
     }
     private fun displayName(uri:Uri):String? = runCatching {

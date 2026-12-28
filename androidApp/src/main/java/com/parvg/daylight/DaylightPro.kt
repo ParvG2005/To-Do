@@ -158,7 +158,7 @@ internal fun orbUsesSlot(model: Planner, shown: Boolean) = shown && orbDocked(mo
 @Composable private fun Benefit(icon: ImageVector, text: String) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 11.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Icon(icon, null, Modifier.size(20.dp))
+        Icon(icon, null, Modifier.iconSize(20.dp))
         Text(text, style = type.bodyMedium)
     }
 }
@@ -174,7 +174,7 @@ internal fun orbUsesSlot(model: Planner, shown: Boolean) = shown && orbDocked(mo
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(plan.label, Modifier.weight(1f), style = type.titleMedium)
             Icon(if (chosen) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked, null,
-                Modifier.size(21.dp), tint = if (chosen) colors.primary else colors.outlineVariant)
+                Modifier.iconSize(21.dp), tint = if (chosen) colors.primary else colors.outlineVariant)
         }
         Text(label, style = type.bodyMedium)
         if (savings != null) Text("Save $savings%", Modifier.background(colors.tertiaryContainer, CircleShape)

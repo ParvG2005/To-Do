@@ -28,6 +28,8 @@ import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.PermissionController
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import com.parvg.daylight.SectionLabel
+import com.parvg.daylight.iconSize
 import com.parvg.daylight.DaylightTheme
 import com.parvg.daylight.R
 import daylight.core.Tracker
@@ -65,15 +67,14 @@ fun HealthAccessScreen(onBack: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(15.dp)
             ) {
                 IconButton(onClick = back) {
-                    Icon(painterResource(R.drawable.surface_back), stringResource(R.string.surface_back))
+                    Icon(painterResource(R.drawable.surface_back), stringResource(R.string.surface_back), Modifier.iconSize())
                 }
                 Text(stringResource(if (policy) R.string.surface_privacy else R.string.surface_health_title), style = type.headlineMedium)
                 if (policy) {
                     Text(stringResource(R.string.surface_offline_policy), style = type.bodyLarge)
                 } else {
                     Text(stringResource(R.string.surface_health_body), color = colors.onSurfaceVariant, style = type.bodyLarge)
-                    Text(stringResource(R.string.surface_types), Modifier.padding(top = 12.dp),
-                        color = colors.onSurfaceVariant, style = type.labelMedium)
+                    SectionLabel(stringResource(R.string.surface_types), Modifier.padding(top = 12.dp))
                     val rows = rememberHealthRows()
                     Surface(
                         color = colors.surface, shape = RoundedCornerShape(12.dp),
@@ -85,7 +86,7 @@ fun HealthAccessScreen(onBack: () -> Unit) {
                                 Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).padding(14.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                                    Icon(painterResource(type.icon), null, tint = colors.onSurfaceVariant)
+                                    Icon(painterResource(type.icon), null, Modifier.iconSize(), tint = colors.onSurfaceVariant)
                                     Column {
                                         Text(stringResource(type.label), style = MaterialTheme.typography.bodyMedium)
                                         direction?.let { Text(stringResource(it), color = colors.onSurfaceVariant,
@@ -95,8 +96,7 @@ fun HealthAccessScreen(onBack: () -> Unit) {
                             }
                         }
                     }
-                    Text(stringResource(R.string.surface_disconnect), Modifier.padding(top = 12.dp),
-                        color = colors.onSurfaceVariant, style = type.labelMedium)
+                    SectionLabel(stringResource(R.string.surface_disconnect), Modifier.padding(top = 12.dp))
                     Text(stringResource(R.string.surface_disconnect_body), color = colors.onSurfaceVariant)
                     OutlinedButton(onClick = { openHealthSettings(context) },
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = RoundedCornerShape(12.dp),

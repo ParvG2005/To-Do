@@ -24,6 +24,7 @@ import com.parvg.daylight.Header
 import com.parvg.daylight.Panel
 import com.parvg.daylight.Section
 import com.parvg.daylight.colors
+import com.parvg.daylight.iconSize
 import com.parvg.daylight.surfaces.SurfaceServices
 import com.parvg.daylight.type
 import daylight.core.*
@@ -192,7 +193,7 @@ private fun StatusCard(exact: Boolean, label: String, action: String, onClick: (
     Panel {
         Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Icon(if (exact) Icons.Rounded.Schedule else Icons.Rounded.NotificationsOff, null,
-                Modifier.background(colors.surfaceVariant, CircleShape).padding(8.dp).size(20.dp), tint = colors.secondary)
+                Modifier.background(colors.surfaceVariant, CircleShape).padding(8.dp).iconSize(20.dp), tint = colors.secondary)
             Column(Modifier.weight(1f)) {
                 Text(label, style = type.bodyLarge)
                 TextButton(onClick, contentPadding = PaddingValues(0.dp)) { Text(action, style = type.labelLarge) }

@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.parvg.daylight.Planner
 import com.parvg.daylight.R
+import com.parvg.daylight.iconSize
 import daylight.core.*
 import java.time.*
 import java.time.format.DateTimeFormatter
@@ -69,7 +70,7 @@ internal fun Planner.viewTracker(t:Tracker) {
             Row(verticalAlignment=Alignment.CenterVertically) {
                 Text(stringResource(R.string.track_title),style=fonts.headlineMedium,modifier=Modifier.weight(1f))
                 Box {
-                    IconButton({menu=true}) { Icon(Icons.Rounded.MoreVert,stringResource(R.string.track_options)) }
+                    IconButton({menu=true}) { Icon(Icons.Rounded.MoreVert,stringResource(R.string.track_options),Modifier.iconSize()) }
                     DropdownMenu(menu,{menu=false}) {
                         DropdownMenuItem({Text(stringResource(R.string.track_new))},{menu=false;model.sheet("trackNew")})
                         DropdownMenuItem({Text(stringResource(R.string.track_all_excused))},{menu=false;model.sheet("trackExcuse")})
@@ -123,16 +124,16 @@ internal fun Planner.viewTracker(t:Tracker) {
         Column(Modifier.fillMaxWidth().heightIn(min=144.dp).padding(start=12.dp,end=4.dp,top=5.dp,bottom=12.dp),
             verticalArrangement=Arrangement.SpaceBetween) {
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-                Icon(t.glyph,null,tint=if(t.locked) palette.secondary else trackerColor(t.color))
+                Icon(t.glyph,null,Modifier.iconSize(),tint=if(t.locked) palette.secondary else trackerColor(t.color))
                 Spacer(Modifier.weight(1f))
                 if (p.met && t.goal!=null && !t.locked) {
-                    Icon(Icons.Rounded.CheckCircle,"Goal met",Modifier.size(18.dp),tint=palette.tertiary)
+                    Icon(Icons.Rounded.CheckCircle,"Goal met",Modifier.iconSize(18.dp),tint=palette.tertiary)
                 } else if (t.quickField != null) {
                     Text(if (!t.quickIncrement) "+ Log" else if (t.quickField?.type=="count") "+1" else "Yes",color=palette.primary,style=fonts.labelLarge,
                         modifier=Modifier.background(palette.primaryContainer,CircleShape).padding(horizontal=9.dp,vertical=4.dp))
                 }
                 IconButton({model.viewTracker(t)}) {
-                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight,detail,tint=palette.secondary)
+                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight,detail,Modifier.iconSize(),tint=palette.secondary)
                 }
             }
             val ring = t.goal!=null
@@ -206,7 +207,7 @@ internal fun Planner.dosesDue(due:List<Tracker>) = due.filter { !it.locked && it
             .border(1.dp,palette.outlineVariant,CircleShape))
         Row(Modifier.heightIn(min=48.dp).padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically,
             horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-            if(t.locked) Icon(Icons.Rounded.Lock,null,Modifier.size(18.dp))
+            if(t.locked) Icon(Icons.Rounded.Lock,null,Modifier.iconSize(18.dp))
             else if(t.goal!=null) ProgressRing(t,p,21)
             Text(t.name,style=fonts.labelLarge)
             if (!t.locked) Hint(if (t.goal!=null) t.ratio(p) else p.todayCount.toString())
@@ -260,7 +261,7 @@ internal fun Planner.dosesDue(due:List<Tracker>) = due.filter { !it.locked && it
                 }
             }) {
             Box {
-                IconButton({picking=true}) { Icon(Icons.Rounded.MoreVert,"Linked tracker options") }
+                IconButton({picking=true}) { Icon(Icons.Rounded.MoreVert,"Linked tracker options",Modifier.iconSize()) }
                 DropdownMenu(picking,{picking=false}) {
                     if(linked!=null) DropdownMenuItem({Text("Unlink")},{
                         picking=false

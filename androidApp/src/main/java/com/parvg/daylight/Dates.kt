@@ -46,7 +46,7 @@ internal fun Planner.newWork(deadline:Deadline?,minutes:Int=30)=
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
         Row(Modifier.weight(1f).expander(open,toggle).heightIn(min=52.dp).padding(start=14.dp,top=8.dp,bottom=8.dp,end=if(value==null)14.dp else 0.dp),
             horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically) {
-            Icon(icon,null,Modifier.size(20.dp),tint=colors.secondary)
+            Icon(icon,null,Modifier.iconSize(20.dp),tint=colors.secondary)
             @Composable fun Value()=Text(value?:"None",Modifier.spoken(value.orEmpty()),style=if(value==null)type.bodySmall else type.labelLarge,
                 color=if(value==null)colors.secondary else colors.primary)
             Column(Modifier.weight(1f)) {

@@ -260,7 +260,7 @@ private fun RangeTools(model: Planner, start: LocalDate, end: LocalDate, rolling
     Panel {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             TextButton({ edit("range") }, Modifier.weight(1f)) {
-                Icon(Icons.Rounded.DateRange, null, Modifier.size(18.dp))
+                Icon(Icons.Rounded.DateRange, null, Modifier.iconSize(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text(spanLabel(start, end))
             }
@@ -418,8 +418,8 @@ private fun MonthGrid(model: Planner, plan: Plan, selected: LocalDate, first: In
                         Action(if (event.done) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
                             if (event.done) "Reopen" else "Complete") { model.toggle(listOf(task.id), !event.done, event.occurrenceId) }
                         Text(task.title, Modifier.weight(1f), style = type.bodyMedium)
-                        if (event.kind == "deadline") Icon(Icons.Rounded.Flag, "Deadline", Modifier.size(16.dp), tint = colors.secondary)
-                        else if (event.occurrenceId != null) Icon(Icons.Rounded.Repeat, "Recurring", Modifier.size(16.dp), tint = plum)
+                        if (event.kind == "deadline") Icon(Icons.Rounded.Flag, "Deadline", Modifier.iconSize(16.dp), tint = colors.secondary)
+                        else if (event.occurrenceId != null) Icon(Icons.Rounded.Repeat, "Recurring", Modifier.iconSize(16.dp), tint = plum)
                         else if (event.minutes > 0) Text(duration(event.minutes), Modifier.spoken(duration(event.minutes)), style = type.bodySmall)
                     }
                 }
@@ -584,7 +584,7 @@ private fun CapacityDays(model: Planner, plan: Plan, custom: Boolean, open: (Loc
                                     })
                                     if (today) Text("Today", style = type.labelSmall, color = colors.primary)
                                     if (day.deadlines != 0) Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(Icons.Rounded.Flag, "Deadlines", Modifier.size(14.dp), tint = colors.secondary)
+                                        Icon(Icons.Rounded.Flag, "Deadlines", Modifier.iconSize(14.dp), tint = colors.secondary)
                                         Text(day.deadlines.toString(), style = type.labelSmall, color = colors.secondary)
                                     }
                                 }
@@ -640,7 +640,7 @@ private fun CapacityDays(model: Planner, plan: Plan, custom: Boolean, open: (Loc
                     }
                     Text("┊ Capacity", style = type.bodySmall, color = colors.secondary)
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.Flag, null, Modifier.size(14.dp), tint = colors.secondary)
+                        Icon(Icons.Rounded.Flag, null, Modifier.iconSize(14.dp), tint = colors.secondary)
                         Text(" Deadlines", style = type.bodySmall, color = colors.secondary)
                     }
                 }
@@ -761,7 +761,7 @@ private fun DragPill(item: DragItem, actions: DragWire, title: String, blocked: 
         .border(1.dp, if (active) colors.primary else colors.outlineVariant, shape)
         .padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (blocked) Icon(Icons.Rounded.Link, null, Modifier.size(16.dp), tint = colors.secondary)
+        if (blocked) Icon(Icons.Rounded.Link, null, Modifier.iconSize(16.dp), tint = colors.secondary)
         // Planned work starts with its time. Unscheduled work has none, so it keeps the handle.
         else if (start == null) Grip("Drag to a day", 16.dp)
         Text(buildAnnotatedString {

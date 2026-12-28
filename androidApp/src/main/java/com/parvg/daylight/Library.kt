@@ -177,7 +177,7 @@ private fun TaskLine(
                     done -> Icons.Rounded.CheckCircle
                     partial -> Icons.Rounded.RemoveCircleOutline
                     else -> Icons.Rounded.RadioButtonUnchecked
-                }, "$label ${task.title}", tint = when {
+                }, "$label ${task.title}", Modifier.iconSize(), tint = when {
                     chosen && selecting -> colors.primary
                     done || partial -> colors.tertiary
                     else -> colors.secondary
@@ -204,9 +204,9 @@ private fun TaskLine(
                 ).joinToString(" · ")
                 if (details.isNotBlank() || blocked || task.repeatRule != null || task.alerts.isNotEmpty()) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        if (blocked) Icon(Icons.Rounded.Link, "Blocked", Modifier.size(16.dp), tint = colors.secondary)
-                        if (task.repeatRule != null) Icon(Icons.Rounded.Repeat, "Repeats", Modifier.size(16.dp), tint = plum)
-                        if (task.alerts.isNotEmpty()) Icon(Icons.Rounded.Notifications, "Reminder", Modifier.size(16.dp), tint = colors.secondary)
+                        if (blocked) Icon(Icons.Rounded.Link, "Blocked", Modifier.iconSize(16.dp), tint = colors.secondary)
+                        if (task.repeatRule != null) Icon(Icons.Rounded.Repeat, "Repeats", Modifier.iconSize(16.dp), tint = plum)
+                        if (task.alerts.isNotEmpty()) Icon(Icons.Rounded.Notifications, "Reminder", Modifier.iconSize(16.dp), tint = colors.secondary)
                         Text(details, style = type.bodySmall, color = if (model.overdue(task)) colors.error else colors.secondary)
                     }
                 }
@@ -307,7 +307,7 @@ fun LibraryScreen(model: Planner, id: String?) {
                     Spacer(Modifier.weight(1f))
                     Action(Icons.Rounded.Add, "Add task") { model.sheet("capture") }
                 } else if (rows.isNotEmpty()) {
-                    Icon(Icons.Rounded.Swipe, null, Modifier.size(18.dp), tint = colors.secondary)
+                    Icon(Icons.Rounded.Swipe, null, Modifier.iconSize(18.dp), tint = colors.secondary)
                     Text("Swipe right to file · left to schedule", color = colors.secondary, style = type.bodySmall)
                 }
             }
@@ -460,7 +460,7 @@ fun ListsScreen(model: Planner) {
             item {
                 Row(Modifier.fillMaxWidth().clip(CircleShape).background(colors.surfaceVariant)
                     .clickable { model.open("search") }.padding(15.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Icon(Icons.Rounded.Search, null, Modifier.size(20.dp), tint = colors.secondary)
+                    Icon(Icons.Rounded.Search, null, Modifier.iconSize(20.dp), tint = colors.secondary)
                     Text("Search tasks and notes", color = colors.secondary)
                 }
                 Strip {
@@ -495,7 +495,7 @@ fun ListsScreen(model: Planner) {
                 Panel(Modifier.padding(bottom = 3.dp)) {
                     Row(Modifier.fillMaxWidth().clickable { open() }.padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Icon(if (locked) Icons.Rounded.Lock else Icons.Rounded.Folder, null, tint = color)
+                        Icon(if (locked) Icons.Rounded.Lock else Icons.Rounded.Folder, null, Modifier.iconSize(), tint = color)
                         Column(Modifier.weight(1f)) {
                             Text(list.name, style = type.titleMedium)
                             if (!locked) {
@@ -756,7 +756,7 @@ fun LibrarySheet(model: Planner, route: String) {
                 Panel {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Icon(Icons.Rounded.Lock, null, tint = colors.secondary)
+                        Icon(Icons.Rounded.Lock, null, Modifier.iconSize(), tint = colors.secondary)
                         Text("Private", Modifier.weight(1f))
                         Switch(checked = isPrivate, onCheckedChange = { isPrivate = it }, enabled = model.secure)
                     }

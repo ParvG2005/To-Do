@@ -70,7 +70,7 @@ private fun Planner.alertLabel(alert:Alert,owner:Task):String {
                 .heightIn(min=52.dp).padding(horizontal=14.dp,vertical=10.dp),
                 verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
                 Icon(if(issue==null) Icons.Rounded.Notifications else Icons.Rounded.NotificationsOff,null,
-                    tint=if(issue==null) colors.secondary else plum)
+                    Modifier.iconSize(),tint=if(issue==null) colors.secondary else plum)
                 Column(Modifier.weight(1f)) {
                     Text(model.alertLabel(alert,owner),style=type.bodyLarge)
                     if(issue!=null) Text(issue,style=type.bodySmall,color=plum)

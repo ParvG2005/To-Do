@@ -201,7 +201,7 @@ internal class AssistantSession(private val model: Planner) {
                         }
                         if (preview.deletionCount > 0) {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Icon(Icons.Rounded.History, null, Modifier.size(18.dp), tint = colors.secondary)
+                                Icon(Icons.Rounded.History, null, Modifier.iconSize(18.dp), tint = colors.secondary)
                                 Text(if (preview.deletionCount == 1) "It stays in Recently Deleted for 30 days."
                                     else "They stay in Recently Deleted for 30 days.", color = colors.secondary, style = type.bodySmall)
                             }
@@ -277,14 +277,14 @@ internal class AssistantSession(private val model: Planner) {
     }
     Row(Modifier.fillMaxWidth().border(1.dp, colors.outlineVariant, shape).padding(start = 12.dp, end = 2.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Icon(icon, null, Modifier.size(20.dp), tint = colors.secondary)
+        Icon(icon, null, Modifier.iconSize(20.dp), tint = colors.secondary)
         Column(Modifier.weight(1f).padding(vertical = 9.dp)) {
             Text(card.title, style = type.titleMedium)
             if (card.meta.isNotBlank()) Text(card.meta, color = colors.secondary, style = type.bodySmall)
             if (card.items.isNotEmpty()) Text(card.items.joinToString(", "), style = type.bodyMedium, modifier = Modifier.padding(top = 5.dp))
         }
         IconButton(remove, Modifier.testTag("assistant-drop-$index"), enabled) {
-            Icon(Icons.Rounded.Close, "Remove " + card.title, modifier = Modifier.size(18.dp), tint = colors.secondary)
+            Icon(Icons.Rounded.Close, "Remove " + card.title, modifier = Modifier.iconSize(18.dp), tint = colors.secondary)
         }
     }
 }

@@ -68,7 +68,7 @@ private val sections=mapOf("settings" to "Settings","memory" to "Memory","capaci
 
 @Composable private fun SettingsLink(model:Planner,route:String,title:String,note:String?=null) {
     TrackLine(title,note,Modifier.clickable {model.open(route)}) {
-        Icon(Icons.Rounded.ChevronRight,null,tint=colors.secondary)
+        Icon(Icons.Rounded.ChevronRight,null,Modifier.iconSize(),tint=colors.secondary)
     }
 }
 
@@ -77,7 +77,7 @@ private val sections=mapOf("settings" to "Settings","memory" to "Memory","capaci
     Box {
         TrackLine(title,modifier=Modifier.clickable {menu=true}) {
             Text(choices.firstOrNull {it.first==current}?.second.orEmpty(),color=colors.primary,modifier=Modifier.widthIn(max=146.dp))
-            Icon(Icons.Rounded.UnfoldMore,null,tint=colors.secondary)
+            Icon(Icons.Rounded.UnfoldMore,null,Modifier.iconSize(),tint=colors.secondary)
         }
         DropdownMenu(menu,{menu=false}) {
             choices.forEach { (value,label) -> DropdownMenuItem({Text(label)},{menu=false;change(value)},
@@ -188,7 +188,7 @@ private fun Planner.version():String {
                 TrackLine(list.name,if(locked) "Private" else "Read only",Modifier.clickable {
                     if(locked) model.unlock { model.open("list/${list.id}") } else model.open("list/${list.id}")
                 }) {
-                    if(locked) IconButton({model.unlock()}) { Icon(Icons.Rounded.Lock,"Unlock") }
+                    if(locked) IconButton({model.unlock()}) { Icon(Icons.Rounded.Lock,"Unlock",Modifier.iconSize()) }
                     else TextButton({model.send(EditList(list.id,archived=false),"List unarchived")}) {Text("Unarchive")}
                 }
             }
@@ -443,10 +443,10 @@ private fun Planner.recentlyDeleted():List<DeletedItem> {
             TrackLine(if(item.locked) "Private" else item.title,"${item.kind} · $days "+if(days==1L) "day left" else "days left",
                 if(choosing) Modifier.clickable {select()} else Modifier) {
                 if(choosing) Checkbox(item.id in selection,{select()})
-                else if(item.locked) IconButton({model.unlock()}) { Icon(Icons.Rounded.Lock,"Unlock") }
+                else if(item.locked) IconButton({model.unlock()}) { Icon(Icons.Rounded.Lock,"Unlock",Modifier.iconSize()) }
                 else {
                     TextButton({restore(listOf(item))}) {Text("Restore")}
-                    IconButton({purge(listOf(item))}) {Icon(Icons.Rounded.DeleteForever,"Delete now",tint=colors.error)}
+                    IconButton({purge(listOf(item))}) {Icon(Icons.Rounded.DeleteForever,"Delete now",Modifier.iconSize(),tint=colors.error)}
                 }
             }
         }
@@ -573,7 +573,7 @@ private fun Planner.recentlyDeleted():List<DeletedItem> {
                     TrackLine(p.name,info.ifEmpty {null},Modifier.clickable { editor=p.id }) {
                         if(p.muted) TextButton({model.send(EditMemory(p.id,muted=false))}) {Text("Unmute")}
                         IconButton({model.send(EditMemory(p.id,pinned=!p.pinned))}) {
-                            Icon(Icons.Rounded.PushPin,(if(p.pinned) "Unpin " else "Pin ")+p.name,
+                            Icon(Icons.Rounded.PushPin,(if(p.pinned) "Unpin " else "Pin ")+p.name,Modifier.iconSize(),
                                 tint=if(p.pinned) colors.primary else colors.secondary)
                         }
                     }
@@ -651,7 +651,7 @@ private fun Planner.recentlyDeleted():List<DeletedItem> {
                 alert.offsetMin==0 -> "At time"
                 else -> "${-alert.offsetMin} min before"
             }
-            TrackLine(label) {IconButton({p=p.copy(alerts=p.alerts-alert)}) {Icon(Icons.Rounded.RemoveCircle,"Remove $label")}}
+            TrackLine(label) {IconButton({p=p.copy(alerts=p.alerts-alert)}) {Icon(Icons.Rounded.RemoveCircle,"Remove $label",Modifier.iconSize())}}
         }
         Box {
             TextButton({menu=true}) {Text("Add alert")}

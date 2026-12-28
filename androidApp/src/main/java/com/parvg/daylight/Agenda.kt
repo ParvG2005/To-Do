@@ -100,11 +100,11 @@ internal fun overdueExpanded(saved:Boolean?,count:Int)=saved ?: (count<=3)
                 choice.value=!open
                 prefs.edit().putBoolean(key,!open).apply()
             } }
-            if(open){count+=events.size;items(events) { event-> EventCard(model,event,true) }}
+            if(open){count+=events.size;itemsIndexed(events) { i,event-> PanelRow(i,events.size){EventCard(model,event,true)} }}
         }
         if(focus!=null) {
-            if(focus.current!=null || focus.next!=null)one { NowCard(model,focus,if(clear)null else ::jump) }
-            else if(!clear)one { Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.CenterEnd){TextButton(::jump){Text("Jump to now")}} }
+            if(focus.current!=null || focus.next!=null)one { NowCard(model,focus) }
+            if(!clear)one { Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.CenterEnd){TextButton(::jump,Modifier.keepClearOfOrb(model)){Text("Jump to now")}} }
             late("Overdue",plan.overdue,overdueChoice,"overdueExpanded",{colors.error},true)
             late("Missed work",missed,missedChoice,"missedExpanded",{colors.secondary},plan.overdue.isEmpty())
         }
@@ -117,7 +117,7 @@ internal fun overdueExpanded(saved:Boolean?,count:Int)=saved ?: (count<=3)
                     val d=if(e.kind=="deadline")title+" due"+(e.start.time?.let{" "+model.time(localStart(e,model,date).toString())}?:"") else title
                     EventPill(model,e,title,colors.surfaceVariant,if(e.done)colors.tertiary else colors.secondary) {
                         if(e.kind=="deadline" || e.occurrenceId!=null)Icon(if(e.kind=="deadline")Icons.Rounded.Flag else Icons.Rounded.Repeat,
-                            null,Modifier.padding(end=6.dp).size(16.dp),tint=if(e.kind=="deadline")colors.onSurface else plum)
+                            null,Modifier.padding(end=6.dp).iconSize(16.dp),tint=if(e.kind=="deadline")colors.onSurface else plum)
                         Text(d,style=type.labelLarge,textDecoration=if(e.done)TextDecoration.LineThrough else null)
                     }
                 }
@@ -132,13 +132,13 @@ internal fun overdueExpanded(saved:Boolean?,count:Int)=saved ?: (count<=3)
         if(clear) one { ClearDay(model,unscheduled.isEmpty()) } else one(TIMELINE) { Rail(model,date,timed,nowLine) }
         if(unscheduled.isNotEmpty()){
             item { Section("Unscheduled · "+unscheduled.size) }
-            items(unscheduled,key={it.id}) { task->
-                Row(Modifier.fillMaxWidth().background(colors.surfaceVariant),verticalAlignment=Alignment.CenterVertically){
+            itemsIndexed(unscheduled,key={_,task->task.id}) { i,task->
+                PanelRow(i,unscheduled.size) { Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                     Box(Modifier.weight(1f)){TaskRow(model,task,includeChildren=false)}
                     Box(Modifier.keepClearOfOrb(model)) {
                         Action(Icons.Rounded.MoreTime,"Schedule "+task.title){model.selectedDate=date;model.sheet("schedule/"+task.id)}
                     }
-                }
+                } }
             }
         }
     }
@@ -151,40 +151,32 @@ private class NowLine{var index=0;var y=0}
         Row(Modifier.weight(1f).expander(open,toggle).heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically) {
             SectionLabel("$title · ",Modifier.weight(1f,fill=false))
             Text(count.toString(),style=type.labelLarge,color=color)
-            Icon(if(open)Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,null,Modifier.padding(start=4.dp),tint=colors.secondary)
+            Icon(if(open)Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,null,Modifier.padding(start=4.dp).iconSize(),tint=colors.secondary)
         }
         if(catchUp!=null)TextButton(catchUp){Text("Catch up")}
     }
 }
 /** What is on now and what comes next. Only a Next shows Next alone. */
-@Composable private fun NowCard(model:Planner,focus:TodayFocus,jump:(()->Unit)?) {
-    val beside=LocalDensity.current.fontScale<=1.3f
-    @Composable fun Jump() { if(jump!=null)TextButton(jump){Text("Jump to now")} }
+@Composable private fun NowCard(model:Planner,focus:TodayFocus) {
     Panel(Modifier.padding(bottom=6.dp).keepClearOfOrb(model).testTag("now-next")) {
-        focus.current?.let{NowRow(model,"Now",it,model.nowDetail(it),{DoneButton(model,it,model.name(it),colors.secondary)}){
-            if(beside && focus.next==null)Jump()
-        }}
+        focus.current?.let{NowRow(model,"Now",it,model.nowDetail(it)){DoneButton(model,it,model.name(it),colors.secondary)}}
         if(focus.current!=null && focus.next!=null)HorizontalDivider(color=colors.outlineVariant)
-        focus.next?.let{NowRow(model,"Next",it,model.nextDetail(it),{
+        focus.next?.let{NowRow(model,"Next",it,model.nextDetail(it)){
             val waiting=it.blockedBy.isNotEmpty()
             Icon(when{waiting->Icons.Rounded.Link;it.kind=="deadline"->Icons.Rounded.Flag;else->Icons.Rounded.Schedule},
-                if(waiting)"Waiting on another task" else null,Modifier.size(20.dp),tint=colors.secondary)
-        }){if(beside)Jump()}}
-        if(!beside)Jump()
+                if(waiting)"Waiting on another task" else null,Modifier.iconSize(20.dp),tint=colors.secondary)
+        }}
     }
 }
-@Composable private fun NowRow(model:Planner,label:String,e:PlanEvent,detail:String,mark:@Composable ()->Unit,trailing:@Composable ()->Unit) {
-    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-        Row(Modifier.weight(1f).clickable(onClickLabel=if(e.locked)"Unlock" else "Open"){model.visit(e)}.heightIn(min=56.dp).padding(end=8.dp),verticalAlignment=Alignment.CenterVertically) {
-            Box(Modifier.size(48.dp),contentAlignment=Alignment.Center){
-                if(e.locked)Icon(Icons.Rounded.Lock,null,Modifier.size(20.dp),tint=colors.secondary) else mark()
-            }
-            Column(Modifier.weight(1f).padding(vertical=8.dp)) {
-                Text(model.name(e),style=type.titleMedium,maxLines=2,overflow=TextOverflow.Ellipsis)
-                Text("$label · $detail",Modifier.spoken("$label · $detail"),style=type.bodySmall,color=colors.secondary)
-            }
+@Composable private fun NowRow(model:Planner,label:String,e:PlanEvent,detail:String,mark:@Composable ()->Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClickLabel=if(e.locked)"Unlock" else "Open"){model.visit(e)}.heightIn(min=56.dp).padding(end=8.dp),verticalAlignment=Alignment.CenterVertically) {
+        Box(Modifier.size(48.dp),contentAlignment=Alignment.Center){
+            if(e.locked)Icon(Icons.Rounded.Lock,null,Modifier.iconSize(20.dp),tint=colors.secondary) else mark()
         }
-        trailing()
+        Column(Modifier.weight(1f).padding(vertical=8.dp)) {
+            Text(model.name(e),style=type.titleMedium,maxLines=2,overflow=TextOverflow.Ellipsis)
+            Text("$label · $detail",Modifier.spoken("$label · $detail"),style=type.bodySmall,color=colors.secondary)
+        }
     }
 }
 private fun Planner.name(e:PlanEvent)=if(e.locked)"Private" else item(e.taskId)?.title?:"Task"
@@ -278,7 +270,7 @@ private fun Planner.skip(event:PlanEvent) {
 @Composable private fun DoneButton(model:Planner,e:PlanEvent,label:String,tint:Color) {
     IconButton({model.toggle(listOf(e.taskId),!e.done,e.occurrenceId)}) {
         Icon(when {e.done->Icons.Rounded.CheckCircle; e.blockedBy.isNotEmpty()->Icons.Rounded.Link;else->Icons.Rounded.RadioButtonUnchecked},
-            if(e.done)"Reopen $label" else "Complete $label",tint=tint)
+            if(e.done)"Reopen $label" else "Complete $label",Modifier.iconSize(),tint=tint)
     }
 }
 /** The long-press actions of every Today and Plan › Day item: timed rows, all-day items and deadline flags. */
@@ -329,7 +321,7 @@ private fun Planner.skip(event:PlanEvent) {
     }
     val clash=e.overlap && !late
     val detail=when{
-        late->listOfNotNull(model.folder(t?.listId)?.name,(if(e.kind=="deadline")"due " else "planned ")+model.due(e.start),if(e.missed>0)e.missed.toString()+" missed" else null).joinToString(" · ")
+        late->listOfNotNull(model.folder(t?.listId)?.name,(if(e.kind=="deadline")"due " else "planned ")+model.due(e.start,true),if(e.missed>0)e.missed.toString()+" missed" else null).joinToString(" · ")
         span!=null->span.first
         off && !t?.alerts.isNullOrEmpty()->"Alerts off"
         e.blockedBy.isNotEmpty()->"Blocked"
@@ -346,32 +338,34 @@ private fun Planner.skip(event:PlanEvent) {
             offset=(offset+amount).coerceIn(-limit*1.3f,0f)
         }
     } else Modifier
+    // Late rows share one panel; on the timeline each block is a card.
+    val card=if(late)Modifier else Modifier.padding(vertical=2.dp).clip(shape)
     Box(swipe) {
     // The colour turns once letting go would skip it.
-    if(offset!=0f)Box(Modifier.matchParentSize().padding(vertical=2.dp).clip(shape).background(if(offset < -limit)colors.tertiary else colors.surfaceVariant)
+    if(offset!=0f)Box(Modifier.matchParentSize().then(card).background(if(offset < -limit)colors.tertiary else colors.surfaceVariant)
         .padding(horizontal=12.dp),contentAlignment=Alignment.CenterEnd){
         Text("Skip",style=type.labelLarge,color=if(offset < -limit)colors.surface else colors.secondary)
     }
-    Row(Modifier.fillMaxWidth().offset{IntOffset(offset.toInt(),0)}.padding(vertical=2.dp).clip(shape).background(colors.surface)
-        .border(1.dp,colors.outlineVariant,shape).combinedClickable(onClick={model.visit(e)},onLongClick={
+    Row(Modifier.fillMaxWidth().offset{IntOffset(offset.toInt(),0)}.then(card).background(colors.surface)
+        .then(if(late)Modifier else Modifier.border(1.dp,colors.outlineVariant,shape)).combinedClickable(onClick={model.visit(e)},onLongClick={
             if(e.locked)model.unlock() else menu=true
         }).height(IntrinsicSize.Min),verticalAlignment=Alignment.CenterVertically) {
         if(!late)Spacer(Modifier.fillMaxHeight().width(4.dp).background(accent))
-        if(e.locked)Icon(Icons.Rounded.Lock,null,Modifier.padding(12.dp),tint=accent)
+        if(e.locked)Box(Modifier.size(48.dp),contentAlignment=Alignment.Center){Icon(Icons.Rounded.Lock,null,Modifier.iconSize(),tint=accent)}
         else DoneButton(model,e,label,if(e.done)accent else colors.secondary)
         Column(Modifier.weight(1f).padding(top=10.dp,bottom=10.dp,end=4.dp)) {
             Text(label,style=if(compact)type.titleSmall else type.titleMedium,textDecoration=if(e.done)TextDecoration.LineThrough else null,maxLines=2,overflow=TextOverflow.Ellipsis)
             if(compact && span!=null)FitText(span.first,span.second)
             else if(detail!=null)Text(detail,style=type.bodySmall,color=if(late)accent else colors.secondary)
             if(clash)Row(horizontalArrangement=Arrangement.spacedBy(4.dp),verticalAlignment=Alignment.CenterVertically) {
-                Icon(Icons.Rounded.FilterNone,null,Modifier.size(12.dp),tint=colors.secondary)
+                Icon(Icons.Rounded.FilterNone,null,Modifier.iconSize(12.dp),tint=colors.secondary)
                 Text("Overlap",style=type.bodySmall,color=colors.secondary)
             }
             if(t!=null && t.total>1)LinearProgressIndicator({t.completed.toFloat()/t.total},Modifier.padding(top=5.dp).fillMaxWidth(),
                 color=colors.tertiary,trackColor=colors.outlineVariant,gapSize=0.dp,drawStopIndicator={})
         }
         if(!compact && !late && (t?.repeatRule!=null || !t?.alerts.isNullOrEmpty()))Icon(if(t?.repeatRule!=null)Icons.Rounded.Repeat else if(off)Icons.Rounded.NotificationsOff else Icons.Rounded.Notifications,
-            null,Modifier.padding(end=10.dp).size(17.dp),tint=if(t?.repeatRule!=null)plum else colors.secondary)
+            null,Modifier.padding(end=10.dp).iconSize(17.dp),tint=if(t?.repeatRule!=null)plum else colors.secondary)
     }
     EventMenu(model,e,menu){menu=false}
     }
@@ -445,9 +439,10 @@ internal fun localStart(e:PlanEvent,model:Planner,date:LocalDate):LocalTime {
                             if(clock(e).minute!=0 && e.kind!="deadline")Text(model.time(clock(e).toString()),style=type.labelSmall,color=colors.secondary)
                             if(e.kind=="deadline") {
                                 val title=model.item(e.taskId)?.title?:"Private"
-                                EventPill(model,e,title,colors.onSurface,colors.surface) {
-                                    Icon(Icons.Rounded.Flag,null,Modifier.size(14.dp),tint=colors.surface)
-                                    Text(" "+title+" · "+model.time(clock(e).toString()),color=colors.surface,style=type.labelMedium,
+                                // A deadline is a moment, not a block of work: a flag and ink on the page, with no box.
+                                EventPill(model,e,title,Color.Transparent,if(e.done)colors.tertiary else colors.secondary) {
+                                    Icon(Icons.Rounded.Flag,null,Modifier.iconSize(14.dp),tint=colors.onSurface)
+                                    Text(" "+title+" · "+model.time(clock(e).toString()),color=colors.onSurface,style=type.labelMedium,
                                         textDecoration=if(e.done)TextDecoration.LineThrough else null)
                                 }
                             } else EventCard(model,e)

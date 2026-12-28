@@ -9,6 +9,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.test.*
@@ -28,7 +29,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** The approved design polish (docs/plan/13-design-review.md), items 0 to 6. Tuesday 15 Dec 2026, 10:05 UTC. */
+/** The approved design polish (docs/plan/13-design-review.md), items 0 to 17. Tuesday 15 Dec 2026, 10:05 UTC. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [37], application = Application::class, qualifiers = "en-rUS-w411dp-h1600dp-mdpi")
@@ -90,6 +91,7 @@ class DesignPolishTest {
         return results.single()
     }
     private val muted = Color(0xff5b606b)
+    private val ink = Color(0xff16181d)
 
     // ---- 0. Headings
 
@@ -113,6 +115,12 @@ class DesignPolishTest {
         show("track")
         assertEquals(listOf("Today", "This week"), headings())
         assertEquals(14.sp, layout(text("This week")).layoutInput.style.fontSize)
+    }
+
+    @Test fun healthConnectHeadingsShareTheStyle() {
+        show("health")
+        assertEquals(listOf("What each tracker uses", "Turn access off"), headings())
+        assertEquals(14.sp, layout(text("Turn access off")).layoutInput.style.fontSize)
     }
 
     @Test fun aListNamedByTheUserKeepsItsCase() {
@@ -320,5 +328,129 @@ class DesignPolishTest {
         assertEquals("1 minute left · 2 hours planned", inWords("1m left · 2h planned"))
         // Units and names that only look alike stay as they are.
         for (same in listOf("5 of 10 m", "Room 12b", "5mm lens", "Tue 15 Dec")) assertEquals(same, inWords(same))
+    }
+
+    // ---- 8. Jump to now
+
+    private fun bounds(node: SemanticsNodeInteraction) = node.fetchSemanticsNode().boundsInRoot
+
+    @Test fun jumpToNowHasItsOwnLineUnderTheCard() {
+        save(CreateTask("Lab report", block = block("10:00")))
+        save(CreateTask("Call Priya", block = block("11:15")))
+        show("today")
+        val jump = find(hasText("Jump to now") and hasClickAction())
+        ui.onNode(hasText("Jump to now") and hasAnyAncestor(hasTestTag("now-next")), true).assertDoesNotExist()
+        assertTrue(bounds(jump).top >= bounds(find(hasTestTag("now-next"))).bottom)
+        assertTrue(jump.fetchSemanticsNode().touchBoundsInRoot.height >= 48f)
+    }
+
+    // ---- 10. One panel for late work
+
+    private fun row(title: String) = find(hasText(title) and hasClickAction() and !hasAnyAncestor(hasTestTag("now-next")))
+    private fun touching(vararg titles: String) = titles.map { bounds(row(it)) }.zipWithNext { a, b ->
+        assertTrue("$a $b", b.top - a.bottom in 0f..1.5f)
+        assertEquals(a.left, b.left, 0f)
+    }
+
+    @Test fun overdueAndMissedWorkAreOnePanelEach() {
+        for (title in listOf("Pay rent", "Return books", "Mess form")) save(CreateTask(title, deadline = Deadline("2026-12-14")))
+        for ((title, at) in listOf("Read paper" to "09:00", "Fix slides" to "11:00")) save(CreateTask(title, block = block(at, date = "2026-12-14")))
+        show("today")
+        touching("Pay rent", "Return books", "Mess form")
+        touching("Read paper", "Fix slides")
+    }
+
+    @Test fun lateRowsKeepTheirTickMenuAndTap() {
+        for (title in listOf("Pay rent", "Return books")) save(CreateTask(title, deadline = Deadline("2026-12-14")))
+        show("today")
+        row("Return books").performTouchInput { longClick() }
+        find(hasText("Change deadline"))
+        find(hasText("Complete") and hasClickAction()).performClick()
+        ui.waitForIdle()
+        assertTrue(task("Return books").done)
+        val tick = find(hasContentDescription("Complete Pay rent"))
+        assertTrue(tick.fetchSemanticsNode().touchBoundsInRoot.let { it.width >= 48f && it.height >= 48f })
+        row("Pay rent").performClick()
+        assertEquals("task/" + task("Pay rent").id, model.destinations.tryReceive().getOrNull())
+    }
+
+    // ---- 11. Captions of tracker templates
+
+    @Test fun templateCaptionsComeFromTheTracker() {
+        model.sheet("trackNew")
+        show("track")
+        find(hasText("Bedtime"), true)
+        ui.onAllNodesWithText("Weight", useUnmergedTree = true).assertCountEquals(1)
+        // Weight, Medication and Cycle start as Private.
+        ui.onAllNodesWithText("Private", useUnmergedTree = true).assertCountEquals(3)
+        ui.onAllNodesWithText("glasses", useUnmergedTree = true).assertCountEquals(1)
+        ui.onAllNodesWithText("Your fields", useUnmergedTree = true).assertCountEquals(1)
+    }
+
+    // ---- 12. A deadline on the timeline
+
+    @Test fun aTimedDeadlineIsInkWithoutASolidPill() {
+        save(CreateTask("Submit form", deadline = Deadline(day, "17:00", "UTC")))
+        show("today")
+        val label = find(hasText("Submit form · 5 PM", substring = true) and !hasAnyAncestor(hasTestTag("now-next")) and SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult), true)
+        // Ink on the page, not the page colour on ink. The strip above says "due 5 PM" and stays as it is.
+        assertEquals(ink, layout(label).layoutInput.style.color)
+        val ticks = ui.onAllNodesWithContentDescription("Complete Submit form")
+        for (node in ticks.fetchSemanticsNodes()) assertTrue(node.touchBoundsInRoot.let { it.width >= 48f && it.height >= 48f })
+    }
+
+    // ---- 13. Unscheduled rows
+
+    @Test fun anUnscheduledRowIsOneSurface() {
+        save(CreateTask("Someday"))
+        save(CreateTask("Buy a lamp"))
+        show("today")
+        val first = bounds(find(hasContentDescription("Schedule Someday")))
+        val image = ui.onRoot().captureToImage().toPixelMap()
+        // Where the task ends and its Schedule button starts there was a rounded notch.
+        val y = bounds(row("Someday")).top.toInt() + 1
+        val seen = (first.left.toInt() - 14..first.left.toInt() + 4).map { image[it, y] }.toSet()
+        assertEquals(setOf(Color.White), seen)
+    }
+
+    // ---- 16. Icons and text size
+
+    private fun icon(description: String) = find(hasContentDescription(description) and !hasClickAction(), true).fetchSemanticsNode().size
+
+    @Test fun ticksGrowWithTheTextUpToHalfAgain() {
+        save(CreateTask("Someday"))
+        save(CreateTask("Pay rent", deadline = Deadline("2026-12-14")))
+        show("today", scale = 2f)
+        assertEquals(IntSize(36, 36), icon("Complete Someday"))
+        assertEquals(IntSize(36, 36), icon("Complete Pay rent"))
+        assertEquals(IntSize(36, 36), icon("Schedule Someday"))
+    }
+
+    @Test fun ticksKeepTheirSizeAtTheUsualTextSize() {
+        save(CreateTask("Someday"))
+        show("today")
+        assertEquals(IntSize(24, 24), icon("Complete Someday"))
+    }
+
+    // ---- 17. Days inside a sentence
+
+    @Test fun aDayAfterAnotherWordIsLowerCase() {
+        save(CreateTask("Pay rent", deadline = Deadline("2026-12-14")))
+        save(CreateTask("Return books", deadline = Deadline("2026-12-10")))
+        save(CreateTask("Read paper", block = block("09:00", date = "2026-12-14")))
+        show("today")
+        find(hasText("due yesterday"))
+        find(hasText("due Thu 10 Dec"))
+        find(hasText("planned yesterday 9 AM"))
+        find(hasText("Catch up") and hasClickAction()).performClick()
+        ui.waitForIdle()
+        assertTrue(ui.onAllNodesWithText("due yesterday", useUnmergedTree = true).fetchSemanticsNodes().size >= 2)
+        ui.onAllNodesWithText("due Yesterday", useUnmergedTree = true).assertCountEquals(0)
+    }
+
+    @Test fun aDayOnItsOwnKeepsItsCapital() {
+        save(CreateTask("Pay rent", listId = save(CreateList("Hostel")), deadline = Deadline("2026-12-14")))
+        show("list/" + model.state.lists.single { it.name == "Hostel" }.id)
+        find(hasText("Yesterday"), true)
     }
 }
