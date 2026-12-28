@@ -258,13 +258,16 @@ struct HistoryButtons: View {
         Button { model.redo() } label: { Label("Redo",systemImage:"arrow.uturn.forward") }.disabled(!model.state.canRedo)
     }
 }
-/// Reports the capture control's frame in the bottom bar; nil once it leaves the bar.
+/// Reports a capture control's frame in the bottom bar; nil once it leaves the bar. Each control has its own entry:
+/// when the phone unfolds, the one sliding away still reports after the new one has.
 private struct Docking: ViewModifier {
+    enum Place { case pill, beside, above }
     static let space = "BottomBar"
-    @Binding var dock: CGRect?
+    let place: Place
+    @Binding var docks: [Place: CGRect]
     func body(content: Content) -> some View {
-        content.onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)) } action: { dock = $0 }
-            .onDisappear { dock = nil }
+        content.onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)) } action: { docks[place] = $0 }
+            .onDisappear { docks[place] = nil }
     }
 }
 
@@ -308,6 +311,7 @@ struct BottomBar: View {
     @State private var keyboardUp = false
     /// The capture control's frame in this bar, so the resting Assistant orb can dock beside it.
     var dock: Binding<CGRect?> = .constant(nil)
+    @State private var docks: [Docking.Place: CGRect] = [:]
     @AppStorage("assistant.orb.hidden") private var orbHidden = false
     @AppStorage("assistant.orb.x") private var orbX = 1.0
     @AppStorage("assistant.orb.y") private var orbY = 1.0
@@ -320,47 +324,65 @@ struct BottomBar: View {
             // New task shows what it adds itself, with its own Undo.
             if let message = model.message, !model.isCapturing { MessageBar(message:message) }
             if model.selecting { BatchBar() }
-            else if hiddenForKeyboard {}
-            else if showCapture && sizeClass == .regular {
-                HStack {
-                    Spacer()
-                    Button { model.capture() } label: {
-                        Text("Capture").font(.bodyText(16,bold:true)).foregroundStyle(.white)
-                            .padding(.horizontal,24).frame(minHeight:50).background(Color.action,in:Capsule())
-                    }.accessibilityIdentifier("Capture").modifier(Docking(dock:dock))
-                }.padding(.leading,20).padding(.trailing,trailing).padding(.vertical,14)
-            }
-            else if showCapture {
-                HStack {
-                    Button { model.capture() } label: {
-                        Text("Capture…").frame(maxWidth:.infinity,minHeight:50,alignment:.leading).foregroundStyle(Color.muted).contentShape(Rectangle())
-                    }.accessibilityIdentifier("Capture")
-                    if model.speech.isAvailable {
-                        Button { model.capture(mic:true) } label: { Image(systemName:"mic").frame(width:44,height:48) }.foregroundStyle(Color.blueInk).accessibilityLabel("Dictate task")
-                    }
-                }.padding(.leading,20).padding(.trailing,6).background(Color.sheet,in:Capsule())
-                    .overlay(Capsule().stroke(Color.line)).modifier(Docking(dock:dock))
-                    .padding(.leading,20).padding(.trailing,trailing).padding(.vertical,10)
-            }
+            else if showCapture && !wide && !hiddenForKeyboard { capturePill }
             if showTabs && !hiddenForKeyboard {
-                HStack {
-                    ForEach(SectionTab.allCases,id:\.self) { tab in
-                        let active = model.tab == tab
-                        Button {
-                            model.select(tab)
-                        } label: {
-                            VStack(spacing:4) {
-                                Image(systemName:tab == .track ? "chart.line.uptrend.xyaxis" : tab == .today ? "calendar" : tab == .inbox ? "tray" : tab == .plan ? "calendar.day.timeline.left" : "checklist").font(.system(size:18))
-                                Text(tab.rawValue).font(.bodyText(11,bold:true))
-                            }.frame(minWidth:56,minHeight:48).background(active ? Color.wash : Color.clear,in:RoundedRectangle(cornerRadius:12))
-                                .foregroundStyle(active ? Color.blueInk : Color.muted).frame(maxWidth:.infinity).contentShape(Rectangle())
-                        }.accessibilityIdentifier(tab.rawValue).accessibilityAddTraits(active ? .isSelected : [])
-                    }
-                }.frame(maxWidth:sizeClass == .regular ? 420 : .infinity).padding(.vertical,6).frame(maxWidth:.infinity).overlay(alignment:.top) { Divider() }
+                Group {
+                    if wide {
+                        ViewThatFits(in:.horizontal) {
+                            // Capture's room is kept on both sides, also without it, so the tabs are centred and never move.
+                            HStack(spacing:12) {
+                                captureButton.hidden()
+                                tabs.frame(maxWidth:420).frame(maxWidth:.infinity)
+                                if offersCapture { captureButton.modifier(Docking(place:.beside,docks:$docks)) } else { captureButton.hidden() }
+                            }.padding(.horizontal,trailing)
+                            VStack(spacing:0) {
+                                if offersCapture { captureButton.modifier(Docking(place:.above,docks:$docks)).padding(.vertical,14).frame(maxWidth:.infinity,alignment:.trailing).padding(.trailing,trailing) }
+                                tabs
+                            }
+                        }
+                    } else { tabs }
+                }.padding(.vertical,6).frame(maxWidth:.infinity).overlay(alignment:.top) { Divider() }
             }
         }.coordinateSpace(.named(Docking.space)).background(Color.paper)
+        .onChange(of:wide ? docks[.beside] ?? docks[.above] : docks[.pill],initial:true) { dock.wrappedValue = $1 }
         .onReceive(NotificationCenter.default.publisher(for:UIResponder.keyboardWillShowNotification)) { _ in keyboardUp = true }
         .onReceive(NotificationCenter.default.publisher(for:UIResponder.keyboardWillHideNotification)) { _ in keyboardUp = false }
+    }
+    private var wide: Bool { sizeClass == .regular }
+    private var offersCapture: Bool { showCapture && !model.selecting }
+    private var captureButton: some View {
+        Button { model.capture() } label: {
+            Text("Capture").font(.bodyText(16,bold:true)).foregroundStyle(.white).lineLimit(1)
+                .padding(.horizontal,24).frame(minHeight:50).background(Color.action,in:Capsule())
+        }.fixedSize().accessibilityIdentifier("Capture")
+    }
+    private var capturePill: some View {
+        HStack {
+            Button { model.capture() } label: {
+                Text("Capture…").frame(maxWidth:.infinity,minHeight:50,alignment:.leading).foregroundStyle(Color.muted).contentShape(Rectangle())
+            }.accessibilityIdentifier("Capture")
+            if model.speech.isAvailable {
+                Button { model.capture(mic:true) } label: { Image(systemName:"mic").frame(width:44,height:48) }.foregroundStyle(Color.blueInk).accessibilityLabel("Dictate task")
+            }
+        }.padding(.leading,20).padding(.trailing,6).background(Color.sheet,in:Capsule())
+            .overlay(Capsule().stroke(Color.line)).modifier(Docking(place:.pill,docks:$docks))
+            .padding(.leading,20).padding(.trailing,trailing).padding(.vertical,10)
+    }
+    private var tabs: some View {
+        HStack {
+            ForEach(SectionTab.allCases,id:\.self) { tab in
+                let active = model.tab == tab
+                Button {
+                    model.select(tab)
+                } label: {
+                    VStack(spacing:4) {
+                        Image(systemName:tab == .track ? "chart.line.uptrend.xyaxis" : tab == .today ? "calendar" : tab == .inbox ? "tray" : tab == .plan ? "calendar.day.timeline.left" : "checklist").font(.system(size:18))
+                        Text(tab.rawValue).font(.bodyText(11,bold:true))
+                    }.frame(minWidth:56,minHeight:48).background(active ? Color.wash : Color.clear,in:RoundedRectangle(cornerRadius:12))
+                        .foregroundStyle(active ? Color.blueInk : Color.muted).frame(maxWidth:.infinity).contentShape(Rectangle())
+                }.accessibilityIdentifier(tab.rawValue).accessibilityAddTraits(active ? .isSelected : [])
+            }
+        }
     }
     /// Only for Search's own field; a sheet's keyboard never moves this bar.
     var hiddenForKeyboard: Bool { keyboardUp && model.modal == nil && model.path.last == .search }

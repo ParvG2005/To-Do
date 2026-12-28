@@ -631,6 +631,40 @@ final class DaylightUITests: XCTestCase {
         }
     }
 
+    /// On a wide screen Capture is on the tabs' row, so the page gets the height a row of its own took.
+    @MainActor
+    func testCaptureSitsBesideTheTabsOnAWideScreen() throws {
+        let device = XCUIDevice.shared, app = start(), hinge = device.hinge
+        guard hinge != nil || UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("Needs a wide screen") }
+        defer { hinge?.angle = 0 }
+        hinge?.angle = .pi
+        let capture = app.buttons["Capture"], names = ["Today","Inbox","Lists","Plan","Track"]
+        // By identifier alone: a page's back button can be called Today too.
+        let tabs = names.map { app.buttons.matching(NSPredicate(format: "identifier == %@", $0)).firstMatch }
+        settle(capture, in: app)
+        func check(_ place: String) {
+            for tab in tabs {
+                XCTAssertTrue(tab.isHittable, "\(place): \(tab) can be tapped")
+                XCTAssertFalse(tab.frame.intersects(capture.frame), "\(place): \(tab) is clear of Capture")
+            }
+            XCTAssertTrue(capture.isHittable, "\(place): Capture can be tapped")
+        }
+        check("usual text")
+        XCTAssertEqual(capture.frame.midY, tabs[4].frame.midY, accuracy: 4, "One row")
+        XCTAssertGreaterThan(capture.frame.minX, tabs[4].frame.maxX)
+        // A page without Capture leaves the tabs where they were.
+        let before = tabs.map(\.frame.midX)
+        tap(app.buttons["Start from a template"])
+        XCTAssertTrue(capture.waitForNonExistence(timeout: 5))
+        for (tab, x) in zip(tabs, before) { XCTAssertEqual(tab.frame.midX, x, accuracy: 1, "\(tab) stays in place") }
+
+        app.terminate()
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        app.launch()
+        settle(capture, in: app)
+        check("largest text")
+    }
+
     @MainActor
     func testARepeatingDeadlineAsksWhichDatesToChange() {
         let app = start()
