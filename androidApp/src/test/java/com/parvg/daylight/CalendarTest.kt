@@ -512,6 +512,7 @@ class CalendarTest {
         show("plan", 1)
         ui.waitUntil(5000L) { ui.onAllNodesWithContentDescription("Repeats", useUnmergedTree = true).fetchSemanticsNodes().size == 1 }
         ui.onAllNodesWithContentDescription("Deadlines", useUnmergedTree = true).assertCountEquals(1)
+        ui.onNodeWithText("Repeats", substring = true).assertExists()
     }
 
     // ---- 7. Morning and evening, both optional
