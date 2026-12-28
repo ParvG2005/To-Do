@@ -506,6 +506,14 @@ class CalendarTest {
         seen("Ends after the deadline, Fri 5 PM").assertIsDisplayed()
     }
 
+    @Test fun theWeekCountsRepeatsWithNoWorkOrDeadline() {
+        save(CreateTask("Lab record", repeatRule = RepeatRule("weekly", "2026-12-18", weekdays = listOf(6), times = listOf("17:00"))))
+        save(CreateTask("Report", deadline = Deadline("2026-12-17"), repeatRule = RepeatRule("weekly", "2026-12-17", weekdays = listOf(5))))
+        show("plan", 1)
+        ui.waitUntil(5000L) { ui.onAllNodesWithContentDescription("Repeats", useUnmergedTree = true).fetchSemanticsNodes().size == 1 }
+        ui.onAllNodesWithContentDescription("Deadlines", useUnmergedTree = true).assertCountEquals(1)
+    }
+
     // ---- 7. Morning and evening, both optional
 
     @Test fun morningAndEveningAreOffByDefault() {

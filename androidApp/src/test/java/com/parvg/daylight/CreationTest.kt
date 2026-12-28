@@ -127,6 +127,9 @@ class CreationTest : CoreScreenTest() {
         find(hasText("Deadline") and hasText("None"))
         press("Remove repeat")
         find(hasText("Repeat") and hasText("None"))
+        ui.onNodeWithTag("capture-title").performTextReplacement("Lab record every friday 5pm")
+        settle()
+        find(hasText("Repeat") and hasText("Every week · Fri · 5 PM"))
     }
 
     @Test fun theSheetKeepsItsHeightWhileTyping() {

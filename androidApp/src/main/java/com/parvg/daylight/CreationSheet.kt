@@ -254,7 +254,7 @@ private fun Creation.use(model:Planner,suggestion:Preset) {
     fun toggle(which:String){menu=if(menu==which)"" else which}
     val alerts=read.alerts.orEmpty()
     if(read.rule!=null || alerts.isNotEmpty() || task.hashtags.isNotEmpty())Strip {
-        read.rule?.let{Chip(captureRule(it)+"  ×",true){change(task.copy(rule=null,dropRule=true))}}
+        read.rule?.let{Chip(model.captureRule(it)+"  ×",true){change(task.copy(rule=null,dropRule=true))}}
         alerts.forEach{alert->Chip(model.captureAlert(read.fit(alert)?:alert)+"  ×",true){change(task.copy(alerts=alerts-alert))}}
         task.hashtags.forEach{tag->Chip("#$tag  ×"){form.type(task.title.replace("#$tag","").trim())}}
     }
@@ -306,7 +306,7 @@ private fun Creation.use(model:Planner,suggestion:Preset) {
         },open==REMIND,{toggle(REMIND)},clear=if(alerts.isNullOrEmpty())null else {{form.task=form.task.copy(alerts=emptyList())}})
         if(open==REMIND)DateFields{Reminders(model,form,read)}
         HorizontalDivider(color=colors.outlineVariant)
-        DateRow(Icons.Rounded.Repeat,"Repeat",read.rule?.let(::captureRule),open=="Repeat",{toggle("Repeat")},clear={form.task=form.task.copy(rule=null,dropRule=true)})
+        DateRow(Icons.Rounded.Repeat,"Repeat",read.rule?.let(model::captureRule),open=="Repeat",{toggle("Repeat")},clear={form.task=form.task.copy(rule=null,dropRule=true)})
         if(open=="Repeat")RuleDialog(read.rule,{open=""},model){open="";form.task=form.task.copy(rule=it,dropRule=it==null)}
     }
 }

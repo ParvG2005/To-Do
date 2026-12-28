@@ -112,6 +112,16 @@ class UsabilityFixesTest {
         ui.waitUntil(5000L) { ui.onAllNodesWithContentDescription("Complete Yoga").fetchSemanticsNodes().isEmpty() }
     }
 
+    @Test fun aClearDayOnlyAsksForTheFirstTaskOnce() {
+        show("today")
+        find(hasText("Capture your first task"))
+        save(CreateTask("Lab record", deadline = Deadline("2026-12-18")))
+        ui.waitForIdle()
+        find(hasText("Nothing is planned for this day."))
+        ui.onNodeWithText("Capture your first task").assertDoesNotExist()
+        ui.onNodeWithText("New task").assertExists()
+    }
+
     @Test fun overdueOneOffOffersChangeDeadline() {
         val rent = save(CreateTask("Pay rent", deadline = Deadline("2026-12-14")))
         show("today")

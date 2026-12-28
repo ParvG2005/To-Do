@@ -580,9 +580,17 @@ private fun CapacityDays(model: Planner, plan: Plan, custom: Boolean, open: (Loc
                                         else -> colors.onSurface
                                     })
                                     if (today) Text("Today", style = type.labelSmall, color = colors.primary)
-                                    if (day.deadlines != 0) Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(Icons.Rounded.Flag, "Deadlines", Modifier.iconSize(14.dp), tint = colors.secondary)
-                                        Text(day.deadlines.toString(), style = type.labelSmall, color = colors.secondary)
+                                    // Repeats with neither work nor a deadline are in no other place here.
+                                    val repeats = day.events.count { it.kind == "occurrence" }
+                                    if (day.deadlines + repeats != 0) Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (day.deadlines != 0) {
+                                            Icon(Icons.Rounded.Flag, "Deadlines", Modifier.iconSize(14.dp), tint = colors.secondary)
+                                            Text(day.deadlines.toString(), Modifier.padding(end = 6.dp), style = type.labelSmall, color = colors.secondary)
+                                        }
+                                        if (repeats != 0) {
+                                            Icon(Icons.Rounded.Repeat, "Repeats", Modifier.iconSize(14.dp), tint = plum)
+                                            Text(repeats.toString(), style = type.labelSmall, color = plum)
+                                        }
                                     }
                                 }
                                 CapacityMeter(day, Modifier.weight(2f))

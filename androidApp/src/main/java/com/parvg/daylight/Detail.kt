@@ -161,7 +161,7 @@ fun DetailScreen(model: Planner, id: String) {
                         sheet("deadline/$id" + date?.let { "/$it" }.orEmpty())
                     }
                     if (state?.overdue == true || state?.dueSoon == true) Text(if (state.overdue) "Overdue" else "Due soon",
-                        Modifier.padding(start = 14.dp, end = 14.dp, bottom = 8.dp), style = type.labelLarge,
+                        Modifier.padding(start = 44.dp, end = 14.dp, bottom = 8.dp), style = type.labelLarge,
                         color = if (state.overdue) colors.error else colors.onSurface)
                     fun addWork() { model.selectedDate = occurrence?.start?.date?.let(LocalDate::parse) ?: model.today; sheet("schedule/$id") }
                     val blocks = occurrence?.blocks ?: task.blocks
@@ -280,8 +280,8 @@ fun DetailScreen(model: Planner, id: String) {
 }
 
 private fun Planner.movedDeadline(move: DeadlineMove): String {
-    val from = move.from?.let { due(it, true) }
-    val to = move.to?.let { due(it, true) }
+    val from = move.from?.let { due(it, near = false) }
+    val to = move.to?.let { due(it, near = false) }
     val dates = when (move.scope) { "future" -> " for this and future dates"; "all" -> " for all dates"; else -> "" }
     return when {
         to == null -> "Deadline removed$dates, was $from"
