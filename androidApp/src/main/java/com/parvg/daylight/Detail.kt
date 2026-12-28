@@ -233,7 +233,7 @@ fun DetailScreen(model: Planner, id: String) {
             val events = task.history.map { entry ->
                 entry.at to when { !entry.done -> "Reopened"; entry.overrideBlocked -> "Completed with open prerequisites"
                     else -> "Completed" }
-            } + (task.deadlineMoves + occurrence?.deadlineMoves?.takeIf { rule != null }.orEmpty()).distinct().map { it.at to model.movedDeadline(it) }
+            } + (task.deadlineHistory + occurrence?.deadlineHistory?.takeIf { rule != null }.orEmpty()).distinct().map { it.at to model.movedDeadline(it) }
             if (events.isNotEmpty()) {
                 Section("History")
                 Panel {
@@ -282,10 +282,11 @@ fun DetailScreen(model: Planner, id: String) {
 private fun Planner.movedDeadline(move: DeadlineMove): String {
     val from = move.from?.let { due(it, true) }
     val to = move.to?.let { due(it, true) }
+    val dates = when (move.scope) { "future" -> " for this and future dates"; "all" -> " for all dates"; else -> "" }
     return when {
-        to == null -> "Deadline removed, was $from"
-        from == null -> "Deadline set to $to"
-        else -> "Deadline changed from $from to $to"
+        to == null -> "Deadline removed$dates, was $from"
+        from == null -> "Deadline set to $to$dates"
+        else -> "Deadline changed from $from to $to$dates"
     }
 }
 

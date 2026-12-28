@@ -80,6 +80,9 @@ class DeadlineEditingTest : CoreScreenTest() {
         seen("Due Fri 18 Dec 5 PM")
         seen("Due soon, tomorrow")
         seen("Due yesterday")
+        // Near is ink with a word. Red is only for what is late.
+        assertEquals(ink("Near"), ink("Due soon, tomorrow"))
+        assertEquals(3, setOf(ink("Due Fri 18 Dec 5 PM"), ink("Due soon, tomorrow"), ink("Due yesterday")).size)
     }
 
     @Test fun widgetsSayWhichTimesAreDeadlines() {
@@ -133,11 +136,19 @@ class DeadlineEditingTest : CoreScreenTest() {
 
     @Test fun theHistoryListsEveryChangeAfterTheFirstDate() {
         val id = save(CreateTask("Essay"))
-        for (date in listOf("2026-12-18", "2026-12-20", null)) save(ScheduleTasks(listOf(id), date?.let { Deadline(it) }))
+        for (date in listOf("2026-12-18", "2026-12-20", null, "2026-12-22")) save(ScheduleTasks(listOf(id), date?.let { Deadline(it) }))
         show("task/$id")
         seen("Deadline changed from Fri 18 Dec to Sun 20 Dec")
         seen("Deadline removed, was Sun 20 Dec")
+        seen("Deadline set to Tue 22 Dec")
         ui.onAllNodesWithText("Deadline changed", substring = true).assertCountEquals(1)
+    }
+
+    @Test fun theHistorySaysWhichDatesOfARepeatChanged() {
+        val id = lab()
+        assertTrue(model.setDeadline(DeadlineChange(id, null, "$id@2026-12-18", "future"), "Deadline removed"))
+        show("task/$id")
+        seen("Deadline removed for this and future dates, was")
     }
 
     @Test fun aDateOnlyDeadlineStaysOnItsDayInAnotherZone() {

@@ -11,10 +11,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.ui.*
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
@@ -84,12 +90,24 @@ internal fun overdueExpanded(saved:Boolean?,count:Int)=saved ?: (count<=3)
     val scroll=rememberLazyListState()
     val scope=rememberCoroutineScope()
     val nowLine=remember{NowLine()}
+    val drag=remember{BlockDrag(scroll,scope)}
+    // A repeating block that was dropped, until the user says which dates move with it.
+    var ask by remember{mutableStateOf<Pair<PlanEvent,MovePreview>?>(null)}
+    OnRelock(model){drag.cancel();ask=null}
+    LaunchedEffect(day.events){if(drag.event!=null && drag.event !in day.events)drag.cancel()}
+    drag.AutoScroll()
+    fun drop(e:PlanEvent,minutes:Int?,length:Int?) {
+        val move=model.previewMove(model.moveOf(e,minutes?.let{model.startOf(e).plusMinutes(it.toLong())},length))
+        if(move==null)model.error="This work can’t be moved. Open the task to change it."
+        else if(e.occurrenceId!=null)ask=e to move else model.saveMove(e,move,"all")
+    }
     fun jump() { scope.launch {
         // The first scroll lays the timeline out, so the second knows where the line is.
         if(scroll.layoutInfo.visibleItemsInfo.none{it.key==TIMELINE}){scroll.scrollToItem(nowLine.index);withFrameNanos{}}
         val above=scroll.layoutInfo.viewportSize.height/3
         scroll.animateScrollToItem(nowLine.index,(nowLine.y-above).coerceAtLeast(0))
     } }
+    Box(Modifier.fillMaxSize().onPlaced{drag.list=it}) {
     LazyColumn(Modifier.fillMaxSize().testTag("day-agenda"),scroll,contentPadding=PaddingValues(start=20.dp,end=20.dp,bottom=16.dp+orbClearance(model))){
         var count=0
         fun one(key:Any?=null,content:@Composable LazyItemScope.()->Unit) { count++;item(key,content=content) }
@@ -104,6 +122,7 @@ internal fun overdueExpanded(saved:Boolean?,count:Int)=saved ?: (count<=3)
         }
         if(focus!=null) {
             if(focus.current!=null || focus.next!=null)one { NowCard(model,focus) }
+            if(model.routine(MORNING) || model.routine(EVENING))one { Column(Modifier.keepClearOfOrb(model)){Routines(model,day,plan.overdue,unscheduled)} }
             if(!clear)one { Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.CenterEnd){TextButton(::jump,Modifier.keepClearOfOrb(model)){Text("Jump to now")}} }
             late("Overdue",plan.overdue,overdueChoice,"overdueExpanded",{colors.error},true)
             late("Missed work",missed,missedChoice,"missedExpanded",{colors.secondary},plan.overdue.isEmpty())
@@ -128,8 +147,9 @@ internal fun overdueExpanded(saved:Boolean?,count:Int)=saved ?: (count<=3)
         if(plan.privateCount>0 && !model.state.unlocked) one {
             Line(if(plan.privateCount==1)"1 private task" else plan.privateCount.toString()+" private tasks",null,Icons.Rounded.Lock){model.unlock()}
         }
+        if(day.over>0 || clashes(day).isNotEmpty())one { DayWarnings(model,day,Modifier.padding(top=10.dp).keepClearOfOrb(model)) }
         nowLine.index=count
-        if(clear) one { ClearDay(model,unscheduled.isEmpty()) } else one(TIMELINE) { Rail(model,date,timed,nowLine) }
+        if(clear) one { ClearDay(model,unscheduled.isEmpty()) } else one(TIMELINE) { Rail(model,date,timed,nowLine,drag,::drop) }
         if(unscheduled.isNotEmpty()){
             item { Section("Unscheduled · "+unscheduled.size) }
             itemsIndexed(unscheduled,key={_,task->task.id}) { i,task->
@@ -142,6 +162,9 @@ internal fun overdueExpanded(saved:Boolean?,count:Int)=saved ?: (count<=3)
             }
         }
     }
+    DragPreview(model,drag,Modifier.align(Alignment.BottomCenter).padding(horizontal=20.dp,vertical=10.dp))
+    }
+    ask?.let{(e,move)->ScopeSheet({ask=null}){scope->model.saveMove(e,move,scope)}}
 }
 private const val TIMELINE="timeline"
 /** Where the current time is drawn: the timeline's place in the list, and the line's distance from its top in pixels. */
@@ -276,10 +299,12 @@ private fun Planner.skip(event:PlanEvent) {
 /** The long-press actions of every Today and Plan › Day item: timed rows, all-day items and deadline flags. */
 @Composable private fun EventMenu(model:Planner,e:PlanEvent,shown:Boolean,close:()->Unit) {
     val occ=e.occurrenceId
+    var moving by rememberSaveable{mutableStateOf(false)}
+    if(moving && !e.done)MoveSheet(model,e){moving=false}
     DropdownMenu(shown,close,containerColor=colors.surface){
         DropdownMenuItem({Text(if(e.done)"Reopen" else "Complete")},{close();model.toggle(listOf(e.taskId),!e.done,occ)})
-        e.block?.let{block->DropdownMenuItem({Text("Change work time")},{close();model.sheet("schedule/"+e.taskId+"/"+block.id+"/"+occ.orEmpty())})}
-        if(occ==null && e.kind=="deadline" && !e.done)DropdownMenuItem({Text("Change deadline")},{close();model.sheet("deadline/"+e.taskId)})
+        if(e.block!=null)DropdownMenuItem({Text(if(e.done)"Change work time" else MOVE)},{close();if(e.done)model.sheet(workSheet(e)) else moving=true})
+        if(e.kind=="deadline" && !e.done)DropdownMenuItem({Text("Change deadline")},{close();model.sheet("deadline/"+e.taskId+occ?.let{"/"+it}.orEmpty())})
         if(occ!=null && !e.done){
             DropdownMenuItem({Text("Skip this occurrence")},{close();model.skip(e)})
             DropdownMenuItem({Text("Postpone")},{close();model.sheet("postpone/"+e.taskId+"/"+occ)})
@@ -301,7 +326,7 @@ private fun Planner.skip(event:PlanEvent) {
     }
 }
 
-@Composable private fun EventCard(model:Planner,e:PlanEvent,late:Boolean=false,compact:Boolean=false){
+@Composable private fun EventCard(model:Planner,e:PlanEvent,late:Boolean=false,compact:Boolean=false,hold:(Modifier.(()->Unit)->Modifier)?=null,preview:String?=null){
     val t=model.item(e.taskId)
     val accent=when {late->if(e.kind=="deadline")colors.error else colors.secondary;e.done->colors.tertiary;e.locked->colors.secondary;e.kind=="occurrence"->plum;else->colors.primary}
     val label=if(e.locked)"Private" else t?.title?:return
@@ -312,7 +337,7 @@ private fun Planner.skip(event:PlanEvent) {
         channel in delivery.blocked || a.id in delivery.beyond[t.id].orEmpty()
     }==true)
     // The whole range, and its start alone for a card with no room for both.
-    val span=(blockSpan(e)?:overlapSpan(e))?.let { s->
+    val span=preview?.let{it to it}?:(if(late)null else blockSpan(e)?:dayPart(e))?.let { s->
         fun at(millis:Long)=Instant.ofEpochMilli(millis).atZone(model.now.zone)
         val from=model.time(at(s.from).toLocalTime().toString())
         val since=at(s.from).format(DateTimeFormatter.ofPattern("EEE"))
@@ -322,7 +347,6 @@ private fun Planner.skip(event:PlanEvent) {
     val clash=e.overlap && !late
     val detail=when{
         late->listOfNotNull(model.folder(t?.listId)?.name,(if(e.kind=="deadline")"due " else "planned ")+model.due(e.start,true),if(e.missed>0)e.missed.toString()+" missed" else null).joinToString(" · ")
-        span!=null->span.first
         off && !t?.alerts.isNullOrEmpty()->"Alerts off"
         e.blockedBy.isNotEmpty()->"Blocked"
         e.missed>0->e.missed.toString()+" missed"
@@ -337,27 +361,37 @@ private fun Planner.skip(event:PlanEvent) {
             change.consume()
             offset=(offset+amount).coerceIn(-limit*1.3f,0f)
         }
-    } else Modifier
+    } else if(hold!=null)Modifier.pointerInput(e){detectHorizontalDragGestures{change,_->change.consume()}} // A sideways slip is not a tap.
+    else Modifier
     // Late rows share one panel; on the timeline each block is a card.
     val card=if(late)Modifier else Modifier.padding(vertical=2.dp).clip(shape)
-    Box(swipe) {
+    val actions=if(late)emptyList() else moveActions(model,e)
+    // A held block is lifted by its own gesture, which opens the menu when it did not move.
+    val open=if(hold==null)Modifier.combinedClickable(onClick={model.visit(e)},onLongClick={if(e.locked)model.unlock() else menu=true})
+        else Modifier.clickable{model.visit(e)}.semantics{onLongClick("More actions"){menu=true;true}}
+    Box(swipe,propagateMinConstraints=true) {
     // The colour turns once letting go would skip it.
     if(offset!=0f)Box(Modifier.matchParentSize().then(card).background(if(offset < -limit)colors.tertiary else colors.surfaceVariant)
         .padding(horizontal=12.dp),contentAlignment=Alignment.CenterEnd){
         Text("Skip",style=type.labelLarge,color=if(offset < -limit)colors.surface else colors.secondary)
     }
     Row(Modifier.fillMaxWidth().offset{IntOffset(offset.toInt(),0)}.then(card).background(colors.surface)
-        .then(if(late)Modifier else Modifier.border(1.dp,colors.outlineVariant,shape)).combinedClickable(onClick={model.visit(e)},onLongClick={
-            if(e.locked)model.unlock() else menu=true
-        }).height(IntrinsicSize.Min),verticalAlignment=Alignment.CenterVertically) {
+        .then(if(late)Modifier else Modifier.border(1.dp,colors.outlineVariant,shape)).then(open).semantics{if(actions.isNotEmpty())customActions=actions}
+        .height(IntrinsicSize.Min),verticalAlignment=if(hold==null)Alignment.CenterVertically else Alignment.Top) {
         if(!late)Spacer(Modifier.fillMaxHeight().width(4.dp).background(accent))
         if(e.locked)Box(Modifier.size(48.dp),contentAlignment=Alignment.Center){Icon(Icons.Rounded.Lock,null,Modifier.iconSize(),tint=accent)}
         else DoneButton(model,e,label,if(e.done)accent else colors.secondary)
-        Column(Modifier.weight(1f).padding(top=10.dp,bottom=10.dp,end=4.dp)) {
+        Column(Modifier.weight(1f).then(if(hold==null)Modifier else Modifier.fillMaxHeight().hold{menu=true}).padding(top=10.dp,bottom=10.dp,end=4.dp)) {
             Text(label,style=if(compact)type.titleSmall else type.titleMedium,textDecoration=if(e.done)TextDecoration.LineThrough else null,maxLines=2,overflow=TextOverflow.Ellipsis)
             if(compact && span!=null)FitText(span.first,span.second)
-            else if(detail!=null)Text(detail,style=type.bodySmall,color=if(late)accent else colors.secondary)
-            if(clash)Row(horizontalArrangement=Arrangement.spacedBy(4.dp),verticalAlignment=Alignment.CenterVertically) {
+            else listOfNotNull(span?.first,detail).joinToString(" · ").takeIf{it.isNotEmpty()}?.let{Text(it,style=type.bodySmall,color=if(late)accent else colors.secondary)}
+            // While the work still fits, its deadline is a quiet flag. Work that ends too late says so instead.
+            // A deadline on this same day has its own flag on the page.
+            if(!late && !compact && !e.done && !e.locked)remember(e,model.state){model.deadlineOf(e)}?.takeIf{e.endsLate || model.dayOf(it)!=model.dayOf(e.start)}?.let{
+                if(e.endsLate)Fact(Icons.Rounded.Flag,model.endsLateText(it),colors.onSurface) else DueMark(model,it)
+            }
+            // On the move the note about the old place steps back, and keeps its room so the card does not jump.
+            if(clash)Row((if(preview!=null)Modifier.alpha(0f).clearAndSetSemantics{} else Modifier),horizontalArrangement=Arrangement.spacedBy(4.dp),verticalAlignment=Alignment.CenterVertically) {
                 Icon(Icons.Rounded.FilterNone,null,Modifier.iconSize(12.dp),tint=colors.secondary)
                 Text("Overlap",style=type.bodySmall,color=colors.secondary)
             }
@@ -365,7 +399,7 @@ private fun Planner.skip(event:PlanEvent) {
                 color=colors.tertiary,trackColor=colors.outlineVariant,gapSize=0.dp,drawStopIndicator={})
         }
         if(!compact && !late && (t?.repeatRule!=null || !t?.alerts.isNullOrEmpty()))Icon(if(t?.repeatRule!=null)Icons.Rounded.Repeat else if(off)Icons.Rounded.NotificationsOff else Icons.Rounded.Notifications,
-            null,Modifier.padding(end=10.dp).iconSize(17.dp),tint=if(t?.repeatRule!=null)plum else colors.secondary)
+            null,Modifier.padding(end=10.dp,top=if(hold==null)0.dp else 14.dp).iconSize(17.dp),tint=if(t?.repeatRule!=null)plum else colors.secondary)
     }
     EventMenu(model,e,menu){menu=false}
     }
@@ -391,9 +425,9 @@ internal fun blockSpan(e:PlanEvent):BlockSpan? {
     if(part<=from && partEnd>=to) return null
     return BlockSpan(from,to,part>from)
 }
-/** The range of a block that shares its time with another one. */
-private fun overlapSpan(e:PlanEvent):BlockSpan? {
-    if(!e.overlap)return null
+/** The part of a timed block that falls on this day. */
+private fun dayPart(e:PlanEvent):BlockSpan? {
+    if(e.block?.time==null)return null
     return BlockSpan(e.segmentStart?:return null,e.segmentEnd?:return null,false)
 }
 internal fun localStart(e:PlanEvent,model:Planner,date:LocalDate):LocalTime {
@@ -402,7 +436,7 @@ internal fun localStart(e:PlanEvent,model:Planner,date:LocalDate):LocalTime {
     return if(local!=null && local.toLocalDate()<date) LocalTime.MIDNIGHT else local?.toLocalTime()?:LocalTime.parse(e.start.time!!)
 }
 
-@Composable private fun Rail(model:Planner,date:LocalDate,events:List<PlanEvent>,nowLine:NowLine) {
+@Composable private fun Rail(model:Planner,date:LocalDate,events:List<PlanEvent>,nowLine:NowLine,drag:BlockDrag,drop:(PlanEvent,Int?,Int?)->Unit) {
     fun clock(e:PlanEvent)=localStart(e,model,date)
     val now=model.now.takeIf{date==model.today}
     val byHour=events.sortedBy(::clock).groupBy{clock(it).hour}
@@ -411,7 +445,25 @@ internal fun localStart(e:PlanEvent,model:Planner,date:LocalDate):LocalTime {
     // Hour labels widen with the font scale so "10 AM" stays on one line at large text sizes.
     val labelWidth=(44*LocalDensity.current.fontScale.coerceIn(1f,1.7f)).dp
     var top by remember{mutableStateOf<LayoutCoordinates?>(null)}
-    Box(Modifier.onPlaced{top=it}.padding(vertical=14.dp)){
+    drag.hour=with(LocalDensity.current){HOUR.toPx()}
+    SideEffect{drag.rows.keys.retainAll((first..last).toSet())}
+    fun minute(e:PlanEvent)=clock(e).hour*60+clock(e).minute
+    /** The card of a block: as tall as its time where the hours below are empty, and on the move while it is held. */
+    @Composable fun Block(e:PlanEvent,compact:Boolean) {
+        val held=drag.event==e
+        val alone=compact || byHour[clock(e).hour]?.size==1
+        val next=byHour.keys.filter{it>clock(e).hour}.minOrNull()?:(last+1)
+        val hold:(Modifier.(()->Unit)->Modifier)?=if(!e.movable)null else {{menu->holdToMove(e,minute(e),drag,drop,menu)}}
+        Box(Modifier.zIndex(if(held)1f else 0f).toScale(if(alone && e.kind=="block")e.minutes.coerceAtMost(next*60-minute(e)) else 0,60-clock(e).minute,HOUR){
+            if(held && drag.resizing)drag.shift else 0f
+        },propagateMinConstraints=true) {
+            if(held)Ghost()
+            Box(Modifier.graphicsLayer{
+                if(held){if(!drag.resizing)translationY=drag.shift;shadowElevation=8.dp.toPx();shape=RoundedCornerShape(12.dp)}
+            },propagateMinConstraints=true){EventCard(model,e,compact=compact,hold=hold,preview=if(held)model.range(e,drag) else null)}
+        }
+    }
+    Box(Modifier.testTag("timeline").onPlaced{top=it;drag.rail=it}.padding(vertical=14.dp)){
         Box(Modifier.matchParentSize().padding(start=labelWidth+4.dp)){
             Spacer(Modifier.width(7.dp).fillMaxHeight().clip(CircleShape).background(Brush.verticalGradient(
                 listOf(Color(0xff8194ff).copy(.30f),Color(0xff7388f6).copy(.16f),plum.copy(.23f)))))
@@ -420,23 +472,25 @@ internal fun localStart(e:PlanEvent,model:Planner,date:LocalDate):LocalTime {
             for(hour in first..last) {
                 val hourTime=LocalTime.of(hour,0)
                 val group=byHour[hour].orEmpty()
-                Box(if(now?.hour!=hour)Modifier.fillMaxWidth() else Modifier.fillMaxWidth().testTag("now").onGloballyPositioned{row->
+                // A long block reaches over the empty rows after it, and a held one over everything.
+                val place=Modifier.fillMaxWidth().zIndex(if(drag.event in group && drag.event!=null)2f else if(group.isEmpty())0f else 1f).onPlaced{drag.rows[hour]=it}
+                Box(if(now?.hour!=hour)place else place.testTag("now").onGloballyPositioned{row->
                     top?.takeIf{it.isAttached}?.let{nowLine.y=(it.localPositionOf(row,Offset.Zero).y+row.size.height*now.minute/60f).toInt()}
                 }){
-                Row(Modifier.fillMaxWidth().heightIn(min=54.dp)){
+                Row(Modifier.fillMaxWidth().heightIn(min=HOUR)){
                     Spacer(Modifier.width(labelWidth+20.dp))
-                    Column(Modifier.weight(1f).heightIn(min=54.dp).combinedClickable(onClick={
+                    Column(Modifier.weight(1f).heightIn(min=HOUR).testTag("hour-$hour").semantics{if(group.isEmpty())contentDescription="Add at "+model.time(hourTime.toString())}.combinedClickable(onClick={
                         model.selectedDate=date;model.selectedTime=hourTime.toString();model.sheet("captureDate")
                     },onLongClick={model.selectedDate=date;model.selectedTime=hourTime.toString();model.sheet("captureDate")})) {
                         HorizontalDivider(color=colors.outlineVariant)
                         val sideBySide=group.size==2 && group.all{it.overlap && it.kind=="block"} && LocalDensity.current.fontScale<=1.3f
                         if(sideBySide){
                             Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                                group.forEach { e-> Box(Modifier.weight(1f).padding(top=(clock(e).minute*.45f).dp)){EventCard(model,e,compact=true)} }
+                                group.forEach { e-> Box(Modifier.weight(1f).padding(top=HOUR*(clock(e).minute/120f))){Block(e,true)} }
                             }
                         } else group.forEach{e->
-                            if(group.size==1 && clock(e).minute>0)Spacer(Modifier.height((clock(e).minute*.9f).dp))
-                            if(clock(e).minute!=0 && e.kind!="deadline")Text(model.time(clock(e).toString()),style=type.labelSmall,color=colors.secondary)
+                            if(group.size==1 && clock(e).minute>0)Spacer(Modifier.height(HOUR*(clock(e).minute/60f)))
+                            if(clock(e).minute!=0 && e.kind=="occurrence")Text(model.time(clock(e).toString()),style=type.labelSmall,color=colors.secondary)
                             if(e.kind=="deadline") {
                                 val title=model.item(e.taskId)?.title?:"Private"
                                 // A deadline is a moment, not a block of work: a flag and ink on the page, with no box.
@@ -445,7 +499,7 @@ internal fun localStart(e:PlanEvent,model:Planner,date:LocalDate):LocalTime {
                                     Text(" "+title+" · "+model.time(clock(e).toString()),color=colors.onSurface,style=type.labelMedium,
                                         textDecoration=if(e.done)TextDecoration.LineThrough else null)
                                 }
-                            } else EventCard(model,e)
+                            } else Block(e,false)
                         }
                     }
                 }
@@ -453,5 +507,23 @@ internal fun localStart(e:PlanEvent,model:Planner,date:LocalDate):LocalTime {
                 }
             }
         }
+        // The time the block would start, or end, beside the hours.
+        drag.event?.let{e->
+            val at=if(drag.resizing)minute(e)+e.minutes+drag.length-(e.block?.durationMin?:0) else minute(e)+drag.minutes
+            val label=model.time(LocalTime.MIDNIGHT.plusMinutes(at.toLong()).toString())
+            Text(label,Modifier.zIndex(3f).offset{IntOffset(0,(drag.y(at)-14.dp.toPx()).toInt()-2.dp.roundToPx())}
+                .background(colors.onSurface,RoundedCornerShape(6.dp)).padding(horizontal=6.dp,vertical=2.dp).clearAndSetSemantics{},
+                style=type.labelMedium,color=colors.surface,maxLines=1,softWrap=false)
+        }
     }
+}
+
+/** An hour of the timeline: room for an hour of work with its title and time. */
+private val HOUR=64.dp
+/** Where the held block still is until it is dropped. */
+@Composable private fun BoxScope.Ghost() {
+    val line=colors.secondary
+    Spacer(Modifier.matchParentSize().padding(vertical=2.dp).drawBehind {
+        drawRoundRect(line,cornerRadius=CornerRadius(12.dp.toPx()),style=Stroke(1.5.dp.toPx(),pathEffect=PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(),4.dp.toPx()))))
+    })
 }

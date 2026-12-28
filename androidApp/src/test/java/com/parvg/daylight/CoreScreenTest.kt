@@ -4,6 +4,9 @@ import android.app.Application
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -100,6 +103,7 @@ abstract class CoreScreenTest {
     protected fun press(description: String) = click(find(hasContentDescription(description)))
     protected fun seen(text: String) = find(hasText(text, substring = true))
     protected fun gone(text: String) = ui.onAllNodesWithText(text, substring = true).assertCountEquals(0)
+    protected fun ink(text: String) = find(hasText(text, substring = true), true).ink(text)
     protected fun type(title: String) {
         ui.onNodeWithTag("capture-title").performTextInput(title)
         settle()
@@ -112,4 +116,13 @@ abstract class CoreScreenTest {
         field.performTextInput(text)
         ui.waitForIdle()
     }
+}
+
+/** The colour [text] is drawn in, also inside a longer line. */
+internal fun SemanticsNodeInteraction.ink(text: String): Color {
+    val found = mutableListOf<TextLayoutResult>()
+    performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(found) }
+    val drawn = found.first().layoutInput
+    val at = drawn.text.indexOf(text)
+    return drawn.text.spanStyles.lastOrNull { at >= it.start && at < it.end }?.item?.color ?: drawn.style.color
 }
