@@ -157,7 +157,8 @@ internal val Tracker.glyph get() = glyphs[icon] ?: Icons.Rounded.GridView
     Text(text,modifier.spoken(text),color=palette.secondary,style=fonts.bodySmall)
 }
 @Composable internal fun TrackLine(title:String, note:String?=null, modifier:Modifier=Modifier, trailing:@Composable ()->Unit={}) {
-    Row(modifier.fillMaxWidth().heightIn(min=52.dp).padding(horizontal=14.dp,vertical=6.dp),
+    val compact=com.parvg.daylight.LocalCompact.current
+    Row(modifier.fillMaxWidth().heightIn(min=if(compact)48.dp else 52.dp).padding(horizontal=14.dp,vertical=if(compact)3.dp else 6.dp),
         verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
         Column(Modifier.weight(1f)) {
             Text(title,style=fonts.titleMedium)

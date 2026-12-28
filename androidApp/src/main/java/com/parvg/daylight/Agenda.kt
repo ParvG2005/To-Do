@@ -74,11 +74,6 @@ internal fun overdueExpanded(saved:Boolean?,count:Int)=saved ?: (count<=3)
     val today=focus!=null
     val day=plan.days.firstOrNull{it.date==date.toString()}?:return
     val all=day.events.filter { !it.locked && (it.start.time==null || it.kind=="deadline") }
-    // Overdue starts collapsed once it would push today's items down; the user's own choice sticks.
-    val prefs=remember(model){model.app.getSharedPreferences("today",0)}
-    @Composable fun expansion(key:String)=remember{mutableStateOf(if(prefs.contains(key))prefs.getBoolean(key,true) else null)}
-    val overdueChoice=expansion("overdueExpanded")
-    val missedChoice=expansion("missedExpanded")
     val missed=focus?.missed.orEmpty()
     // While locked, only Private work blocks are drawn (untitled); locked deadlines count only in Month density (DESIGN).
     val timed=day.events.filter { it.start.time!=null && !(it.locked && it.kind=="deadline") }
@@ -110,47 +105,55 @@ internal fun overdueExpanded(saved:Boolean?,count:Int)=saved ?: (count<=3)
     LazyColumn(Modifier.fillMaxSize().testTag("day-agenda"),scroll,contentPadding=PaddingValues(start=20.dp,end=20.dp,bottom=16.dp+orbClearance(model))){
         var count=0
         fun one(key:Any?=null,content:@Composable LazyItemScope.()->Unit) { count++;item(key,content=content) }
-        fun late(title:String,events:List<PlanEvent>,choice:MutableState<Boolean?>,key:String,color:@Composable ()->Color,catchUp:Boolean) {
+        // Folding is for Today. Until someone folds a section, only the late ones say that it can be done.
+        fun fold(id:String,title:String,shown:Boolean=true):Boolean {
+            val choice=if(today)model.folded(id) else null
+            if(shown || choice!=null)one {
+                if(today)FoldHeading(title,choice!=true,choice!=null){model.fold(id,choice!=true)} else Section(title)
+            }
+            return choice!=true
+        }
+        fun late(id:String,events:List<PlanEvent>,color:@Composable ()->Color,catchUp:Boolean) {
             if(events.isEmpty())return
-            val open=overdueExpanded(choice.value,events.size)
-            one { LateHeading(title,events.size,open,color(),if(catchUp){{model.sheet("catchUp")}} else null) {
-                choice.value=!open
-                prefs.edit().putBoolean(key,!open).apply()
-            } }
+            // A long overdue list would push today's items down, so it starts collapsed.
+            val open=overdueExpanded(model.folded(id)?.not(),events.size)
+            one { LateHeading(sectionNames.getValue(id),events.size,open,color(),if(catchUp){{model.sheet("catchUp")}} else null) {model.fold(id,open)} }
             if(open){count+=events.size;itemsIndexed(events) { i,event-> PanelRow(i,events.size){EventCard(model,event,true)} }}
         }
-        if(focus!=null) {
-            if(focus.current!=null || focus.next!=null)one { NowCard(model,focus) }
-            if(model.routine(MORNING) || model.routine(EVENING))one { Column(Modifier.keepClearOfOrb(model)){Routines(model,day,plan.overdue,unscheduled)} }
-            if(!clear)one { Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.CenterEnd){TextButton(::jump,Modifier.keepClearOfOrb(model)){Text("Jump to now")}} }
-            late("Overdue",plan.overdue,overdueChoice,"overdueExpanded",{colors.error},true)
-            late("Missed work",missed,missedChoice,"missedExpanded",{colors.secondary},plan.overdue.isEmpty())
-        }
-        if(all.isNotEmpty() || checkIns.isNotEmpty())one {
+        fun allDay() {
+            val doses=model.dosesDue(checkIns)
+            if(all.isEmpty() && checkIns.isEmpty())return
             // The count says that more may wait past the edge of the strip.
-            Section((if(checkIns.isEmpty())"All day" else if(all.isEmpty())"Check-ins" else "All day and check-ins")+" · "+(all.size+checkIns.size))
-            LazyRow(horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically) {
-                items(all) { e->
-                    val title=model.item(e.taskId)?.title?:"Private"
-                    val d=if(e.kind=="deadline")title+" due"+(e.start.time?.let{" "+model.time(localStart(e,model,date).toString())}?:"") else title
-                    EventPill(model,e,title,colors.surfaceVariant,if(e.done)colors.tertiary else colors.secondary) {
-                        if(e.kind=="deadline" || e.occurrenceId!=null)Icon(if(e.kind=="deadline")Icons.Rounded.Flag else Icons.Rounded.Repeat,
-                            null,Modifier.padding(end=6.dp).iconSize(16.dp),tint=if(e.kind=="deadline")colors.onSurface else plum)
-                        Text(d,style=type.labelLarge,textDecoration=if(e.done)TextDecoration.LineThrough else null)
+            val title=(if(checkIns.isEmpty())"All day" else if(all.isEmpty())"Check-ins" else "All day and check-ins")+" · "+(all.size+checkIns.size)
+            if(!fold("allDay",title))return
+            one {
+                LazyRow(horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically) {
+                    items(all) { e->
+                        val name=model.item(e.taskId)?.title?:"Private"
+                        val d=if(e.kind=="deadline")name+" due"+(e.start.time?.let{" "+model.time(localStart(e,model,date).toString())}?:"") else name
+                        EventPill(model,e,name,colors.surfaceVariant,if(e.done)colors.tertiary else colors.secondary) {
+                            if(e.kind=="deadline" || e.occurrenceId!=null)Icon(if(e.kind=="deadline")Icons.Rounded.Flag else Icons.Rounded.Repeat,
+                                null,Modifier.padding(end=6.dp).iconSize(16.dp),tint=if(e.kind=="deadline")colors.onSurface else plum)
+                            Text(d,style=type.labelLarge,textDecoration=if(e.done)TextDecoration.LineThrough else null)
+                        }
                     }
+                    items(checkIns) { CheckInPill(model,it) }
                 }
-                items(checkIns) { CheckInPill(model,it) }
             }
+            for(t in doses)one { Box(Modifier.padding(top=8.dp)){model.state.tracking?.let{DoseRows(model,t,it.stats(t.id))}} }
         }
-        for(t in model.dosesDue(checkIns))one { Box(Modifier.padding(top=8.dp)){model.state.tracking?.let{DoseRows(model,t,it.stats(t.id))}} }
-        if(plan.privateCount>0 && !model.state.unlocked) one {
-            Line(if(plan.privateCount==1)"1 private task" else plan.privateCount.toString()+" private tasks",null,Icons.Rounded.Lock){model.unlock()}
+        fun timeline() {
+            if(plan.privateCount>0 && !model.state.unlocked) one {
+                Line(if(plan.privateCount==1)"1 private task" else plan.privateCount.toString()+" private tasks",null,Icons.Rounded.Lock){model.unlock()}
+            }
+            if(day.over>0 || clashes(day).isNotEmpty())one { DayWarnings(model,day,Modifier.padding(top=10.dp).keepClearOfOrb(model)) }
+            if(!fold("timeline","Timeline",shown=false))return
+            nowLine.index=count
+            if(clear) one { ClearDay(model,unscheduled.isNotEmpty()) } else one(TIMELINE) { Rail(model,date,timed,nowLine,drag,::drop) }
         }
-        if(day.over>0 || clashes(day).isNotEmpty())one { DayWarnings(model,day,Modifier.padding(top=10.dp).keepClearOfOrb(model)) }
-        nowLine.index=count
-        if(clear) one { ClearDay(model,unscheduled.isNotEmpty()) } else one(TIMELINE) { Rail(model,date,timed,nowLine,drag,::drop) }
-        if(unscheduled.isNotEmpty()){
-            item { Section("Unscheduled · "+unscheduled.size) }
+        fun later() {
+            if(unscheduled.isEmpty() || !fold("unscheduled","Unscheduled · "+unscheduled.size))return
+            count+=unscheduled.size
             itemsIndexed(unscheduled,key={_,task->task.id}) { i,task->
                 PanelRow(i,unscheduled.size) { Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                     Box(Modifier.weight(1f)){TaskRow(model,task,includeChildren=false)}
@@ -158,6 +161,27 @@ internal fun overdueExpanded(saved:Boolean?,count:Int)=saved ?: (count<=3)
                         Action(Icons.Rounded.MoreTime,"Schedule "+task.title){model.selectedDate=date;model.sheet("schedule/"+task.id)}
                     }
                 } }
+            }
+        }
+        var before=""
+        var toNow=today && !clear && model.folded("timeline")!=true
+        for(id in if(today)model.prefs.sections.map{it.id} else AppPreferences.sections) {
+            if(toNow && id!="next" && id!="routine") {
+                toNow=false
+                one { Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.CenterEnd){TextButton(::jump,Modifier.keepClearOfOrb(model)){Text("Jump to now")}} }
+            }
+            // These two have no heading, so below another section they keep their own distance.
+            val apart=if(count==0 || before=="next" || before=="routine")0.dp else 8.dp
+            before=id
+            when(id) {
+                "next"->if(focus!=null && (focus.current!=null || focus.next!=null) && fold(id,"Now and next",shown=false))one { Box(Modifier.padding(top=apart)){NowCard(model,focus)} }
+                "routine"->if(focus!=null && (model.routine(MORNING) || model.routine(EVENING)) && fold(id,"Routines",shown=false))
+                    one { Column(Modifier.padding(top=apart).keepClearOfOrb(model)){Routines(model,day,plan.overdue,unscheduled)} }
+                "overdue"->if(today)late(id,plan.overdue,{colors.error},true)
+                "missed"->if(today)late(id,missed,{colors.secondary},plan.overdue.isEmpty())
+                "allDay"->allDay()
+                "timeline"->timeline()
+                "unscheduled"->later()
             }
         }
     }
@@ -168,6 +192,13 @@ internal fun overdueExpanded(saved:Boolean?,count:Int)=saved ?: (count<=3)
 private const val TIMELINE="timeline"
 /** Where the current time is drawn: the timeline's place in the list, and the line's distance from its top in pixels. */
 private class NowLine{var index=0;var y=0}
+/** The heading of a section of Today. It folds with a tap, and has an arrow once the person used that. */
+@Composable private fun FoldHeading(title:String,open:Boolean,arrow:Boolean,toggle:()->Unit) {
+    Row(Modifier.fillMaxWidth().expander(open,toggle).padding(vertical=if(LocalCompact.current)6.dp else 10.dp),verticalAlignment=Alignment.CenterVertically) {
+        SectionLabel(title,Modifier.weight(1f,fill=false))
+        if(arrow)Icon(if(open)Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,null,Modifier.padding(start=4.dp).iconSize(),tint=colors.secondary)
+    }
+}
 @Composable private fun LateHeading(title:String,count:Int,open:Boolean,color:Color,catchUp:(()->Unit)?,toggle:()->Unit) {
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
         Row(Modifier.weight(1f).expander(open,toggle).heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically) {
@@ -348,6 +379,7 @@ private fun Planner.skip(event:PlanEvent) {
             if(s.continued)"$since $from" else from
     }
     val clash=e.overlap && !late
+    val room=if(LocalCompact.current)5.dp else 10.dp
     val detail=when{
         late->listOfNotNull(model.folder(t?.listId)?.name,(if(e.kind=="deadline")"due " else "planned ")+model.due(e.start,true),if(e.missed>0)e.missed.toString()+" missed" else null).joinToString(" · ")
         off && !t?.alerts.isNullOrEmpty()->"Alerts off"
@@ -384,7 +416,7 @@ private fun Planner.skip(event:PlanEvent) {
         if(!late)Spacer(Modifier.fillMaxHeight().width(4.dp).background(accent))
         if(e.locked)Box(Modifier.size(48.dp),contentAlignment=Alignment.Center){Icon(Icons.Rounded.Lock,null,Modifier.iconSize(),tint=accent)}
         else DoneButton(model,e,label,if(e.done)accent else colors.secondary)
-        Column(Modifier.weight(1f).then(if(hold==null)Modifier else Modifier.fillMaxHeight().hold{menu=true}).padding(top=10.dp,bottom=10.dp,end=4.dp)) {
+        Column(Modifier.weight(1f).then(if(hold==null)Modifier else Modifier.fillMaxHeight().hold{menu=true}).padding(top=room,bottom=room,end=4.dp)) {
             Text(label,style=if(compact)type.titleSmall else type.titleMedium,textDecoration=if(e.done)TextDecoration.LineThrough else null,maxLines=2,overflow=TextOverflow.Ellipsis)
             if(compact && span!=null)FitText(span.first,span.second)
             else listOfNotNull(span?.first,detail).joinToString(" · ").takeIf{it.isNotEmpty()}?.let{Text(it,style=type.bodySmall,color=if(late)accent else colors.secondary)}
@@ -439,12 +471,17 @@ internal fun localStart(e:PlanEvent,model:Planner,date:LocalDate):LocalTime {
     return if(local!=null && local.toLocalDate()<date) LocalTime.MIDNIGHT else local?.toLocalTime()?:LocalTime.parse(e.start.time!!)
 }
 
+/** The first and last hour of a day between two nights. Whoever goes to bed after midnight, or sleeps by day, sees the day to its end. */
+internal fun awake(sleep:LocalTime,up:LocalTime)=up.hour to if(sleep>up)sleep.minusMinutes(1).hour else 23
+
 @Composable private fun Rail(model:Planner,date:LocalDate,events:List<PlanEvent>,nowLine:NowLine,drag:BlockDrag,drop:(PlanEvent,Int?,Int?)->Unit) {
     fun clock(e:PlanEvent)=localStart(e,model,date)
     val now=model.now.takeIf{date==model.today}
     val byHour=events.sortedBy(::clock).groupBy{clock(it).hour}
-    val first=minOf(8,byHour.keys.minOrNull()?:8,now?.hour?:8)
-    val last=maxOf(17,byHour.keys.maxOrNull()?:17,now?.hour?:17)
+    // The hours awake where the person set them, and whatever is planned outside those.
+    val (up,bed)=model.prefs.sleepHours?.let{awake(LocalTime.parse(it.start),LocalTime.parse(it.end))}?:(8 to 17)
+    val first=minOf(up,byHour.keys.minOrNull()?:up,now?.hour?:up)
+    val last=maxOf(bed,byHour.keys.maxOrNull()?:bed,now?.hour?:bed)
     // Hour labels widen with the font scale so "10 AM" stays on one line at large text sizes.
     val labelWidth=(44*LocalDensity.current.fontScale.coerceIn(1f,1.7f)).dp
     var top by remember{mutableStateOf<LayoutCoordinates?>(null)}

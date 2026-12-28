@@ -39,6 +39,8 @@ class Planner @JvmOverloads constructor(val app:Application, val store:daylight.
     internal val assistant = AssistantSession(this)
     var state by mutableStateOf(store.androidSnapshot())
         private set
+    /** How the person arranged the app. Folds and density are this phone's, so [refresh] reads them again. */
+    internal var prefs by mutableStateOf(store.preferences())
     /** The name and how it is shown. It is not part of the library, so [refresh] reads it again. */
     internal var profile by mutableStateOf(store.profileView())
         private set
@@ -118,12 +120,14 @@ class Planner @JvmOverloads constructor(val app:Application, val store:daylight.
     fun refresh(){
         refreshVersion++
         state=store.androidSnapshot()
+        prefs=store.preferences()
         profile=store.profileView()
         readFocus()
         revision++
         now=clock()
     }
     init {
+        moveRoutines()
         viewModelScope.launch {
             // Widget and alarm writes also invalidate this store. A queued emission can
             // predate an edit just committed on the main thread, so read the latest
@@ -227,7 +231,7 @@ class Planner @JvmOverloads constructor(val app:Application, val store:daylight.
         val id=route.substringAfter('/',"")
         return when(route.substringBefore('/')) {
             // These list only what the locked snapshot returns, and drop typed or picked text themselves (OnRelock).
-            "today","inbox","lists","plan","track","search","settings","capacity","notifications","health","pro",
+            "today","inbox","lists","plan","track","search","settings","preferences","capacity","notifications","health","pro",
             "backup","trash","archive","templates","tags","memory","profile","editProfile","goals","goal","progress" -> false
             // Once locked the session has no name.
             "focus" -> false

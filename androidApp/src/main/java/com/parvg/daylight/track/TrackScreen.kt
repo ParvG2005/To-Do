@@ -210,7 +210,7 @@ internal fun Planner.dosesDue(due:List<Tracker>) = due.filter { !it.locked && it
     if (p.doses.isEmpty()) return
     TrackBox {
         p.doses.forEach { dose ->
-            TrackLine(t.name,model.clock(dose.time)) {
+            val answers:@Composable ()->Unit={
                 for (taken in listOf(true,false)) {
                     TrackChip(stringResource(if(taken) R.string.track_taken else R.string.track_skipped),dose.taken==taken) {
                         val inputs=t.fields.filterNot { it.hidden || it.type=="derived" }.mapNotNull { f->
@@ -231,6 +231,12 @@ internal fun Planner.dosesDue(due:List<Tracker>) = due.filter { !it.locked && it
                         }
                     }
                 }
+            }
+            // Large text needs the whole width for the name, so the answers stand below it.
+            if (LocalDensity.current.fontScale<=1.3f) TrackLine(t.name,model.clock(dose.time)) { answers() }
+            else {
+                TrackLine(t.name,model.clock(dose.time))
+                Row(Modifier.padding(horizontal=14.dp),horizontalArrangement=Arrangement.spacedBy(10.dp)) { answers() }
             }
         }
     }

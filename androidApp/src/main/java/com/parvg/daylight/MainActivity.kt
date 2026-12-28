@@ -80,7 +80,7 @@ open class MainActivity:FragmentActivity() {
             if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)startSpeech()
             else permission.launch(Manifest.permission.RECORD_AUDIO)
         }} else null
-        if(savedInstanceState==null)model.receive(intent)
+        if(savedInstanceState==null)model.start(intent)
         setContent {
             DaylightTheme(model.state.settings.appearance) {
                 val light=colors.background==Color(0xfff5f3ee)
@@ -294,7 +294,7 @@ private val tabs=listOf("today","inbox","lists","plan","track")
     model.error?.let { text->AlertDialog(onDismissRequest={model.error=null},title={Text("Daylight")},text={Text(text)},confirmButton={TextButton({model.error=null}){Text("OK")}}) }
 }
 
-@Composable fun Route(model:Planner,route:String){
+@Composable fun Route(model:Planner,route:String)=CompositionLocalProvider(LocalCompact provides (model.prefs.density=="compact")) {
     val id=route.substringAfter('/',"")
     when(route.substringBefore('/')){
         "today" -> TodayScreen(model)
@@ -325,6 +325,7 @@ private val tabs=listOf("today","inbox","lists","plan","track")
         "progress" -> ProgressScreen(model,id)
         "progressTasks" -> ProgressTasksScreen(model,id)
         "editGoal" -> GoalEditorScreen(model,id)
+        "preferences" -> PreferencesScreen(model)
         else -> SettingsScreen(model,route)
     }
 }

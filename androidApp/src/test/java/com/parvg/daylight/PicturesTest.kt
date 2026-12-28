@@ -14,6 +14,7 @@ import org.junit.runner.RunWith
 import org.robolectric.*
 import org.robolectric.annotation.*
 import java.io.File
+import daylight.store.saveAppPreferences
 
 /** Pictures for a look by eye: DAYLIGHT_PICTURES is the folder, DAYLIGHT_PICTURE_ROUTES the pages. Does nothing otherwise. */
 @RunWith(ParameterizedRobolectricTestRunner::class)
@@ -33,6 +34,8 @@ class PicturesTest(private val shape: String, private val size: String, private 
         val app = RuntimeEnvironment.getApplication() as Application
         val library = SampleLibrary(app)
         library.deep(); library.habits()
+        // {"density":"compact"}: the pages as someone sees them who chose that.
+        System.getenv("DAYLIGHT_PICTURE_PREFERENCES")?.let { library.store.apply { saveAppPreferences(it) } }
         val model = library.planner(app)
         var route by mutableStateOf("")
         ui.setContent {
