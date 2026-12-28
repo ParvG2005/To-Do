@@ -326,6 +326,7 @@ internal class Editor(private val state: State, private val env: Environment, pr
         val before = tasks.toMap()
         series.finish(roots(ids, Tree(tasks)), overrideBlocked)
         settle(before, null, null)
+        tracking.finish()
     }
 
     fun catchUp(request: CatchUp): CaughtUp {
