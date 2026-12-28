@@ -13,7 +13,7 @@ import SwiftUI
         let testing = ProcessInfo.processInfo.arguments.contains("-ui-testing")
         let name = testing ? (UserDefaults.standard.string(forKey:"ui-store") ?? "ui-\(UUID())") + ".sqlite" : "Daylight.sqlite"
         // Each test starts like a first launch, unless it opens a library it made before.
-        if testing && !files.fileExists(atPath:folder.appending(path:name).path) { Creation.resetLayout() }
+        if testing && !files.fileExists(atPath:folder.appending(path:name).path) { Creation.resetLayout(); Routine.reset() }
         let planner = Planner(path:folder.appending(path:name).path)
         _model = State(initialValue:planner)
         planner.reminders.connect(planner)
@@ -88,7 +88,11 @@ struct RootScreen: View {
         .statusBarBackdrop()
         .safeAreaInset(edge:.bottom, spacing:0) {
             BottomBar(dock: $captureDock).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { barHeight = $0 }
+                .overlay(alignment:.top) { DragPreview(top:false).alignmentGuide(.top) { $0[.bottom] } }
         }
+        .overlay(alignment:.top) { DragPreview(top:true) }
+        // A sheet's keyboard would lift the page behind it, and the bar with it.
+        .ignoresSafeArea(.keyboard,edges:model.path.last?.takesTyping == true ? [] : .bottom)
         .modifier(AssistantSurface(barHeight: barHeight, dock: captureDock))
         .frame(maxWidth:760).frame(maxWidth:.infinity)
         .background(Color.paper.ignoresSafeArea())
@@ -107,6 +111,11 @@ struct RootScreen: View {
                 case .memory(let setup): MemoryEditor(setup:setup)
                 case .trackStart: TrackStart()
                 case .catchUp: CatchUpSheet()
+                case .shift(let event): MoveSheet(event:event)
+                case let .overlap(clash,date): WarningSheet(date:date,clash:clash)
+                case .over(let date): WarningSheet(date:date)
+                case .priorities: PrioritySheet()
+                case .evening: EveningSheet()
                 case .trackEdit(let t): TrackEdit(original:t)
                 case .trackLog(let config): TrackLog(context:config)
                 case .pickTemplate(let lists): TemplateSourcePicker(lists:lists)
@@ -377,7 +386,7 @@ struct BottomBar: View {
                 } label: {
                     VStack(spacing:4) {
                         Image(systemName:tab == .track ? "chart.line.uptrend.xyaxis" : tab == .today ? "calendar" : tab == .inbox ? "tray" : tab == .plan ? "calendar.day.timeline.left" : "checklist").font(.system(size:18))
-                        Text(tab.rawValue).font(.bodyText(11,bold:true))
+                        Text(tab.rawValue).font(.bodyText(11,bold:true)).lineLimit(1).minimumScaleFactor(0.4)
                     }.frame(minWidth:56,minHeight:48).background(active ? Color.wash : Color.clear,in:RoundedRectangle(cornerRadius:12))
                         .foregroundStyle(active ? Color.blueInk : Color.muted).frame(maxWidth:.infinity).contentShape(Rectangle())
                 }.accessibilityIdentifier(tab.rawValue).accessibilityAddTraits(active ? .isSelected : [])

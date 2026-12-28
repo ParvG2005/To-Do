@@ -13,8 +13,8 @@ struct TodayScreen: View {
         let missed = model.focus.missed
         let listed = sizeClass != .regular && !late.isEmpty
         let scrolls = day.map { day in
-            let timed = DayContent.timed(day,today:true,now:model.now)
-            return !timed.isEmpty && Timeline.nowLine(timed,on:day.date,now:model.now) != nil
+            DayContent.showsTimeline(day,today:true,behind:!late.isEmpty)
+                && Timeline.nowLine(DayContent.timed(day,today:true,now:model.now),on:day.date,now:model.now) != nil
         } ?? false
         // The shared plan's definition (also used by Android): every deadline plus date-only occurrences.
         let due = report.due ?? day?.due ?? report.deadlines
@@ -48,6 +48,7 @@ struct TodayScreen: View {
                 if model.focus.current != nil || model.focus.next != nil || scrolls || behind {
                     VStack(alignment:.leading,spacing:8) {
                         FocusCard(focus:model.focus)
+                        Routines(day:day)
                         if scrolls || behind {
                             // Both on one line above the piles, so neither moves when a pile opens.
                             let jump = Button { withAnimation { proxy.scrollTo(Timeline.nowAnchor,anchor:.center) } } label: {
@@ -60,7 +61,7 @@ struct TodayScreen: View {
                             }
                         }
                     }
-                }
+                } else { Routines(day:day) }
                 if listed || !missed.isEmpty {
                     VStack(alignment:.leading,spacing:8) {
                         if listed { pile("Overdue",late,.signal,$overdueChoice) }
@@ -73,7 +74,7 @@ struct TodayScreen: View {
                     VStack(spacing:16) {
                         Image(systemName:"sunrise").font(.system(size:32)).foregroundStyle(Color.blueInk).frame(width:64,height:64).background(Color.wash,in:Circle())
                         Text("A clear day").font(.head(24))
-                        Text(sizeClass == .regular ? "Capture anything. It stays on this device — no account, no sign-up." : "Capture anything. It stays on this iPhone — no account, no sign-up.")
+                        Text(!model.state.tasks.isEmpty ? "Nothing is planned for this day." : sizeClass == .regular ? "Capture anything. It stays on this device — no account, no sign-up." : "Capture anything. It stays on this iPhone — no account, no sign-up.")
                             .multilineTextAlignment(.center).foregroundStyle(Color.muted).lineSpacing(3)
                         VStack(spacing: 16) {
                             Button { model.capture() } label: {
@@ -418,7 +419,7 @@ struct TaskLine: View {
         if item.repeatRule != nil { Image(systemName:"repeat").foregroundStyle(Color.plum).accessibilityLabel("Repeats") }
         if let due = item.deadline {
             let soon = item.dueSoon == true
-            meta((soon ? "Due soon · " : "") + due.label(model.now,model.state.settings.timeFormat),"flag")
+            meta(model.dueText(due,soon:soon),"flag")
                 .foregroundStyle(!item.done && due.overdue(at:model.now) ? Color.signal : soon ? Color.ink : Color.muted)
         }
         if item.total > 1 || !model.state.children(item.id).isEmpty { Text("\(item.completed) of \(item.total)").monospacedDigit() }

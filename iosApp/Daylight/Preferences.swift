@@ -2,7 +2,13 @@ import SwiftUI
 
 struct PreferencesScreen: View {
     @Environment(Planner.self) private var model
+    @AppStorage(Routine.morning) private var morning = false
+    @AppStorage(Routine.evening) private var evening = false
     private var options: DisplayOptions { model.state.settings }
+    /// "Working hours 9 AM–6 PM"
+    private var hours: String {
+        options.workHours.map { "Working hours " + $0.start.reminderTime(options.timeFormat) + "–" + $0.end.reminderTime(options.timeFormat) } ?? ""
+    }
 
     var body: some View {
         ScrollView {
@@ -26,7 +32,11 @@ struct PreferencesScreen: View {
                          [("system", "System"), ("12", "12-hour"), ("24", "24-hour")])
                 }
                 group("Planning and privacy") {
-                    Button { model.path.append(.capacity) } label: { row("Daily capacity", "") }
+                    Button { model.path.append(.capacity) } label: { row("Daily capacity", hours) }
+                    Divider()
+                    toggle("Morning priorities", "Choose up to three tasks for the day", $morning)
+                    Divider()
+                    toggle("Evening wrap-up", "See what is left and move what you choose", $evening)
                     Divider()
                     Button { model.path.append(.memory) } label: { row("Memory", options.pauseLearning ? "Paused" : "") }
                     Divider()
@@ -94,6 +104,15 @@ struct PreferencesScreen: View {
         } label: {
             row(title, choices.first(where: { $0.0 == current })?.1 ?? "")
         }
+    }
+
+    private func toggle(_ title: LocalizedStringKey, _ note: LocalizedStringKey, _ on: Binding<Bool>) -> some View {
+        Toggle(isOn: on) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.bodyText(16)).foregroundStyle(Color.ink)
+                Text(note).font(.type(.bodySm)).foregroundStyle(Color.muted)
+            }
+        }.tint(.action).padding(.horizontal, 16).padding(.vertical, 8).frame(minHeight: 48)
     }
 
     private func row(_ label: LocalizedStringKey, _ value: String, arrow: Bool = true) -> some View {

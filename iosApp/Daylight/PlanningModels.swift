@@ -78,6 +78,8 @@ struct PlanEvent: Decodable, Identifiable {
     /// so a block crossing midnight appears on both days with its full time range.
     var segmentStart: Int64?
     var segmentEnd: Int64?
+    /// A deadline that is near, and work that ends after its deadline. Worked out in the shared core.
+    var dueSoon, endsLate: Bool?
     var id: String { [taskId,occurrenceId ?? "",kind,block?.id ?? "",start.date,start.time ?? "",locked ? "\(minutes)/\(block?.durationMin ?? 0)" : ""].joined(separator:"/") }
 }
 struct PlanDay: Decodable, Identifiable {
@@ -88,14 +90,19 @@ struct PlanDay: Decodable, Identifiable {
     var due: Int?
     /// Shared flag: capacity for this weekday is exactly 0.
     var closed: Bool?
+    /// False when this weekday has no capacity: `capacity` is then 0 and nothing can be over it.
+    var capacitySet: Bool?
     var id: String { date }
+    var hasCapacity: Bool { capacitySet ?? true }
+    /// Repeats with neither work nor a deadline, which have no other place in a week.
+    var repeats: Int { events.filter { $0.kind == "occurrence" }.count }
     /// A capacity of 0 marks a closed day (DESIGN capacity): work placed on it is noted, not flagged as overload.
     var isClosed: Bool { closed ?? (capacity == 0) }
-    var over: Bool { !isClosed && minutes > capacity }
-    var load: String {
-        if isClosed { return minutes > 0 ? "Closed · " + minutes.durationLabel : "Closed" }
-        return over ? "Over by " + (minutes-capacity).durationLabel : minutes.durationLabel
-    }
+    var overBy: Int { isClosed || !hasCapacity ? 0 : max(0,minutes-capacity) }
+    /// The time planned on this day. It never says that time is free.
+    var load: String { !isClosed ? minutes.durationLabel : minutes > 0 ? "Closed · " + minutes.durationLabel : "Day off" }
+    /// "3h 30m planned of 2h"
+    var loadText: String { MovePreview.Load.text(minutes,hasCapacity ? capacity : nil,closed:isClosed) }
 }
 struct PlanReport: Decodable {
     var days = [PlanDay]()

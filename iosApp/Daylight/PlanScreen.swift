@@ -45,7 +45,7 @@ struct PlanScreen: View {
                     if let day = report.days.first { DayContent(day:day) }
                 case .week, .custom:
                     if period == .custom { RangeStrip(start:first,end:last) { date = $0; period = .day } }
-                    LoadChart(report:report,selected:current) { date = $0; period = .day }
+                    LoadChart(report:report,selected:current,lists:period == .custom) { date = $0; period = .day }
                 case .month:
                     MonthGrid(report:report,filter:$filter,selected:current) { date = $0; period = .day }
                 }
@@ -107,7 +107,7 @@ struct PlanScreen: View {
     }
     func subtitle(_ r:PlanReport, _ first:Date, _ last:Date) -> String {
         if period == .month { return first.label("yyyy") }
-        if period == .day { return "\(r.minutes.durationLabel) planned · \(r.deadlines) due" }
+        if period == .day { return "\(r.minutes.durationLabel) planned · \(r.due ?? r.deadlines) due" + (r.days.allSatisfy(\.hasCapacity) ? "" : " · Capacity not set") }
         return "\(first.label("d MMM")) – \(last.label("d MMM")) · \(r.minutes.durationLabel) planned"
     }
     func arrow(_ n:Int) -> some View {

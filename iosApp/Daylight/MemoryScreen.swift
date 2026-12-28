@@ -159,28 +159,96 @@ struct MemoryEditor: View {
         return model.send("editMemory",fields)
     }
 }
+/// When to suggest work, and how much of it fits in each day. Every change is saved at once, like the rest of Settings.
 struct CapacityScreen: View {
     @Environment(Planner.self) var model
+    @State private var open:Int?
+    @State private var start = Date()
+    @State private var end = Date()
+    private var hours: DisplayOptions.WorkHours? { model.state.settings.workHours }
     var body: some View {
         ScrollView {
             VStack(alignment:.leading,spacing:18) {
                 PageHeader(back:"Settings",title:"Daily capacity")
-                Text("Set your planned work time. Zero marks a day off.").foregroundStyle(Color.muted)
-                ForEach(0..<7,id:\.self) { n in
-                    let i = (n+model.calendar.firstWeekday-1)%7
-                    let minutes = model.state.settings.capacity[i]
-                    Stepper(value:Binding(get:{minutes},set:{ value in
-                        var capacity = model.state.settings.capacity
-                        capacity[i] = value
-                        model.send("settings",["capacity":capacity])
-                    }),in:0...1440,step:15) {
-                        VStack(alignment:.leading) {
-                            Text(model.calendar.weekdaySymbols[i])
-                            LengthText(minutes == 0 ? "Day off" : minutes.durationLabel).foregroundStyle(Color.muted).monospacedDigit()
+                section("Working hours") {
+                    Toggle("Suggest times only in working hours",isOn:Binding(get:{ hours != nil },set:{ on in
+                        model.save(on ? "Working hours saved" : "Working hours off") { $0.saveWorkHours(start:on ? "09:00" : nil,end:on ? "18:00" : nil) }
+                    })).tint(.action).padding(.horizontal,14).padding(.vertical,8).frame(minHeight:48)
+                    if hours != nil {
+                        Divider()
+                        picker("Start",$start)
+                        Divider()
+                        picker("End",$end)
+                        if end.minuteOfDay <= start.minuteOfDay {
+                            Divider()
+                            Fact(icon:"exclamationmark.circle",text:"Choose an end time after the start time.",tint:.signal).padding(14).frame(maxWidth:.infinity,alignment:.leading)
                         }
-                    }.padding().surface()
+                    }
                 }
+                section("Time for planned work") {
+                    ForEach(0..<7,id:\.self) { n in
+                        if n > 0 { Divider() }
+                        day((n+model.calendar.firstWeekday-1)%7)
+                    }
+                }
+                Text("A day with no capacity shows its planned time only.").font(.type(.bodySm)).foregroundStyle(Color.muted)
             }.padding(20)
+        }.onChange(of:hours,initial:true) { read() }
+        // The wheel turns through many times; only the one it stops at is saved.
+        .task(id:[start,end]) {
+            guard let hours, start.minuteOfDay < end.minuteOfDay, start.label("HH:mm") != hours.start || end.label("HH:mm") != hours.end else { return }
+            do { try await Task.sleep(for:.milliseconds(700)) } catch { return }
+            saveHours()
+        }.onDisappear(perform:saveHours)
+    }
+    private func read() {
+        guard let hours else { return }
+        start = time(hours.start); end = time(hours.end)
+    }
+    private func time(_ clock:String) -> Date { Dates.format("yyyy-MM-dd HH:mm").date(from:Dates.day(model.now) + " " + clock) ?? model.now }
+    private func saveHours() {
+        let from = start.label("HH:mm"), to = end.label("HH:mm")
+        guard let hours, from < to, from != hours.start || to != hours.end else { return }
+        model.save("Working hours saved") { $0.saveWorkHours(start:from,end:to) }
+    }
+    private func picker(_ name:String, _ value:Binding<Date>) -> some View {
+        DatePicker(name,selection:value,displayedComponents:.hourAndMinute).clockFormat(model.state.settings.timeFormat)
+            .padding(.horizontal,14).padding(.vertical,6).frame(minHeight:48)
+    }
+    private func section<Rows: View>(_ title:String, @ViewBuilder _ rows:() -> Rows) -> some View {
+        VStack(alignment:.leading,spacing:8) {
+            Text(title).sectionLabel()
+            VStack(spacing:0) { rows() }.surface()
         }
+    }
+    static func label(_ minutes:Int?) -> String { minutes.map { $0 == 0 ? "Day off" : $0.durationLabel } ?? "Not set" }
+    @ViewBuilder private func day(_ i:Int) -> some View {
+        let minutes = model.state.settings.capacities[i], name = model.calendar.weekdaySymbols[i], shown = open == i
+        Button { open = shown ? nil : i } label: {
+            HStack {
+                Text(name).foregroundStyle(Color.ink)
+                Spacer(minLength:8)
+                LengthText(Self.label(minutes)).monospacedDigit().foregroundStyle(Color.muted)
+                Image(systemName:shown ? "chevron.up" : "chevron.down").iconFont(12,weight:.semibold).foregroundStyle(Color.muted).accessibilityHidden(true)
+            }.padding(.horizontal,14).frame(minHeight:48).contentShape(Rectangle())
+        }.accessibilityElement(children:.combine).accessibilityValue(shown ? "Expanded" : "Collapsed")
+        if shown {
+            VStack(alignment:.leading,spacing:4) {
+                StepRow(name:name,value:Self.label(minutes),more:(minutes ?? 0) < 1440 ? { set(i,min(1440,(minutes ?? 0)+15)) } : nil,
+                        less:(minutes ?? 0) > 0 ? { set(i,max(0,(minutes ?? 0)-15)) } : nil) {
+                    LengthText(Self.label(minutes)).font(.type(.titleMd)).monospacedDigit()
+                }
+                HStack(spacing:24) {
+                    Button("Not set") { set(i,nil) }.foregroundStyle(minutes == nil ? Color.muted : .blueInk).frame(minHeight:44).disabled(minutes == nil)
+                    Button("Day off") { set(i,0) }.foregroundStyle(minutes == 0 ? Color.muted : .blueInk).frame(minHeight:44).disabled(minutes == 0)
+                }.font(.type(.labelLg))
+            }.padding(.horizontal,14).padding(.bottom,6)
+        }
+    }
+    private func set(_ i:Int, _ minutes:Int?) {
+        var all = model.state.settings.capacities
+        all[i] = minutes
+        let list = "[" + all.map { $0.map(String.init) ?? "null" }.joined(separator:",") + "]"
+        model.save(nil) { $0.saveCapacity(minutes:list) }
     }
 }

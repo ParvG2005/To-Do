@@ -45,7 +45,8 @@ struct DayContent: View {
                     .frame(maxWidth:.infinity,alignment:.leading).padding().surface()
             }.foregroundStyle(Color.muted)
         }
-        if !timed.isEmpty || !today {
+        DayWarnings(day:day)
+        if Self.showsTimeline(day,today:today,behind:!overdue.isEmpty) {
             if wide { Text("Schedule").sectionLabel() }
             Timeline(day:day,events:timed)
         }
@@ -59,6 +60,8 @@ extension DayContent {
     }
     /// The "All day" strip: date-only deadlines, all-day blocks and all-day repeating occurrences.
     static func allDay(_ day:PlanDay) -> [PlanEvent] { day.events.filter { $0.start.time == nil && !$0.locked } }
+    /// Today has no empty timeline: until something is planned or behind, its card or the tray says what to do.
+    static func showsTimeline(_ day:PlanDay, today:Bool, behind:Bool) -> Bool { !today || behind || !day.events.isEmpty }
     /// What the timeline draws. On Today, deadlines that have passed are in Overdue instead.
     static func timed(_ day:PlanDay, today:Bool, now:Date) -> [PlanEvent] {
         day.events.filter { $0.start.time != nil && !($0.locked && $0.kind == "deadline") }
@@ -123,6 +126,10 @@ struct EventRow: View {
     var narrow = false
     /// An all-day item in Today's strip.
     var pill = false
+    /// Room for a line about the deadline under the time.
+    var tall = false
+    /// Set on the timeline, where holding a block picks it up: letting go without moving opens the menu.
+    var menu: Binding<Bool>?
     @Environment(\.dynamicTypeSize) private var textSize
     @State private var deleting = false
     @State private var offset:CGFloat = 0
@@ -132,7 +139,7 @@ struct EventRow: View {
         } else if let task = model.state.item(event.taskId), pill {
             HStack(spacing:0) {
                 tick(task)
-                Button { model.path.append(.item(task.id)) } label: {
+                Button { open(task) } label: {
                     HStack(spacing:6) {
                         if event.kind == "deadline" { Image(systemName:"flag").accessibilityLabel("Due") }
                         if event.occurrenceId != nil { Image(systemName:"repeat").foregroundStyle(Color.plum).accessibilityLabel("Repeats") }
@@ -141,15 +148,15 @@ struct EventRow: View {
                         if event.missed > 0 { Text("\(event.missed) missed").foregroundStyle(Color.signal) }
                     }.font(.type(.labelLg)).foregroundStyle(Color.muted).lineLimit(1)
                         .padding(.trailing,options ? 0 : 14).frame(minHeight:48).contentShape(Rectangle())
-                }
-                if options { menu(task) }
+                }.accessibilityActions { moves }
+                if options { optionsButton(task) }
             }.background { Capsule().fill(Color.tray).padding(.vertical,3) }
-            .contextMenu { actions }
+            .modifier(RowMenu(title:task.title,open:menu) { actions })
             .confirmationDialog("Delete repeating task",isPresented:$deleting,titleVisibility:.visible) { deletions(task) }
         } else if let task = model.state.item(event.taskId) {
             HStack(spacing:0) {
                 tick(task)
-                Button { model.path.append(.item(task.id)) } label: {
+                Button { open(task) } label: {
                     if wide {
                         HStack {
                             Text(task.title).font(.bodyText(17)).foregroundStyle(event.done ? Color.muted : Color.ink).strikethrough(event.done)
@@ -160,7 +167,7 @@ struct EventRow: View {
                                 Text("Overdue · " + event.start.localDate.label("EEE")).font(.bodyText(13,bold:true)).foregroundStyle(Color.signal)
                                     .padding(.horizontal,10).padding(.vertical,5).background(Color.signal.opacity(0.09),in:Capsule())
                             } else if event.start.time != nil {
-                                Text(event.start.label(model.now,model.state.settings.timeFormat)).font(.bodyText(14)).foregroundStyle(Color.muted)
+                                Text(moment).font(.bodyText(14)).foregroundStyle(soon ? Color.ink : Color.muted)
                             } else if let folder = model.state.folder(task.listId) {
                                 Text(folder.name).chip()
                             } else { Text("All day").font(.bodyText(14)).foregroundStyle(Color.muted) }
@@ -170,6 +177,12 @@ struct EventRow: View {
                         // (the card's position already shows the range), then drops if the card is too short.
                         // VoiceOver still hears the whole title, range and overlap.
                         ViewThatFits(in:.vertical) {
+                            if let note, tall {
+                                VStack(alignment:.leading,spacing:2) {
+                                    narrowTitle(task); narrowMeta(event.overlap)
+                                    Fact(icon:"flag",text:note.text,tint:note.strong ? .ink : .muted)
+                                }
+                            }
                             if event.overlap {
                                 VStack(alignment:.leading,spacing:2) { narrowTitle(task); narrowMeta(false); overlapMark.font(.bodyText(12)).foregroundStyle(Color.muted).lineLimit(1).minimumScaleFactor(0.75) }
                             }
@@ -178,48 +191,59 @@ struct EventRow: View {
                         }
                         .frame(maxWidth:.infinity,minHeight:44,alignment:.leading).contentShape(Rectangle())
                         .accessibilityElement(children:.ignore)
-                        .accessibilityLabel(task.title + ", " + timeRange + (event.overlap ? ", overlaps another item" : ""))
+                        .accessibilityLabel(([task.title,timeRange,note?.text] + [event.overlap ? "overlaps another item" : nil]).compactMap(\.self).joined(separator:", "))
                     } else {
                         VStack(alignment:.leading,spacing:2) {
                             Text(task.title).font(.bodyText(compact ? 14 : 16,bold:compact)).foregroundStyle(Color.ink).strikethrough(event.done).lineLimit(compact ? 1 : 3)
                                 .multilineTextAlignment(.leading)
                             Group {
-                                if compact { HStack(spacing:4) { signs; Text(timeRange).monospacedDigit() }.lineLimit(1) }
+                                if compact {
+                                    let time = HStack(spacing:4) { signs; Text(timeRange).monospacedDigit() }.lineLimit(1)
+                                    if let note {
+                                        let due = Fact(icon:"flag",text:note.text,tint:note.strong ? .ink : .muted)
+                                        // A short card has one line under its title. The time stays, and the deadline joins it when both fit.
+                                        if tall { time; due }
+                                        else { ViewThatFits(in:.horizontal) { HStack(spacing:8) { time; due.lineLimit(1) }; time.accessibilityHint(note.text) } }
+                                    } else { time }
+                                }
                                 else {
                                     // Large text: the length and the overlap move to a line of their own.
                                     ViewThatFits(in:.horizontal) {
-                                        HStack(spacing:4) { signs; Text(moment); if let length { LengthText("· " + length) }; if event.overlap { overlapMark } }.lineLimit(1)
+                                        HStack(spacing:4) { signs; Text(moment).foregroundStyle(soon ? Color.ink : Color.muted); if let length { LengthText("· " + length) }; if event.overlap { overlapMark } }.lineLimit(1)
                                         VStack(alignment:.leading,spacing:2) {
-                                            HStack(spacing:4) { signs; Text(moment).multilineTextAlignment(.leading) }
+                                            HStack(spacing:4) { signs; Text(moment).foregroundStyle(soon ? Color.ink : Color.muted).multilineTextAlignment(.leading) }
                                             HStack(spacing:8) { if let length { LengthText(length) }; if event.overlap { overlapMark } }
                                         }
                                     }
+                                    if let note { Fact(icon:"flag",text:note.text,tint:note.strong ? .ink : .muted) }
                                 }
                             }.font(.bodyText(12)).foregroundStyle(Color.muted)
                         }.frame(maxWidth:.infinity,minHeight:44,alignment:.leading).contentShape(Rectangle())
                     }
-                }
-                if options && !narrow { menu(task) }
+                }.buttonStyle(CardPress(held:menu != nil && model.drag.event != nil))
+                    .accessibilityActions { moves; if narrow { actions } }
+                if options && !narrow { optionsButton(task) }
             }.padding(.vertical,compact ? 0 : 5).padding(.trailing,6)
-            .contextMenu { actions }
+            .modifier(RowMenu(title:task.title,open:menu) { actions })
             .offset(x:offset)
             .background(alignment:.trailing) { if offset < -24 { Button("Skip") { skip() }.padding(.horizontal,8) } }
             .simultaneousGesture(DragGesture(minimumDistance:25).onEnded { value in
-                if event.occurrenceId != nil && abs(value.translation.width) > abs(value.translation.height) {
+                if event.occurrenceId != nil && !model.drag.holding && abs(value.translation.width) > abs(value.translation.height) {
                     withAnimation { offset = value.translation.width < -25 ? -60 : 0 }
                 }
             })
             .confirmationDialog("Delete repeating task",isPresented:$deleting,titleVisibility:.visible) { deletions(task) }
         }
     }
-    private var options: Bool { event.occurrenceId != nil || event.block != nil }
+    private var options: Bool { event.occurrenceId != nil || event.block != nil || event.kind == "deadline" && !event.done }
+    private func open(_ task:Item) { if !model.drag.holding { model.path.append(.item(task.id)) } }
     private func tick(_ task:Item) -> some View {
-        Button { model.toggle([task.id],complete:!event.done,occurrence:event.occurrenceId) } label: {
+        Button { if !model.drag.holding { model.toggle([task.id],complete:!event.done,occurrence:event.occurrenceId) } } label: {
             Image(systemName:event.done ? "checkmark.circle.fill" : "circle").iconFont(20,weight:.light)
                 .foregroundStyle(event.done ? Color.moss : Color.muted).frame(width:narrow ? (textSize.isAccessibilitySize ? 38 : 30) : 40,height:44)
         }.accessibilityLabel((event.done ? "Reopen " : "Complete ") + task.title)
     }
-    private func menu(_ task:Item) -> some View {
+    private func optionsButton(_ task:Item) -> some View {
         Menu { actions } label: { Image(systemName:"ellipsis").frame(width:38,height:44) }.accessibilityLabel("Options for \(task.title)")
     }
     @ViewBuilder private func deletions(_ task:Item) -> some View {
@@ -239,8 +263,22 @@ struct EventRow: View {
     /// days ("Tue 15 Dec 22:30–01:30"). Anything else: when it is due.
     private var moment: String {
         let format = model.state.settings.timeFormat
+        if event.kind == "deadline" { return model.dueText(event.start,soon:soon) }
         guard let end = event.blockEnd else { return event.start.label(model.now,format) }
         return (event.continues() ? "↳ " : "") + event.start.label(model.now,format) + "–" + Dates.clock(end,format)
+    }
+    private var soon: Bool { event.kind == "deadline" && event.dueSoon == true && !event.done }
+    /// The deadline of planned work: a quiet flag while the work still fits, or that it ends too late.
+    /// A deadline on this same day has its own flag on the page.
+    private var note: (text:String,strong:Bool)? {
+        guard event.kind == "block", !event.done, let due = model.deadline(of:event) else { return nil }
+        if event.endsLate == true { return (model.endsLateText(due),true) }
+        guard Dates.day(due.localDate) != Dates.day(event.start.localDate) else { return nil }
+        let near = model.deadline(event.taskId,occurrence:event.occurrenceId)?.dueSoon == true
+        return (model.dueText(due,soon:near),near)
+    }
+    @ViewBuilder private var moves: some View {
+        ForEach(model.moveActions(event),id:\.name) { action in Button(action.name) { action.run() } }
     }
     /// The whole length of a timed block, not only this day's part.
     private var length: String? {
@@ -275,8 +313,13 @@ struct EventRow: View {
     /// deadlines (DESIGN Block card: title + time range).
     var timeRange: String { event.timeRange(model.state.settings.timeFormat) }
     @ViewBuilder var actions: some View {
-        if let block = event.block { Button("Edit work block") { model.modal = .block(event.taskId,block,event.occurrenceId) } }
-        if let date = event.occurrenceId, !event.done { Button("Deadline") { model.modal = .deadline([event.taskId],occurrence:date) } }
+        if let block = event.block {
+            if event.done { Button("Change work time") { model.modal = .block(event.taskId,block,event.occurrenceId) } }
+            else { Button(Planner.moveTitle) { model.modal = .shift(event) } }
+        }
+        if !event.done, event.kind == "deadline" || event.occurrenceId != nil {
+            Button("Change deadline") { model.modal = .deadline([event.taskId],occurrence:event.occurrenceId) }
+        }
         if event.occurrenceId != nil {
             if !event.done {
                 Button("Skip this occurrence") { skip() }
@@ -284,6 +327,21 @@ struct EventRow: View {
             }
             Button("Delete",role:.destructive) { deleting = true }
         }
+    }
+}
+/// Dims a card under the finger as usual, but not while it is being moved and has to be read.
+private struct CardPress: ButtonStyle {
+    let held: Bool
+    func makeBody(configuration: Configuration) -> some View { configuration.label.opacity(configuration.isPressed && !held ? 0.4 : 1) }
+}
+/// The menu of a row. Where holding a block moves it, the same choices open once it is let go without moving.
+private struct RowMenu<Choices: View>: ViewModifier {
+    let title: String
+    let open: Binding<Bool>?
+    @ViewBuilder let choices: () -> Choices
+    func body(content: Content) -> some View {
+        if let open { content.confirmationDialog(title,isPresented:open,titleVisibility:.visible) { choices() } }
+        else { content.contextMenu { choices() } }
     }
 }
 
@@ -296,6 +354,9 @@ struct Timeline: View {
     /// Hour labels (49) + Daylight Rail; cards start after it.
     private let gutter:CGFloat = 67
     private let railX:CGFloat = 52
+    /// The block whose menu opened after it was held without moving.
+    @State private var menu:String?
+    @State private var pending:PendingMove?
     /// Minute of this day where the event's card starts: a block's own segment for this day when the
     /// shared plan gives one (a block from the previous evening starts at 00:00 here).
     static func startMinute(_ event:PlanEvent, on day:String) -> Int {
@@ -322,13 +383,23 @@ struct Timeline: View {
         let (start,end) = Self.hours(events,on:day.date)
         let items = layout(start:start)
         let railHeight = CGFloat(end-start)*scale
+        let drag = model.drag
+        let held = drag.day == day.date ? items.first { $0.id == drag.event?.id } : nil
         ZStack(alignment:.topLeading) {
             DaylightRail(start:start,end:end).frame(width:6,height:railHeight).offset(x:railX)
             ForEach(start...end,id:\.self) { hour in
                 HStack(spacing:14) {
-                    Text(hourLabel(hour)).font(.bodyText(11,bold:true)).foregroundStyle(Color.muted).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6).frame(width:49,alignment:.leading)
+                    Text(hourLabel(hour)).font(.bodyText(11,bold:true)).foregroundStyle(Color.muted).monospacedDigit().lineLimit(1).minimumScaleFactor(0.4).frame(width:49,alignment:.leading)
                     Rectangle().fill(Color.line).frame(height:0.6)
                 }.offset(y:CGFloat(hour-start)*scale-6)
+            }
+            // An empty hour takes a new task there.
+            ForEach(start..<end,id:\.self) { hour in
+                let busy = events.contains { startMinute($0) < hour*60+60 && startMinute($0)+max(1,$0.minutes) > hour*60 }
+                Button { model.capture(on:day.date,at:String(format:"%02d:00",hour)) } label: { Color.clear.contentShape(Rectangle()) }
+                    .frame(maxWidth:.infinity).frame(height:scale).padding(.leading,gutter)
+                    .offset(y:CGFloat(hour-start)*scale)
+                    .accessibilityLabel("Add at " + hourLabel(hour)).accessibilityHidden(busy)
             }
             // Deadline pins: a small ink flag on the rail at the due minute.
             ForEach(items.filter(\.pin)) { item in
@@ -339,11 +410,32 @@ struct Timeline: View {
             }
             GeometryReader { geo in
                 let width = max(120,geo.size.width-gutter)
+                HoldArea(day:day.date,hour:scale,cards:items.filter { $0.event.movable }.map { item in
+                    var frame = place(item,width)
+                    if item.columns == 1 { frame.size.width -= 44 }
+                    return HoldArea.Card(event:item.event,frame:frame,clock:startMinute(item.event))
+                },drag:drag,drop:drop) { menu = $0.id }
+                if let held {
+                    // Where the block was, until it is let go.
+                    let frame = place(held,width)
+                    RoundedRectangle(cornerRadius:10).strokeBorder(Color.muted,style:StrokeStyle(lineWidth:1.5,dash:[5,4]))
+                        .frame(width:frame.width,height:frame.height).offset(x:frame.minX,y:frame.minY).accessibilityHidden(true)
+                }
                 ForEach(items) { item in
-                    let column = width/CGFloat(item.columns)
-                    card(item,narrow:item.columns > 1)
-                        .frame(width:column-(item.columns > 1 ? 4 : 0),height:item.height,alignment:.top)
-                        .offset(x:gutter+CGFloat(item.column)*column,y:item.top)
+                    let frame = place(item,width), lifted = item.id == held?.id
+                    let grown = lifted && drag.resizing ? max(minCard,min(item.height+drag.shift,railHeight*2)) : item.height
+                    card(lifted ? moved(item) : item,narrow:item.columns > 1)
+                        .shadow(color:.black.opacity(lifted ? 0.16 : 0),radius:10,y:4)
+                        .frame(width:frame.width,height:grown,alignment:.top)
+                        .offset(x:frame.minX,y:frame.minY + (lifted && !drag.resizing ? drag.shift : 0))
+                        .zIndex(lifted ? 1 : 0)
+                }
+                if let held {
+                    let minute = startMinute(held.event) + (drag.resizing ? drag.length : drag.minutes)
+                    Text(Dates.clock(model.now.at(minute:minute),model.state.settings.timeFormat)).font(.bodyText(11,bold:true)).monospacedDigit()
+                        .lineLimit(1).fixedSize().foregroundStyle(Color.toastText).padding(.horizontal,6).padding(.vertical,3)
+                        .background(Color.toast,in:RoundedRectangle(cornerRadius:6))
+                        .frame(width:gutter-3,alignment:.trailing).offset(y:CGFloat(minute-start*60)*scale/60-10).zIndex(2).accessibilityHidden(true)
                 }
             }
             if let minute = Self.nowLine(events,on:day.date,now:model.now) {
@@ -358,6 +450,21 @@ struct Timeline: View {
                     .allowsHitTesting(false).accessibilityHidden(true)
             }
         }.frame(height:max(railHeight+18,(items.map { $0.top+$0.height }.max() ?? 0)+8),alignment:.top).padding(.top,8)
+            .asksWhichDates($pending,model)
+    }
+    private func place(_ item:Item, _ width:CGFloat) -> CGRect {
+        let column = width/CGFloat(item.columns)
+        return CGRect(x:gutter+CGFloat(item.column)*column,y:item.top,width:column-(item.columns > 1 ? 4 : 0),height:item.height)
+    }
+    /// The held card with the time it would take. Notes about its old place step back.
+    private func moved(_ item:Item) -> Item {
+        var event = item.event.shifted(by:model.drag.minutes,length:model.drag.length)
+        event.segmentStart = item.event.segmentStart
+        return Item(event:event,top:item.top,height:item.height,minuteY:item.minuteY,column:item.column,columns:item.columns,id:item.id)
+    }
+    private func drop(_ event:PlanEvent, _ minutes:Int?, _ length:Int?) {
+        let at = event.start.localDate
+        pending = model.drop(event,at:minutes.map { at.at(minute:at.minuteOfDay+$0) },minutes:length)
     }
     @ViewBuilder func card(_ item:Item, narrow:Bool) -> some View {
         if item.pin {
@@ -373,9 +480,11 @@ struct Timeline: View {
                 .overlay(RoundedRectangle(cornerRadius:10).stroke(Color.line,lineWidth:0.7).allowsHitTesting(false))
         } else {
             // Block card: ultramarine left edge, hairline border, no shadow (only floating sheets get one).
+            let id = item.id
             VStack(alignment:.leading,spacing:0) {
-                EventRow(event:item.event,compact:true,narrow:narrow)
-                if item.event.overlap && !narrow {
+                EventRow(event:item.event,compact:true,narrow:narrow,tall:item.height > minCard*1.25,
+                         menu:item.event.movable ? Binding(get:{ menu == id },set:{ menu = $0 ? id : nil }) : nil)
+                if item.event.overlap && !narrow && item.height > minCard*1.7 {
                     Label("Overlap",systemImage:"square.on.square").font(.type(.labelSm)).foregroundStyle(Color.muted)
                         .padding(.leading,40).padding(.bottom,4)
                 }
@@ -390,8 +499,12 @@ struct Timeline: View {
         let event:PlanEvent
         let top, height, minuteY:CGFloat
         var column = 0, columns = 1
+        var id:String
         var pin: Bool { event.kind == "deadline" }
-        var id:String { event.id }
+        init(event:PlanEvent, top:CGFloat, height:CGFloat, minuteY:CGFloat, column:Int = 0, columns:Int = 1, id:String? = nil) {
+            self.event = event; self.top = top; self.height = height; self.minuteY = minuteY
+            self.column = column; self.columns = columns; self.id = id ?? event.id
+        }
     }
     /// Places cards at their times. Cards whose drawn extents collide (real overlaps, or short
     /// blocks stretched to the minimum tap height) sit side by side in equal columns.
