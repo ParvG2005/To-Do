@@ -131,7 +131,8 @@ internal class AssistantSession(private val store: DaylightStore) {
                 if (dropping) continue else throw e // A card that depended on a removed result must go too.
             }
             val working = State(rows)
-            scope.checkTarget(command, results.values, working, excluded)
+            val guarded = scope.guarded(command, excluded)
+            scope.checkTarget(command, results.values, working, guarded)
             // Already linked: nothing to do, and no reason to turn down the rest of the request.
             if (command is AddDependency && "${command.from}/${command.to}" in working.edges) continue
             if (command is CompleteTasks || command is ScheduleTasks) {
@@ -205,7 +206,7 @@ internal class AssistantSession(private val store: DaylightStore) {
             if (changed.isEmpty()) continue
             // Catch cascades (parent completion, list deletion, occurrence changes)
             // even when the protected task never appears in a command argument.
-            require(excluded.none { id ->
+            require(guarded.none { id ->
                 "task:$id" in changed || changed.any { it.startsWith("occurrence:$id@") }
             })
             require(AssistantPrivacy(State(rows)).permits(changed) && AssistantPrivacy(State(after)).permits(changed))

@@ -17,7 +17,7 @@ internal val completionPhrase = Regex(
 private const val ACCENTED = "àáâãäåçèéêëìíîïñòóôõöùúûüýÿ"
 private const val PLAIN = "aaaaaaceeeeiiiinooooouuuuyy"
 /** Lowercase without accents: people type "cafe" for a tracker called "Café hours". */
-private fun plain(text: String) = text.lowercase()
+internal fun plain(text: String) = text.lowercase()
     .map { c -> ACCENTED.indexOf(c).let { if (it < 0) c else PLAIN[it] } }.joinToString("")
 internal fun words(text: String) = word.findAll(plain(text)).map { it.value }.joinToString(" ")
 internal fun named(request: String, name: String): Boolean {
