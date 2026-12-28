@@ -161,9 +161,13 @@ internal fun AssistantContext.checkTarget(
 ) {
     fun task(id: String) {
         require(id !in excluded)
+        // A suggestion such as “Gym” has a name but no task behind it.
+        if (id in suggestions) throw AssistantReason("I can’t find a task called “${suggestions.getValue(id).name}”. Which task did you mean?")
         require((id in tasks || id in created) && id in working.tasks)
         val t = tasks[id] ?: return
-        val matches = tasks.values.filter { it.title.equals(t.title, true) }
+        val same = tasks.values.filter { it.title.equals(t.title, true) }
+        // Ticking one off means one that is still open; a finished task of the same name is no reason to ask.
+        val matches = if (c is CompleteTasks && c.done && !t.done) same.filter { !it.done } else same
         if (matches.size > 1) {
             // The latest words win: "no, the Travel one" overrides a list named earlier.
             fun names(text: String, t: Task) = lists[t.listId]?.let { named(text, it.name) } ?: named(text, "Inbox")
@@ -173,7 +177,8 @@ internal fun AssistantContext.checkTarget(
             // tell them apart. The card shows which task was picked. A bare "yes" picks nothing.
             val picked = said.size > 1 && !Regex("""^(yes|yeah|yep|ok|okay|sure|haan|ha|ji|theek hai)$""").matches(words(said.last()))
             // "Tick call mum, the one due 28 Dec": its date can pick it out in one go too.
-            require(if (latest == null) picked || byDate(matches)?.id == id else names(latest, t) && (alone || picked || byDate(matches)?.id == id))
+            if (!(if (latest == null) picked || byDate(matches)?.id == id else names(latest, t) && (alone || picked || byDate(matches)?.id == id)))
+                throw AssistantReason(AssistantReply(this).which(matches))
         }
     }
     fun list(id: String?) { if (id != null) require(id in lists || id in created && id in working.lists) }

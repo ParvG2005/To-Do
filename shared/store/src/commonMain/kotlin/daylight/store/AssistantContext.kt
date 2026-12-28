@@ -497,6 +497,7 @@ internal class AssistantContext(
         val period = requestedPeriod(query, env.today(), firstWeekday, past = true)
             ?: requestedPeriod(totalsText, env.today(), firstWeekday, past = true) ?: Period(env.today(), env.today(), true)
         val days = period.from.toString()..period.to.toString()
+        val dayByDay = weekdayNames.count { (_, names) -> names.any { named(totalsText, it) } } > 1
         fun number(n: Double) = JsonPrimitive(kotlin.math.round(n * 100).let { if (it % 100 == 0.0) (it / 100).toLong() else it / 100 })
         return buildJsonArray {
             for (t in trackers.values.filter { it.deletedAt == null }.take(3)) {
@@ -509,6 +510,13 @@ internal class AssistantContext(
                     put("trackerId", t.id); put("from", period.from.toString()); put("to", period.to.toString())
                     option?.let { put("only", it.second.name) }
                     put("entries", rows.size); put("daysLogged", rows.map { it.day }.distinct().size)
+                    // "On Monday and Tuesday" asks for each day, which one total can't answer.
+                    if (dayByDay && period.days in 2..7) putJsonObject("days") {
+                        val f = t.fields.firstOrNull { !it.hidden && it.type in summed && it.unit !in setOf("kg", "lb") }
+                        for ((day, group) in rows.groupBy { it.day }.toList().sortedBy { it.first }) put(
+                            LocalDate.parse(day).dayOfWeek.name.take(3).lowercase().replaceFirstChar { it.uppercase() } + " " + day,
+                            if (f == null) JsonPrimitive(group.size) else number(group.sumOf { it.value(f.id)?.toDoubleOrNull() ?: 0.0 }))
+                    }
                     for (f in t.fields.filter { !it.hidden && it.type in summed && it.unit !in setOf("kg", "lb") }) {
                         val values = rows.mapNotNull { it.value(f.id)?.toDoubleOrNull() }
                         if (values.isEmpty()) continue
@@ -647,7 +655,7 @@ internal class AssistantContext(
     }
     // "How much did I spend on food this week", "kitna paani piya aaj": the app adds up the entries, so the answer is
     // read, not worked out from the few entries shown. The question may name an option ("food") or a field ("steps").
-    private val totalWords = Regex("""\b(how much|how many|how long|total|sum|average|avg|kitna|kitne|kitni|kul)\b""")
+    private val totalWords = Regex("""\b(how much|how many|how long|total|sum|average|avg|kitna|kitne|kitni|kul|count for)\b""")
     private val totalsText = listOfNotNull(query, carried?.let { "$it $query" }).firstOrNull { totalWords.containsMatchIn(it) }.orEmpty()
     private val totalsAsked = wholeLists.isEmpty() && exact.isEmpty() && totalsText.isNotEmpty()
     private val spending = Regex("""\b(spen[dt]\w*|kharch\w*|cost me)\b""").containsMatchIn(totalsText)
@@ -744,6 +752,14 @@ internal class AssistantContext(
             (named + listOfNotNull(due) + recurring.between(task, day.shift(-1), day.shift(7)))
                 .distinctBy { it.id }.take(4)
         }.take(MAX_MATCHES).associateBy { it.id }
+    }
+
+    /** The day of [task] a tick is for when the reply gives none: the one named, else today's or the one due. */
+    fun dayToTick(task: Task): Occurrence? {
+        val named = requestedDates(env.today()).flatMap { recurring.between(task, it, it) }.distinctBy { it.id }
+        val today = env.today()
+        return named.singleOrNull() ?: if (named.size > 1) null else
+            recurring.between(task, today, today).singleOrNull() ?: recurring.due(task).first
     }
 
     private fun taskMetadata(t: Task): JsonObject = buildJsonObject {

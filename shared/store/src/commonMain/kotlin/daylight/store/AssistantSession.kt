@@ -24,9 +24,6 @@ private data class PendingAssistant(
     val turns: List<AssistantTurn> = emptyList()
 )
 
-/** Why an understood request can't be done, in words the user can act on. */
-private class AssistantReason(val text: String) : IllegalArgumentException(text)
-
 private val reasons = setOf(
     "A task can’t wait on its own steps, or a step on its own task.",
     "A task can’t wait on itself.",
@@ -148,7 +145,8 @@ internal class AssistantSession(private val store: DaylightStore) {
                         } else {
                             val occurrence = SeriesEngine(env, working.exceptions)
                                 .find(series, requireNotNull(command.occurrenceId))
-                            require(occurrence.status in setOf("open", "postponed", "done"))
+                            // A day marked skipped can still turn out to be done.
+                            require(occurrence.status in setOf("open", "postponed", "done") || command.done && occurrence.status == "skipped")
                             val done = if (id == series.id) occurrence.status == "done" else id in occurrence.completedSteps
                             done == command.done
                         }
@@ -160,7 +158,12 @@ internal class AssistantSession(private val store: DaylightStore) {
                     else -> emptyList()
                 }
                 if (redundant.all { it }) continue
-                require(redundant.none { it })
+                // "Tick A and B" when A is already done: only B changes.
+                if (redundant.any { it }) command = when (command) {
+                    is CompleteTasks -> command.copy(ids = command.ids.filterIndexed { i, _ -> !redundant[i] })
+                    is ScheduleTasks -> command.copy(ids = command.ids.filterIndexed { i, _ -> !redundant[i] })
+                    else -> command
+                }
             }
             var card = working.assistantCard(command, env)
             // Completing a task along with its open steps loses nothing: the card lists them and still needs the OK.
@@ -280,7 +283,7 @@ internal class AssistantSession(private val store: DaylightStore) {
                     val changes = if (destination == null) answer.commands else answer.commands.dropLast(1)
                     require(changes.size <= 16)
                     if (changes.isEmpty()) codec.encodeToString(AssistantPreview(request, "navigate", destination = destination))
-                    else stage(scope, rows, changes.withIndex().associate { it.index + 1 to it.value }, version,
+                    else stage(scope, rows, AssistantRepair(scope).calls(changes.withIndex().associate { it.index + 1 to it.value }), version,
                         answer.requiresConfirmation, destination = destination, message = answer.message.trim())
                 } else {
                     require(answer.outcome in listOf("refuse", "clarify", "unchanged", "answer"))
