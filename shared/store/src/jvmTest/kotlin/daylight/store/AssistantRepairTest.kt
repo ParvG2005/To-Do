@@ -195,6 +195,7 @@ class AssistantRepairTest {
             "delete karo eb bill, fitness certificate and buy new tyre, fitness certificate mat hatana",
             "delete eb bill, fitness certificate and buy new tyre. changed my mind about fitness certificate, keep it",
             "eb bill, buy new tyre aur fitness certificate hata do, par fitness certificate mat delete karna",
+            "eb bill, fitness certificate and buy new tyre can be deleted, wait not fitness certificate",
             "i want eb bill, fitness certificate and buy new tyre removed, actually fitness certificate should stay thx",
         )) {
             assertTrue(deletes(request, a, c), request)

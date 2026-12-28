@@ -73,7 +73,7 @@ internal class AssistantKeep(private val scope: AssistantContext) {
         val listed = Regex("""$T ?,? ?$""")
         /** "T mat hatana", "T ke alawa", "T should stay" */
         val after = Regex("""\b$SOFTENER(?:$T (?:and|aur|&) )*$T,? (?:ko )?(?:mat $DROP(?: kar\w*)?|$DROP mat(?: kar\w*)?|nahi (?:hatana|mitana|delete karna)|rehne do|rehne dena|ke alawa|ke siwa|chhod ke|chhod kar|chod ke|chod kar|except karke|keep it|(?:should )?stays?(?: put)?|remains|ko chhod ke)\b""")
-        val remove = Regex("""\b(delete|remove|trash|clear|discard|erase|get rid of|hata (?:do|dena|de|dijiye)|hatao|mita (?:do|dena|de)|mitao)\b|\b(?:want|get|need)\b.*\b(?:deleted|removed|cleared)\b""")
+        val remove = Regex("""\b(delete|remove|trash|clear|discard|erase|get rid of|hata (?:do|dena|de|dijiye)|hatao|mita (?:do|dena|de)|mitao)\b|\bbe (?:deleted|removed|cleared|trashed)\b|\b(?:want|get|need)\b.*\b(?:deleted|removed|cleared)\b""")
         val everything = Regex("""\b(all|each|every|everything|whole|entire|sab|saare|saari|saara|sabhi|poora|poori|baaki|har)\b""")
         val unread = Regex("""\b(not|don'?t|do not|never|without|avoid|except|excluding|other than|apart from|keep|leave|leaving|stay|stays|remains?|mat|nahi|rehne|alawa|siwa|chh?od|undo|cancel|instead)\b""")
     }
