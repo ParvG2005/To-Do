@@ -45,13 +45,15 @@ class LibraryScaleTest {
             val week = measureTimedValue { rig.store.plan(day.toString(),day.shift(6).toString(),null,null) }
             val month = measureTimedValue { rig.store.plan("2026-12-01","2026-12-31",null,null) }
             val range = measureTimedValue { rig.store.plan(day.toString(),day.shift(91).toString(),null,null) }
+            val template = measureTimedValue { rig.store.previewTemplate("""{"id":"placement-preparation","start":"$day"}""") }
+            assertTrue("\"ok\":true" in template.value)
             val alerts = measureTimedValue { rig.store.alertWork() }
             assertTrue(alerts.value.candidates.size >= 200)
             val archive = measureTimedValue { requireNotNull(backupResult(rig.store.exportBackup(false,"1.0")).data) }
             val restore = measureTimedValue { backupResult(rig.store.restoreBackup(archive.value,true)) }
             assertEquals(10_000,restore.value.tasks)
             assertEquals(1826,restore.value.entries)
-            val values = listOf("startup" to startup.duration,"snapshot" to snapshot.duration,"today" to today.duration, "focus" to focus.duration,
+            val values = listOf("startup" to startup.duration,"snapshot" to snapshot.duration,"today" to today.duration, "focus" to focus.duration, "template" to template.duration,
                 "week" to week.duration,"month" to month.duration,"custom" to range.duration,"alerts" to alerts.duration,
                 "export" to archive.duration,"restore" to restore.duration)
             println(values.joinToString { (key,value) -> "$key=${value.inWholeMilliseconds}ms" })

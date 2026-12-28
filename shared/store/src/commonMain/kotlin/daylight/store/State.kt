@@ -22,6 +22,8 @@ internal class State(rows: Map<String, String>) {
     val trackEntries = linkedMapOf<String, TrackEntry>()
     val trackLinks = linkedMapOf<String, TrackLink>()
     val excuses = linkedMapOf<String, Excuse>()
+    /** By template id. Goes away once a task records the template it came from. */
+    val templatesAdded = linkedMapOf<String, TemplateAdded>()
     var preferences = Preferences()
     fun planner(env: Environment) = PlanningEngine(tasks, lists, edges.values, exceptions, env, preferences)
 
@@ -42,6 +44,7 @@ internal class State(rows: Map<String, String>) {
                 "entry" -> trackEntries[id] = codec.decodeFromString(value)
                 "trackLink" -> trackLinks[id] = codec.decodeFromString(value)
                 "excuse" -> excuses[id] = codec.decodeFromString(value)
+                "templateAdded" -> templatesAdded[id] = codec.decodeFromString(value)
                 "settings" -> preferences = codec.decodeFromString(value)
             }
         }
@@ -60,6 +63,7 @@ internal class State(rows: Map<String, String>) {
         ranges.forEach { (id, value) -> put("range:$id", codec.encodeToString(value)) }
         exceptions.forEach { (id, value) -> put("occurrence:$id", codec.encodeToString(value)) }
         memory.forEach { (id, value) -> put("memory:$id", codec.encodeToString(value)) }
+        templatesAdded.forEach { (id, value) -> put("templateAdded:$id", codec.encodeToString(value)) }
         forgotten.forEach { put("forgotten:$it", "true") }
         if (preferences != Preferences()) put("settings", codec.encodeToString(preferences))
     }

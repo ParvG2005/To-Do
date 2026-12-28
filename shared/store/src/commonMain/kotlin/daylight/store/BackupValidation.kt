@@ -59,7 +59,7 @@ private fun checkAlerts(values: List<Alert>) {
     }
 }
 
-private fun checkTask(task: Task, zone: TimeZone) {
+internal fun checkTask(task: Task, zone: TimeZone) {
     require(task.id.isNotBlank() && task.title.isNotBlank() && task.priority in setOf("none","low","medium","high"))
     require(!task.trashRoot || task.deletedAt != null)
     require(task.readyToStart == task.alerts.any { it.kind == "ready-to-start" })

@@ -20,6 +20,9 @@ import kotlin.jvm.JvmOverloads
 internal const val DAY = 86400000L
 
 @Serializable private data class Response(val ok: Boolean, val id: String? = null, val error: String? = null)
+/** A refusal the app can act on, with what it needs to ask. */
+internal class Refused(message: String, val more: Map<String, JsonElement>) : IllegalArgumentException(message)
+
 /** A task whose last open prerequisite was resolved by the command that produced this result. */
 @Serializable data class ReadyTask(val id: String, val title: String, val readyToStart: Boolean = false)
 
@@ -238,10 +241,10 @@ class DaylightStore @JvmOverloads internal constructor(
     fun suggestWork(deadline: String?, minutes: Int): String =
         codec.encodeToString(suggestWork(deadline?.let { codec.decodeFromString<Deadline>(it) }, minutes, env))
 
-    private class Saved(val id: String? = null, val more: Map<String, JsonElement> = emptyMap())
+    internal class Saved(val id: String? = null, val more: Map<String, JsonElement> = emptyMap())
 
     /** Runs one edit, saves it as one undo step and adds what became ready and the change number. */
-    private fun edit(label: String, block: (Editor) -> Saved): Saved {
+    internal fun edit(label: String, block: (Editor) -> Saved): Saved {
         val rows = readRows()
         val state = State(rows)
         val editor = Editor(state, env, unlocked.value)
@@ -255,12 +258,19 @@ class DaylightStore @JvmOverloads internal constructor(
         })
     }
 
-    private fun respond(block: () -> Saved): String = try {
-        val saved = writeTransaction(block)
+    internal val isUnlocked get() = unlocked.value
+
+    internal fun respond(block: () -> Saved): String = answer { writeTransaction(block) }
+
+    /** The result or the refusal as JSON. Alone it is for calls that only read, so they never hold up a writer. */
+    internal fun answer(block: () -> Saved): String = try {
+        val saved = block()
         JsonObject(codec.encodeToJsonElement(Response(true, saved.id)).jsonObject + saved.more).toString()
     } catch (e: WaitingTasks) {
         JsonObject(codec.encodeToJsonElement(Response(false, error = e.message)).jsonObject +
             ("waitingOn" to codec.encodeToJsonElement(waitingNames(e.ids)))).toString()
+    } catch (e: Refused) {
+        JsonObject(codec.encodeToJsonElement(Response(false, error = e.message)).jsonObject + e.more).toString()
     } catch (e: Exception) {
         codec.encodeToString(Response(false, error = plainError(e)))
     }

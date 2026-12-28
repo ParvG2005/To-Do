@@ -10,7 +10,8 @@ import kotlinx.serialization.Serializable
     val skip: List<String> = emptyList(), val key: String? = null, val again: Boolean = false
 )
 
-/** One row of the template library. [days] counts from the first dated step to the last. [updated]: the built-in has a
+/** One row of the template library. [days] is how long it takes, 0 for a routine without
+ * an end. [updated]: the built-in has a
  * newer version than the one this copy was changed from. [addedAt]: when it was last added, if that copy still exists. */
 @Serializable data class TemplateEntry(
     val id: String, val name: String, val category: String, val summary: String, val icon: String,
