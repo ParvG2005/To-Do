@@ -510,7 +510,7 @@ private fun CapacityDays(model: Planner, plan: Plan, custom: Boolean, open: (Loc
         return key.substringBefore('/').takeIf { it in deadlines }?.let(LocalDate::parse)
     }
     // Every pass over the list reports a new layout, so only a new day may redraw the page.
-    val hit by remember(deadlines) { derivedStateOf(::targetDate) }
+    val hit by remember(plan, custom) { derivedStateOf(::targetDate) }
     fun request(event: PlanEvent, origin: LocalDate, target: LocalDate) =
         model.moveOf(event, model.startOf(event).plusDays(target.toEpochDay() - origin.toEpochDay()))
     fun drop(item: DragItem, target: LocalDate) {
@@ -707,7 +707,7 @@ private fun CapacityDays(model: Planner, plan: Plan, custom: Boolean, open: (Loc
                 item {
                     Line("Open task", icon = Icons.Rounded.OpenInNew) { choose = null; model.nextId = item.event?.occurrenceId; model.open("task/" + item.id) }
                     item.event?.let { event ->
-                        Line("Move or change length", icon = Icons.Rounded.Schedule) { choose = null; change = event }
+                        Line(MOVE, icon = Icons.Rounded.Schedule) { choose = null; change = event }
                         if (event.overlap) Line("See what it overlaps", icon = Icons.Rounded.FilterNone) { choose = null; clash = event }
                     }
                     Section("Move block to")

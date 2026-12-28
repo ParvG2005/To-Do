@@ -198,8 +198,8 @@ class CalendarTest {
         card("Essay").performTouchInput { longClick() }
         ui.waitForIdle()
         seen("Complete")
-        seen("Change work time")
         seen("Move or change length")
+        gone("Change work time")
         assertFalse(task("Essay").done)
     }
 
@@ -266,6 +266,16 @@ class CalendarTest {
         assertEquals(Triple(day, "13:00", 60), planned("Essay"))
     }
 
+    @Test fun theSheetLeadsToAnExactTime() {
+        val id = save(CreateTask("Essay", block = block("13:00")))
+        show("today")
+        card("Essay").performTouchInput { longClick() }
+        tap("Move or change length")
+        tap("Set an exact time")
+        assertEquals("schedule/$id/${task("Essay").blocks.single().id}/", model.modal)
+        gone("15 minutes later")
+    }
+
     @Test fun talkBackHasAnActionForEveryDrag() {
         save(CreateTask("Essay", block = block("13:00")))
         show("today")
@@ -301,6 +311,26 @@ class CalendarTest {
         assertEquals(day, planned("Essay").first)
         find(hasContentDescription("Essay", substring = true) and hasClickAction()).performTouchInput { up() }
         ui.waitUntil(5000L) { planned("Essay") == Triple("2026-12-17", "13:00", 60) }
+    }
+
+    @Test fun aSecondDragInTheWeekStillShowsThatDaysLoad() {
+        capacity(240, 240, 240, 240, 240, 240, 240)
+        save(CreateTask("Essay", block = block("13:00")))
+        show("plan", 1)
+        fun pill() = find(hasContentDescription("Essay", substring = true) and hasClickAction())
+        fun dragTo(day: String) {
+            val target = find(hasText(day), true).fetchSemanticsNode().boundsInRoot.center
+            val from = pill().fetchSemanticsNode().boundsInRoot.center
+            pill().performTouchInput { lift(); pull(target - from) }
+        }
+        dragTo("Thu 17")
+        pill().performTouchInput { up() }
+        ui.waitUntil(5000L) { planned("Essay").first == "2026-12-17" }
+        ui.waitForIdle()
+        dragTo("Fri 18")
+        find(hasText("Fri 18 Dec 1 PM") and hasAnyAncestor(hasTestTag("move-preview")), true).assertIsDisplayed()
+        pill().performTouchInput { up() }
+        ui.waitUntil(5000L) { planned("Essay").first == "2026-12-18" }
     }
 
     @Test fun theWeekMenuMovesABlockToo() {

@@ -303,8 +303,7 @@ private fun Planner.skip(event:PlanEvent) {
     if(moving && !e.done)MoveSheet(model,e){moving=false}
     DropdownMenu(shown,close,containerColor=colors.surface){
         DropdownMenuItem({Text(if(e.done)"Reopen" else "Complete")},{close();model.toggle(listOf(e.taskId),!e.done,occ)})
-        if(e.block!=null && !e.done)DropdownMenuItem({Text(MOVE)},{close();moving=true})
-        e.block?.let{block->DropdownMenuItem({Text("Change work time")},{close();model.sheet("schedule/"+e.taskId+"/"+block.id+"/"+occ.orEmpty())})}
+        if(e.block!=null)DropdownMenuItem({Text(if(e.done)"Change work time" else MOVE)},{close();if(e.done)model.sheet(workSheet(e)) else moving=true})
         if(occ==null && e.kind=="deadline" && !e.done)DropdownMenuItem({Text("Change deadline")},{close();model.sheet("deadline/"+e.taskId)})
         if(occ!=null && !e.done){
             DropdownMenuItem({Text("Skip this occurrence")},{close();model.skip(e)})
@@ -521,7 +520,6 @@ internal fun localStart(e:PlanEvent,model:Planner,date:LocalDate):LocalTime {
 
 /** An hour of the timeline: room for an hour of work with its title and time. */
 private val HOUR=64.dp
-private const val MOVE="Move or change length"
 /** Where the held block still is until it is dropped. */
 @Composable private fun BoxScope.Ghost() {
     val line=colors.secondary

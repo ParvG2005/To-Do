@@ -184,6 +184,10 @@ internal val scopes = listOf("one" to "This occurrence", "future" to "This and f
 internal fun quarterStep(minutes: Int, direction: Int) =
     if (direction > 0) (minutes / 15 + 1) * 15 else (minutes + 14) / 15 * 15 - 15
 
+internal const val MOVE = "Move or change length"
+/** The full editor of the block of [e]. */
+internal fun workSheet(e: PlanEvent) = "schedule/${e.taskId}/${e.block?.id}/${e.occurrenceId.orEmpty()}"
+
 /** Every drag as buttons: day, start and length, with the same preview. Used from the block's menu and by screen readers. */
 @Composable internal fun MoveSheet(model: Planner, e: PlanEvent, close: () -> Unit) {
     val block = e.block ?: return
@@ -197,7 +201,7 @@ internal fun quarterStep(minutes: Int, direction: Int) =
     val shown = move
     val deadline = remember(e, model.state) { model.deadlineOf(e) }
     PlanSheet(close) {
-        Text("Move or change length", style = type.headlineMedium)
+        Text(MOVE, style = type.headlineMedium)
         Text(model.item(e.taskId)?.title.orEmpty(), style = type.bodyLarge, color = colors.secondary)
         Panel {
             Stepper("Day", start.format(DateTimeFormatter.ofPattern("EEE d MMM")), "Previous day", "Next day") { start = start.plusDays(it.toLong()) }
@@ -210,6 +214,7 @@ internal fun quarterStep(minutes: Int, direction: Int) =
                 Stepper("Length", duration(minutes), "15 minutes shorter", "15 minutes longer", minutes > 15) { minutes = quarterStep(minutes, it).coerceAtLeast(15) }
             }
         }
+        TextButton({ close(); model.sheet(workSheet(e)) }) { Text(if (timed) "Set an exact time" else "Set a time") }
         shown?.let { MoveFacts(model, it, deadline) }
         if (deadline != null && shown?.endsLate == false) Text("The deadline stays ${model.shortDay(deadline)}.", style = type.bodySmall, color = colors.secondary)
         if (e.occurrenceId != null) Strip {

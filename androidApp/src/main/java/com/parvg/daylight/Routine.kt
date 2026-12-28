@@ -137,7 +137,8 @@ private fun Planner.plannedNote(e: PlanEvent) = when {
                 model.previewMove(model.moveOf(e, target.atTime(start.toLocalTime())))?.let {
                     EditBlock(e.taskId, it.block, e.occurrenceId, if (e.occurrenceId == null) "all" else "one") }
             }
-            if (model.sendAll(moves, "${moves.size} moved to $name")) {
+            if (moves.size < chosen.size) model.error = "Some of this work can’t be moved. Open its task to change it."
+            else if (model.sendAll(moves, "${moves.size} moved to $name")) {
                 val over = model.schedule(target).days.single().over
                 if (over > 0) model.toast("${moves.size} moved to $name · That day is over by ${duration(over)}", model.message?.change)
                 close()
