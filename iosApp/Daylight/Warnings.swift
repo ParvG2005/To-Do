@@ -27,7 +27,7 @@ struct Ways: Equatable { var move, shorten: Way? }
 
 extension Planner {
     func warningName(_ event: PlanEvent) -> String { event.locked ? "private work" : state.item(event.taskId)?.title ?? "Task" }
-    func span(_ event: PlanEvent) -> String {
+    func clockSpan(_ event: PlanEvent) -> String {
         guard let busy = event.busy else { return "Any time" }
         func at(_ millis: Int64) -> String { Dates.clock(Date(timeIntervalSince1970: Double(millis) / 1000), state.settings.timeFormat) }
         return at(busy.lowerBound) + "–" + at(busy.upperBound)
@@ -101,7 +101,7 @@ struct DayWarnings: View {
                 ForEach(shown.indices, id: \.self) { i in
                     let clash = shown[i]
                     if i > 0 { Divider() }
-                    row("square.on.square", "Overlaps " + model.warningName(clash.other), "\(model.warningName(clash.mine)) · \(model.span(clash.mine))") {
+                    row("square.on.square", "Overlaps " + model.warningName(clash.other), "\(model.warningName(clash.mine)) · \(model.clockSpan(clash.mine))") {
                         model.modal = .overlap(clash, day.date)
                     }
                 }
@@ -190,7 +190,7 @@ struct WarningSheet: View {
                 .foregroundStyle(chosen ? Color.blueInk : Color.muted).frame(width: 44, height: 44).accessibilityHidden(!event.done).accessibilityLabel("Done")
             VStack(alignment: .leading, spacing: 2) {
                 Text(name.prefix(1).uppercased() + name.dropFirst()).foregroundStyle(Color.ink)
-                Text(model.span(event)).font(.type(.bodySm)).foregroundStyle(Color.muted)
+                Text(model.clockSpan(event)).font(.type(.bodySm)).foregroundStyle(Color.muted)
             }.multilineTextAlignment(.leading)
             Spacer(minLength: 8)
             LengthText(event.minutes.durationLabel).font(.type(.labelLg)).foregroundStyle(Color.muted)

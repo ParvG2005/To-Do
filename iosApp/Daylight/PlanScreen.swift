@@ -32,12 +32,16 @@ struct PlanScreen: View {
     var body: some View {
         let (first,last) = bounds
         let selection = period == .custom ? range : nil
-        let report = model.report(first,last,list:selection?.listId,tag:selection?.tag)
+        let report = model.planned(first,last,list:selection?.listId,tag:selection?.tag)
+        let counted = model.recorded(first,last,list:selection?.listId,tag:selection?.tag) != nil
         ScrollView {
             VStack(alignment:.leading,spacing:16) {
-                Picker("Plan period",selection:$period) {
-                    ForEach(PlanPeriod.allCases,id:\.self) { Text($0.rawValue).tag($0) }
-                }.pickerStyle(.segmented).frame(minHeight:42)
+                HStack(spacing:4) {
+                    Picker("Plan period",selection:$period) {
+                        ForEach(PlanPeriod.allCases,id:\.self) { Text($0.rawValue).tag($0) }
+                    }.pickerStyle(.segmented).frame(minHeight:42)
+                    Avatar()
+                }
                 if period == .custom { customHeader(report,first,last) }
                 else { heading(report,first,last) }
                 switch period {
@@ -54,7 +58,7 @@ struct PlanScreen: View {
                     HStack {
                         metric(period == .month ? "\(report.commitments)" : report.minutes.durationLabel,period == .month ? "Commitments" : "Planned")
                         metric("\(report.deadlines)","Deadlines")
-                        metric(period == .month ? "\(report.completed)" : report.recurringMinutes.durationLabel,period == .month ? "Done" : "Recurring",period == .month ? .moss : .plum)
+                        metric(period == .month ? counted ? "\(report.completed)" : "–" : report.recurringMinutes.durationLabel,period == .month ? "Done" : "Recurring",period == .month ? .moss : .plum)
                     }
                 }
             }.padding(.horizontal,20).padding(.vertical,12)
@@ -68,6 +72,10 @@ struct PlanScreen: View {
             }.padding().presentationDetents([.medium,.large])
         }
         .onAppear(perform:takeFocus)
+        // Month counts what was finished, and a day that is over keeps what it held. Other days need no history.
+        .task(id:"\(period) \(Dates.day(first)) \(Dates.day(last)) \(selection?.listId ?? "") \(selection?.tag ?? "") \(model.changes)") {
+            if period == .month || Dates.day(first) < Dates.day(model.now) { await model.readHistory(first,last,list:selection?.listId,tag:selection?.tag) }
+        }
         .onChange(of:period == .day ? current : nil as Date?,initial:true) { model.planDay = $1 }
         .onChange(of:model.planFocus) { takeFocus() }
         .onChange(of:model.state.ranges.map(\.id)) {
@@ -80,6 +88,10 @@ struct PlanScreen: View {
         model.planFocus = nil
         if let p = focus.period { period = p }
         if let d = focus.date { date = cal.isDate(d,inSameDayAs:model.now) ? nil : d }
+    }
+    /// Opens My progress with these dates and filters. Plan keeps its own for the way back.
+    private var progressLink: some View {
+        Button("My progress") { model.path.append(.progress(model.progressRequest(period,current,range ?? .next(7)))) }
     }
     func metric(_ number:String,_ title:String,_ tint:Color = .ink) -> some View {
         VStack(alignment:.leading,spacing:6) {
@@ -101,6 +113,7 @@ struct PlanScreen: View {
             arrow(1)
             Menu {
                 Button("Today") { date = model.now; period = .day }
+                progressLink
                 HistoryButtons()
             } label: { Image(systemName:"ellipsis").frame(width:36,height:44) }.accessibilityLabel("More")
         }.foregroundStyle(Color.ink)
@@ -128,6 +141,7 @@ struct PlanScreen: View {
                 if let id = range?.id, !id.isEmpty {
                     Button("Delete range",role:.destructive) { if model.send("deleteRange",["id":id],toast:"Range deleted") { range = nil } }
                 }
+                progressLink
                 HistoryButtons()
             } label: { Image(systemName:"ellipsis").frame(width:40,height:44) }.accessibilityLabel("Saved ranges")
         }

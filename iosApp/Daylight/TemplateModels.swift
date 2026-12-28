@@ -188,7 +188,9 @@ extension Planner {
     var publicTemplatePages: [Page] {
         let stay = path.allSatisfy { page in
             switch page {
-            case .templates, .settings: true
+            case .templates, .settings, .profile, .goals, .goal, .progress: true
+            // What it lists may be what a Private list or tag held.
+            case let .progressTasks(what, ask): ask.tag == nil && state.isPublicList(ask.listId) && (!what.hasPrefix("list:") || what == "list:" || state.isPublicList(String(what.dropFirst(5))))
             case .template(let id): !templates.isPrivate(id)
             default: false
             }

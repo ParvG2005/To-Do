@@ -203,7 +203,7 @@ struct CalendarTests {
         let today = try plan(app), clash = try #require(Clash.all(today).first)
         #expect(Clash.all(today).count == 1 && today.overBy == 0)
         #expect(app.warningName(clash.mine) == "DSA practice" && app.warningName(clash.other) == "Call with Priya")
-        #expect(app.span(clash.mine) == "4:45 PM–5:45 PM")
+        #expect(app.clockSpan(clash.mine) == "4:45 PM–5:45 PM")
         let ways = app.ways(today, clash.mine, clash)
         #expect(ways.move?.title == "Move to 5:30 PM" && ways.shorten?.title == "Shorten to 15m")
         app.saveMove(clash.mine, try #require(ways.move).move, scope: "all")

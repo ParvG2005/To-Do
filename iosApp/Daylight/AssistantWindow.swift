@@ -108,10 +108,12 @@ struct AssistantOrb: View {
 
 // Today reports the actual layout of its empty-state actions, including any Dynamic Type growth.
 struct AssistantAvoidance: PreferenceKey {
-    static let defaultValue: Anchor<CGRect>? = nil
-    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
-        value = nextValue() ?? value
-    }
+    static let defaultValue = [Anchor<CGRect>]()
+    static func reduce(value: inout [Anchor<CGRect>], nextValue: () -> [Anchor<CGRect>]) { value += nextValue() }
+}
+extension View {
+    /// The assistant's button moves away from this.
+    func keepsClearOfAssistant() -> some View { anchorPreference(key: AssistantAvoidance.self, value: .bounds) { [$0] } }
 }
 
 /// Room at the end of a scrolling page: the capture pill is not part of the scroll inset,
@@ -173,6 +175,7 @@ struct AssistantSurface: ViewModifier {
         let final = center(x: side, y: fy, in: size, avoiding: actions)
         return ((final.x - 40) / max(1, size.width - 80), (final.y - 40) / vertical)
     }
+    static func covered(by center: CGPoint, _ actions: [CGRect]) -> CGRect? { actions.first { $0.insetBy(dx: -40, dy: -56).contains(center) } }
     static func center(x: Double, y: Double, in size: CGSize, delta: CGSize = .zero,
                        avoiding actions: CGRect? = nil) -> CGPoint {
         let horizontal = max(0, size.width - 80)
@@ -193,11 +196,12 @@ struct AssistantSurface: ViewModifier {
             .allowsHitTesting(!open)
             .accessibilityHidden(open)
             .blur(radius: open && !reduceMotion ? 2 : 0)
-            .overlayPreferenceValue(AssistantAvoidance.self) { anchor in
+            .overlayPreferenceValue(AssistantAvoidance.self) { anchors in
                 if visible {
                     GeometryReader { geometry in
                         let area = CGSize(width: geometry.size.width, height: max(0, geometry.size.height - barHeight))
-                        let actions = anchor.map { geometry[$0] }
+                        // What the button would cover where it is now. The things to avoid are never close to each other.
+                        let actions = Self.covered(by: Self.center(x: x, y: y, in: area, delta: delta), anchors.map { geometry[$0] })
                         let docked = dock.flatMap { Self.isDocked(x: x, y: y) ? Self.dockedCenter(in: geometry.size, barHeight: barHeight, pill: $0) : nil }
                         let position = docked.map { CGPoint(x: $0.x + delta.width, y: $0.y + delta.height) }
                             ?? Self.center(x: x, y: y, in: area, delta: delta, avoiding: actions)

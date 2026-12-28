@@ -21,29 +21,24 @@ struct TodayScreen: View {
         ScrollViewReader { proxy in
         ScrollView {
             VStack(alignment:.leading,spacing:22) {
-                HStack(alignment:.top) {
-                    if sizeClass == .regular {
-                        VStack(alignment:.leading,spacing:6) {
-                            Text("Today").font(.head(34))
-                            Text(model.now.label("EEE d MMM")).font(.bodyText(15)).foregroundStyle(Color.muted)
-                        }
-                        Spacer()
-                        Button { model.capture() } label: { Text("⌘N  New task").chip() }
+                let wide = sizeClass == .regular
+                TitleBar(words:wide ? "Today" : model.now.label("d MMMM"),size:wide ? 34 : 32) {
+                    Text(model.greeting).sectionText()
+                    if wide {
+                        Text("Today").font(.head(34))
+                        Text(model.now.label("EEE d MMM")).font(.bodyText(15)).foregroundStyle(Color.muted)
                     } else {
-                        VStack(alignment:.leading,spacing:4) {
-                            Text(model.now.label("EEEE")).sectionText()
-                            Text(model.now.label("d MMMM"))
-                                .font(.head()).tracking(-0.6).fixedSize(horizontal:false,vertical:true)
-                            LengthText("\(report.minutes.durationLabel) planned · \(due) due").font(.bodyText(14)).foregroundStyle(Color.muted)
-                        }
-                        Spacer()
+                        Text(model.now.label("d MMMM")).font(.head()).tracking(-0.6).fixedSize(horizontal:false,vertical:true)
+                        LengthText("\(model.now.label("EEEE")) · \(report.minutes.durationLabel) planned · \(due) due").font(.bodyText(14)).foregroundStyle(Color.muted)
                     }
+                } actions: {
+                    if wide { Button { model.capture() } label: { Text("⌘N  New task").chip() }.padding(.trailing,8) }
                     Menu {
                         Button("Start from a template",systemImage:"doc.on.doc") { model.path.append(.templates) }
                         HistoryButtons()
                     } label: { Image(systemName:"ellipsis").frame(width:44,height:44) }.accessibilityLabel("More")
                     Button { model.path.append(.settings) } label: { Image(systemName:"gearshape").font(.title3).frame(width:44,height:44) }.accessibilityLabel("Settings")
-                }.foregroundStyle(Color.ink)
+                }
                 let behind = (late + missed).contains { !$0.locked }
                 if model.focus.current != nil || model.focus.next != nil || scrolls || behind {
                     VStack(alignment:.leading,spacing:8) {
@@ -81,7 +76,7 @@ struct TodayScreen: View {
                                 Label(model.state.tasks.isEmpty ? "Capture your first task" : "Capture a task",systemImage:"plus").fullButton()
                             }.accessibilityIdentifier("FirstCapture")
                             Button("Start from a template") { model.path.append(.templates) }.foregroundStyle(Color.blueInk).font(.bodyText(16,bold:true)).frame(minHeight:44)
-                        }.anchorPreference(key: AssistantAvoidance.self, value: .bounds) { $0 }
+                        }.anchorPreference(key: AssistantAvoidance.self, value: .bounds) { [$0] }
                     }.padding(24).surface().frame(maxWidth:400).frame(maxWidth:.infinity).padding(.top,48)
                 }
                 OrbClearance()
@@ -289,12 +284,12 @@ struct InboxScreen: View {
         VStack(spacing:0) {
             if model.selecting { SelectionHeader(items:items).padding(.horizontal,20) }
             else {
-                HStack {
-                    if items.isEmpty { Text("Inbox · 0").sectionLabel() }
-                    else { VStack(alignment:.leading) { Text("Inbox").font(.head()); Text("\(items.count) unfiled").foregroundStyle(Color.muted) } }
-                    Spacer()
+                TitleBar(words:"Inbox") {
+                    if items.isEmpty { Text("Inbox · 0").sectionLabel().frame(minHeight:44) }
+                    else { Text("Inbox").font(.head()); Text("\(items.count) unfiled").foregroundStyle(Color.muted) }
+                } actions: {
                     Button { model.path.append(.search) } label: { Image(systemName:"magnifyingglass").frame(width:44,height:44) }.accessibilityLabel("Search")
-                    if !items.isEmpty { Button("Select") { model.selecting = true } }
+                    if !items.isEmpty { Button { model.selecting = true } label: { Text("Select").foregroundStyle(Color.blueInk).frame(minHeight:44).contentShape(Rectangle()) } }
                     Menu { HistoryButtons() } label: { Image(systemName:"ellipsis").frame(width:44,height:44) }.accessibilityLabel("More")
                 }.padding(.horizontal,20).padding(.vertical,12)
             }

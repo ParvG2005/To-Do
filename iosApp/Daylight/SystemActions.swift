@@ -63,6 +63,7 @@ struct SearchRecord: Equatable, Sendable {
     func application(_ application:UIApplication, configurationForConnecting session:UISceneSession,
                      options:UIScene.ConnectionOptions) -> UISceneConfiguration {
         if let shortcut = options.shortcutItem { ShortcutEvents.accept(shortcut) }
+        Arrival.read(options)
         let scene = UISceneConfiguration(name:nil,sessionRole:session.role)
         scene.delegateClass = ShortcutEvents.self
         return scene
@@ -107,6 +108,7 @@ extension Planner {
             guard let tracker = state.tracking.item(value), tracker.active, !tracker.isPrivate else { return }
         default: return
         }
+        visit()
         let sheet: Modal? = action == "capture" ? .capture(nil,nil,false) :
             action == "log" ? state.tracking.item(value).map { .trackLog(LogContext(tracker:$0)) } : nil
         leaveDraft(for:sheet) { [self] in
@@ -195,7 +197,7 @@ struct KeyboardActions: View {
                     .keyboardShortcut(KeyEquivalent(Character(String(index+1))))
             }
         }
-        .disabled(model.modal != nil || !model.toConfirm.isEmpty || model.finishing != nil || model.askingUndo || model.blockedAction != nil)
+        .disabled(model.modal != nil || model.welcoming || !model.toConfirm.isEmpty || model.finishing != nil || model.askingUndo || model.blockedAction != nil)
         .accessibilityHidden(true).opacity(0).frame(width:0,height:0).clipped().allowsHitTesting(false)
     }
 }

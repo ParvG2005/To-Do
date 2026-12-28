@@ -30,7 +30,7 @@ struct TodayEntry: TimelineEntry, Sendable {
             TodayItem(taskID: "sample-1", title: "Standup", time: "9 AM", occurrenceID: nil, minutes: 15),
             TodayItem(taskID: "sample-2", title: "Draft roadmap", time: "11 AM", occurrenceID: nil, minutes: 60),
             TodayItem(taskID: "sample-3", title: "Call dentist", time: "3:30 PM", occurrenceID: nil, minutes: 0)
-        ], completed: 6, total: 10, privateCount: 0))
+        ], completed: 6, total: 10, remaining: 4, privateCount: 0))
     }
 }
 

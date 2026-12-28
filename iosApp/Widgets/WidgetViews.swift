@@ -76,13 +76,16 @@ struct TodayWidgetView: View {
                 Text("left").font(.widgetText(15))
             }
             Spacer(minLength: 0)
-            GeometryReader { g in
-                Capsule().fill(colors.tray)
-                    .overlay(alignment: .leading) {
-                        Capsule().fill(colors.blue).frame(width: g.size.width * entry.day.fraction).widgetAccentable()
-                    }
-            }.frame(height: 6).accessibilityHidden(true)
-            Text("\(entry.day.completed) of \(entry.day.total) done").font(.widgetText(12, bold: true))
+            // Nothing planned has no share that is done.
+            if entry.day.total > 0 {
+                GeometryReader { g in
+                    Capsule().fill(colors.tray)
+                        .overlay(alignment: .leading) {
+                            Capsule().fill(colors.blue).frame(width: g.size.width * entry.day.fraction).widgetAccentable()
+                        }
+                }.frame(height: 6).accessibilityHidden(true)
+                Text("\(entry.day.completed) of \(entry.day.total) done").font(.widgetText(12, bold: true))
+            }
         }
         .foregroundStyle(colors.muted).minimumScaleFactor(0.7).lineLimit(1)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)

@@ -14,7 +14,16 @@ import SwiftUI
         let name = testing ? (UserDefaults.standard.string(forKey:"ui-store") ?? "ui-\(UUID())") + ".sqlite" : "Daylight.sqlite"
         // Each test starts like a first launch, unless it opens a library it made before.
         if testing && !files.fileExists(atPath:folder.appending(path:name).path) { Creation.resetLayout(); Routine.reset() }
+        #if DEBUG
+        if testing && ProcessInfo.processInfo.arguments.contains("-ui-sample") && !files.fileExists(atPath:folder.appending(path:name).path) {
+            SampleLibrary.build(folder.appending(path:name).path)
+        }
+        // What an earlier run of a test saved can have happened days ago.
+        if testing { LibraryAge.move(folder.appending(path:name).path,days:UserDefaults.standard.integer(forKey:"ui-age")) }
+        #endif
         let planner = Planner(path:folder.appending(path:name).path)
+        // The question for a name is only in the way of tests that are not about it.
+        planner.asksName = !testing || ProcessInfo.processInfo.arguments.contains("-ui-welcome")
         _model = State(initialValue:planner)
         planner.reminders.connect(planner)
         planner.publishesSystemData = name == "Daylight.sqlite" && ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
@@ -80,6 +89,11 @@ struct RootScreen: View {
                     case .template(let id): TemplateScreen(id:id)
                     case .search: SearchScreen()
                     case .tags: TagsScreen()
+                    case .profile: ProfileScreen()
+                    case .goals: GoalsScreen()
+                    case .goal(let id): GoalScreen(id:id)
+                    case .progress(let ask): ProgressScreen(ask)
+                    case let .progressTasks(what,ask): ProgressTasksScreen(what:what,asked:ask)
                     }
                 }.background(Color.paper.ignoresSafeArea()).toolbar(.hidden,for:.navigationBar)
             }
@@ -120,13 +134,15 @@ struct RootScreen: View {
                 case .trackLog(let config): TrackLog(context:config)
                 case .pickTemplate(let lists): TemplateSourcePicker(lists:lists)
                 case .editTemplate(let id): TemplateEditor(id:id)
+                case .editProfile: ProfileEditor()
+                case .editGoal(let id): GoalEditor(id:id)
                 default: ActionSheetContent(modal:modal)
                 }
             }.font(.bodyText()).foregroundStyle(Color.ink).tint(.blueInk)
                 .presentationBackground(Color.paper).presentationDragIndicator(.visible)
                 .privacyShield(phase).errorAlert(model,active:true)
         }
-        .sheet(isPresented: Binding(get: { model.modal == nil && model.reminders.explain }, set: { value in
+        .sheet(isPresented: Binding(get: { model.modal == nil && !model.welcoming && model.reminders.explain }, set: { value in
             if !value && model.reminders.explain { model.reminders.permissionChoice(false) }
         })) { NotificationPrimer().privacyShield(phase) }
         .errorAlert(model,active:model.modal == nil)
@@ -147,9 +163,11 @@ struct RootScreen: View {
         .onChange(of:model.lock.isUnlocked) { model.syncPrivacy() }
         .onChange(of:phase,initial:true) {
             model.lock.sceneChanged(phase,delaySeconds:model.state.settings.lockDelay)
-            if phase == .active { model.reload(); model.reminders.requestRefresh(); model.updateSurfaces(); model.pendingRoutes() }
+            if phase == .active { model.reload(); model.reminders.requestRefresh(); model.updateSurfaces(); model.pendingRoutes(); model.opened() }
+            if phase == .background { model.left() }
         }
         .modifier(SystemActions())
+        .welcomes()
         .privacyShield(phase)
         .onReceive(NotificationCenter.default.publisher(for:.daylightShake)) { _ in
             model.shake()
@@ -402,7 +420,8 @@ struct BottomBar: View {
     }
     var showTabs: Bool {
         switch model.path.last {
-        case .notifications, .healthAccess, .backup, .settings, .pro, .trash, .archive, .item, .capacity, .memory, .template: false
+        case .notifications, .healthAccess, .backup, .settings, .pro, .trash, .archive, .item, .capacity, .memory, .template,
+             .profile, .goals, .goal, .progress, .progressTasks: false
         default: true
         }
     }

@@ -157,6 +157,8 @@ enum Page: Hashable {
     case notifications, healthAccess, backup, pro
     case template(String)
     case folder(String), item(String), settings, trash, search, templates, archive, memory, capacity, tags
+    case profile, goals, goal(String)
+    case progress(ProgressRequest), progressTasks(String, ProgressRequest)
     /// Has a text field on the page itself, so what is below it must stay above the keyboard.
     var takesTyping: Bool {
         switch self {
@@ -172,6 +174,7 @@ enum Modal: Identifiable {
     case postpone(PlanEvent), memory(Suggestion), catchUp
     case shift(PlanEvent), overlap(Clash,String), over(String), priorities, evening
     case pickTemplate(lists: Bool), editTemplate(String), edit(Item)
+    case editProfile, editGoal(String?)
     var id: String { String(describing: self) }
 }
 enum SectionTab: String, CaseIterable { case today = "Today", inbox = "Inbox", lists = "Lists", plan = "Plan", track = "Track" }
@@ -208,8 +211,8 @@ struct PlanFocus: Equatable {
     var path = [Page]()
     var planFocus: PlanFocus?
     /// Back label for screens opened from more than one place (Archived, Recently Deleted, Templates):
-    /// the screen underneath, Settings when it sits on the stack, otherwise the current tab.
-    var backTitle: String { path.dropLast().last == .settings ? "Settings" : tab.rawValue }
+    /// the screen underneath, or else the current tab.
+    var backTitle: String { path.dropLast().last?.title ?? tab.rawValue }
 
     /// Opens the screen an assistant reply names. The shared store has already checked that a list,
     /// task or tracker exists, is public and was shown to the model; one gone since then is skipped.
@@ -281,6 +284,15 @@ struct PlanFocus: Equatable {
     var lock = PrivateLock()
     var speech = CaptureSpeech()
     let health = TrackHealth()
+    /// The name and what was asked about it, and whether the question is open.
+    var person = Person()
+    var welcoming = false
+    /// Off in tests that are not about the question.
+    @ObservationIgnored var asksName = true
+    /// Something from outside was opened: a reminder, a link, a widget or a share. The question waits for an ordinary open.
+    @ObservationIgnored var visited = false
+    /// Answers about the whole library: goals and My progress.
+    let book = ProgressBook()
     private var waitingOn = [String]()
     private var toastTask: _Concurrency.Task<Void, Never>?
     struct Result: Decodable {
@@ -317,6 +329,7 @@ struct PlanFocus: Equatable {
         do { state = try JSONDecoder().decode(LibraryState.self, from: Data(store.snapshot().utf8)) }
         catch { self.error = "Unable to read your lists. " + error.localizedDescription }
         readFocus()
+        readPerson()
     }
     private func readFocus() {
         focus = (try? JSONDecoder().decode(TodayFocus.self, from: Data(store.focus().utf8))) ?? TodayFocus()

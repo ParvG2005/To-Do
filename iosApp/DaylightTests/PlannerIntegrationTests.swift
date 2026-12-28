@@ -430,7 +430,8 @@ struct FirstSetTests {
 
     @Test func missedWorkIsListedOnceOnTodayAndStaysUnscheduledInPlan() throws {
         let app = try planner()
-        let missed = try add(app,"Fix login page bug",["block":WorkBlock.new(app.now.daysLater(-1)).payload])
+        // At noon: late in the evening an hour of work would run on into today.
+        let missed = try add(app,"Fix login page bug",["block":WorkBlock.new(app.now.daysLater(-1).at(minute:720)).payload])
         let loose = try add(app,"Buy notebooks")
         #expect(app.focus.missed.map(\.taskId) == [missed])
         let today = app.report(app.now,app.now)
