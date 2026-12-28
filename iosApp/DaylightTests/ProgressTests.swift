@@ -1,4 +1,5 @@
 import Foundation
+import SQLite3
 import Testing
 @testable import Daylight
 
@@ -219,22 +220,34 @@ import Testing
         #expect(now.days[4].minutes == 60 && now.days[4].capacity == 480 && now.minutes == 360)
     }
 
-    /// Work that was finished at 11:30 PM stays on that evening after a flight east.
+    /// Work that was finished before a flight stays on the day it was there.
     @Test func aTaskFinishedInAnotherZoneKeepsItsDay() async throws {
-        let home = NSTimeZone.default
-        defer { NSTimeZone.default = home }
-        // West of here by enough that it is still the day before there, whatever time it is.
-        let seconds = Int(Date.now.timeIntervalSince1970) % 86_400
-        let west = try #require(TimeZone(secondsFromGMT: (23 * 3600 + 1800 - seconds - 86_400) % 86_400 / 900 * 900 % 43_200))
-        NSTimeZone.default = west
-        let there = Dates.day(.now)
         let library = try TestLibrary()
-        let id = try library.task("Essay")
-        try library.done(id)
-        NSTimeZone.default = try #require(TimeZone(secondsFromGMT: 14 * 3600))
+        try library.done(try library.task("Essay"))
+        // These two are 25 hours apart, so in one of them it is always another day than here.
+        let there = try #require(["Pacific/Kiritimati", "Pacific/Pago_Pago"].first { day(.now, in: $0) != library.day(0) })
+        // The shared core follows the zone of the phone, which a test can't change. So the finished work moves instead.
+        var db: OpaquePointer?
+        defer { sqlite3_close(db) }
+        try #require(sqlite3_open(library.path, &db) == SQLITE_OK)
+        var moved: Int32 = 0
+        for (table, column) in [("entity", "payload"), ("operation", "changes")] {
+            for key in ["zone", "completedZone"] {
+                let here = "\"\(key)\":\"\(TimeZone.current.identifier)\""
+                try #require(sqlite3_exec(db, "UPDATE \(table) SET \(column) = replace(\(column), '\(here)', '\"\(key)\":\"\(there)\"') WHERE instr(\(column), '\(here)')", nil, nil, nil) == SQLITE_OK)
+                moved += sqlite3_changes(db)
+            }
+        }
+        try #require(moved > 0)
         library.reopen()
-        let r = try await report(library.app, ProgressRequest(period: "custom", start: Dates.day(Date.now.daysLater(-3)), end: Dates.day(.now)))
-        #expect(r.current.days.filter { !$0.finished.isEmpty }.map(\.date) == [there])
+        let r = try await report(library.app, ProgressRequest(period: "custom", start: library.day(-2), end: library.day(2)))
+        #expect(r.current.days.filter { !$0.finished.isEmpty }.map(\.date) == [day(.now, in: there)])
+    }
+    private func day(_ date: Date, in zone: String) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: zone)!
+        let d = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", d.year!, d.month!, d.day!)
     }
 
     /// The widget used to add what is overdue to today's total.
