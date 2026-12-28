@@ -98,6 +98,7 @@ private fun State.excludePrivate(env: Environment) {
     )
     lists.keys.removeAll(privateLists)
     tasks.keys.removeAll(privateTasks)
+    tasks.replaceAllValues(::withoutPrivateSource)
     fun scrubTask(task: Task) = task.copy(
         parentId = task.parentId?.takeUnless(privateTasks::contains),
         blockedBy = task.blockedBy.filterNot(privateTasks::contains)

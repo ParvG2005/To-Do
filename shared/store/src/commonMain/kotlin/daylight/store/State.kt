@@ -69,13 +69,17 @@ internal class State(rows: Map<String, String>) {
             it.listId == null || lists[it.listId]?.let { l -> !l.archived && !l.isPrivate && l.deletedAt == null } == true
         }.sortedBy { it.name.lowercase() }
 
+    /** A public task can come from a Private template; the link says so only while unlocked. */
+    fun withoutPrivateSource(task: Task) =
+        if (templates[task.sourceTemplate]?.privateListId == null) task else task.copy(sourceTemplate = null)
+
     fun snapshot(env: Environment, unlocked: Boolean, canUndo: Boolean, canRedo: Boolean): Snapshot {
         val hidden = if (unlocked) emptySet() else lists.values.filter { it.isPrivate }.map { it.id }.toSet()
         val planning = planner(env)
         val today = env.today()
         val privateCount = if (hidden.isEmpty()) 0 else planning.plan(today, today, null, null, false).days.single().privateCount
         val visible = tasks.values.mapNotNull { task ->
-            if (task.listId !in hidden) planning.project(task) else {
+            if (task.listId !in hidden) planning.project(if (unlocked) task else withoutPrivateSource(task)) else {
                 if (task.trashRoot) Task(task.id, "Private task", listId = task.listId,
                     deletedAt = task.deletedAt, trashRoot = true) else null
             }

@@ -58,9 +58,9 @@ internal class CatchUpPlan(private val state: State, private val env: Environmen
         val due = if (deadline != null && overdue) due(deadline, block != null) else deadline
         if (block != null && due != null && block.ends(zone) > due.closes(zone)) late++
         val updated = blocks.map { if (block != null && it.id == block.id) block else it }
-        if (occ == null) state.tasks[t.id] = t.copy(blocks = updated).moveDeadline(due, at)
-        else state.exceptions[occ.id] = occ.copy(status = "postponed", blocks = updated, deadline = due,
-            start = occ.start.copy(date = block?.date ?: due!!.date).validStart(occ.start.zone?.let(TimeZone::of) ?: zone))
+        if (occ == null) state.tasks[t.id] = t.moveBlocks(updated, at).moveDeadline(due, at)
+        else state.exceptions[occ.id] = occ.moved(occ.start.copy(date = block?.date ?: due!!.date)
+            .validStart(occ.start.zone?.let(TimeZone::of) ?: zone), due, updated, at).withStatus("postponed", at)
         return true
     }
 

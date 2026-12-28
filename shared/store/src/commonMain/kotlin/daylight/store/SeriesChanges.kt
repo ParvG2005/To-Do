@@ -52,7 +52,7 @@ internal class SeriesChanges(private val state: State, private val env: Environm
                 // One paused or finished repeat must not stop the rest of a bulk change.
                 if (++resting == items.size) throw IllegalArgumentException(resting(parent))
             } else if (parent == null) {
-                tasks[id] = current.mark(command.done, now, blocked)
+                tasks[id] = current.mark(command.done, now, blocked, env.zone().id)
             } else {
                 affected.getOrPut(occurrence!!.id) { mutableListOf() }.add(id)
             }
@@ -65,10 +65,10 @@ internal class SeriesChanges(private val state: State, private val env: Environm
             val leaves = branches.branch(root.id).filter { branches.childrenOf(it.id).isEmpty() }
             val complete = leaves.all { it.id in doneIds }
             val status = if (complete) "done" else if (occ.original.date != occ.start.date) "postponed" else "open"
-            state.exceptions[key] = occ.copy(completedSteps = doneIds, status = status,
-                completedAt = if (complete) now else null, overrideBlocked = command.overrideBlocked)
+            state.exceptions[key] = occ.copy(completedSteps = doneIds, completedAt = if (complete) now else null,
+                completedZone = if (complete) env.zone().id else null, overrideBlocked = command.overrideBlocked).withStatus(status, now)
             if (complete != (occ.status == "done")) tasks[root.id] = root.copy(
-                history = root.history + Completion(now, complete, command.overrideBlocked))
+                history = root.history + Completion(now, complete, command.overrideBlocked, env.zone().id))
         }
     }
 
@@ -85,8 +85,7 @@ internal class SeriesChanges(private val state: State, private val env: Environm
         val due = c.deadline?.resolved(zone) ?: if (occ.blocks.isNotEmpty()) occ.deadline else occ.deadline?.let {
             it.copy(date = LocalDate.parse(it.date).shift(shift).toString()).validStart(zone)
         }
-        state.exceptions[occ.id] = occ.copy(status = c.status, start = start, deadline = due,
-            blocks = occ.blocks.map { it.shifted(shift, zone) })
+        state.exceptions[occ.id] = occ.moved(start, due, occ.blocks.map { it.shifted(shift, zone) }, now).withStatus(c.status, now)
     }
 
     /** Completes [roots] and ends every series inside them, so nothing in a finished project comes back. */
@@ -110,7 +109,7 @@ internal class SeriesChanges(private val state: State, private val env: Environm
         for (occ in open.distinctBy { it.id }.filter { it.active }) {
             val late = occ.deadline?.isOverdue(env.now(), env.zone()) == true
             if (late || occ.start.localDate(env.zone()) >= today || occ.deadline?.let { it.localDate(env.zone()) >= today } == true)
-                state.exceptions[occ.id] = occ.copy(status = "skipped")
+                state.exceptions[occ.id] = occ.withStatus("skipped", now)
         }
     }
 
@@ -196,7 +195,9 @@ internal class SeriesChanges(private val state: State, private val env: Environm
             }
         }
         newRule?.validate()
-        tasks[t.id] = base.copy(repeatRule = newRule, versions = if (c.scope == "all") emptyList() else base.versions)
+        val replaced = c.scope == "all" && old != null && old != newRule
+        tasks[t.id] = base.copy(repeatRule = newRule, versions = if (c.scope == "all") emptyList() else base.versions,
+            earlierRules = if (replaced) (t.earlierRules + EarlierRule(now, old!!, t.blocks, t.deadline, t.versions)).trimmed() else t.earlierRules)
         val today = env.today().toString()
         state.exceptions.entries.removeAll { (_, occ) ->
             // Finished history stays: done, and what was skipped or deleted before today.
@@ -232,7 +233,7 @@ internal class SeriesChanges(private val state: State, private val env: Environm
                 } else normalized
             }
         }
-        if (scope == "one" && occurrence != null) state.exceptions[occurrence.id] = occurrence.copy(blocks = updated)
-        else tasks[t.id] = edited.copy(blocks = updated)
+        if (scope == "one" && occurrence != null) state.exceptions[occurrence.id] = occurrence.moved(blocks = updated, at = now)
+        else tasks[t.id] = edited.moveBlocks(updated, now)
     }
 }

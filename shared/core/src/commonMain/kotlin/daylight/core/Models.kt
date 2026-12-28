@@ -1,6 +1,9 @@
 package daylight.core
 
 import kotlinx.datetime.*
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.EncodeDefault.Mode.NEVER
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -29,8 +32,13 @@ data class Deadline(
     val deletedAt: Long? = null, val order: Int = 0
 )
 
-@Serializable data class Completion(val at: Long, val done: Boolean, val overrideBlocked: Boolean = false)
+/** [zone] is where the person was, so the day it counts for stays the same after they travel. */
+@OptIn(ExperimentalSerializationApi::class)
+@Serializable data class Completion(val at: Long, val done: Boolean, val overrideBlocked: Boolean = false,
+    @EncodeDefault(NEVER) val zone: String? = null)
 
+/** History fields are left out of the record while empty, so a library saved by an older build is not rewritten. */
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable data class Task(
     val id: String, val title: String, val notes: String = "", val links: List<String> = emptyList(),
     val tags: List<String> = emptyList(), val priority: String = "none", val listId: String? = null,
@@ -43,7 +51,13 @@ data class Deadline(
     val reopenedPrerequisite: Boolean = false, val warning: Boolean = false, val nextOccurrenceId: String? = null,
     val missed: Int = 0, val createdAt: Long = 0,
     val alerts: List<Alert> = emptyList(), val readyToStart: Boolean = false,
-    val deadlineMoves: List<DeadlineMove> = emptyList()
+    val deadlineMoves: List<DeadlineMove> = emptyList(),
+    /** Every change to where the work was planned. For a repeating task these are changes to the whole series. */
+    @EncodeDefault(NEVER) val blockMoves: List<BlockMove> = emptyList(),
+    /** What the series was each time "All" replaced it. */
+    @EncodeDefault(NEVER) val earlierRules: List<EarlierRule> = emptyList(),
+    /** The template this task was made from. */
+    @EncodeDefault(NEVER) val sourceTemplate: String? = null
 ) {
     /** Sets the deadline and, when a one-off task's existing deadline changes, logs the move. A first deadline
      *  is not a move, and repeating tasks keep their own per-occurrence history. The log keeps the first move
@@ -54,12 +68,29 @@ data class Deadline(
         if (to == deadline || deadline == null || repeatRule != null) copy(deadline = to)
         else copy(deadline = to, deadlineMoves = (deadlineMoves + DeadlineMove(at, deadline, to)).trimmed())
 
-    // Keep the first move, which holds the original goal, and the latest 19.
-    private fun List<DeadlineMove>.trimmed() = if (size <= 20) this else listOf(first()) + takeLast(19)
+    /** Replaces the work blocks and logs each one that was added, moved, resized or removed. */
+    fun moveBlocks(to: List<WorkBlock>, at: Long): Task = copy(blocks = to, blockMoves = blockMoves.logged(blocks, to, at))
 
-    fun mark(value: Boolean, at: Long, overrideBlocked: Boolean = false) = if (value == done) this
-        else copy(done = value, history = history + Completion(at, value, overrideBlocked))
+    fun mark(value: Boolean, at: Long, overrideBlocked: Boolean = false, zone: String? = null) = if (value == done) this
+        else copy(done = value, history = history + Completion(at, value, overrideBlocked, zone))
 }
+
+// Keep the first change, which holds the original plan, and the latest 19.
+fun <T> List<T>.trimmed() = if (size <= 20) this else listOf(first()) + takeLast(19)
+
+/** One change to a work block: when it happened, and the block before and after (null = added or removed). */
+@Serializable data class BlockMove(val at: Long, val from: WorkBlock?, val to: WorkBlock?)
+
+internal fun List<BlockMove>.logged(from: List<WorkBlock>, to: List<WorkBlock>, at: Long): List<BlockMove> {
+    val old = from.associateBy { it.id }
+    val new = to.associateBy { it.id }
+    return (this + (old.keys + new.keys).filter { old[it] != new[it] }.map { BlockMove(at, old[it], new[it]) }).trimmed()
+}
+
+/** A series as it was before [at]: the dates it produced can still be worked out from this. */
+@Serializable data class EarlierRule(
+    val at: Long, val rule: RepeatRule, val blocks: List<WorkBlock>, val deadline: Deadline?, val versions: List<RuleVersion>
+)
 
 /** One change to a one-off task's deadline: when it happened, and the deadline before and after (null = cleared). */
 @Serializable data class DeadlineMove(val at: Long, val from: Deadline?, val to: Deadline?) {
@@ -86,11 +117,24 @@ data class Deadline(
     val lastUsedAt: Long? = null, val sections: List<String> = emptyList()
 )
 
+/** Planned minutes per weekday before and after a change that took effect on [since]; null is a day without a value. */
+@Serializable data class CapacityChange(val since: String, val from: List<Int?>, val to: List<Int?>)
+
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable data class Preferences(
     val appearance: String = "system", val firstWeekday: Int = 0, val timeFormat: String = "system", val lockDelay: Int = 0,
     val capacity: List<Int> = listOf(120,360,360,360,360,360,120), val pauseLearning: Boolean = false,
-    val alertDefaults: AlertDefaults = AlertDefaults()
-)
+    val alertDefaults: AlertDefaults = AlertDefaults(),
+    @EncodeDefault(NEVER) val capacityChanges: List<CapacityChange> = emptyList()
+) {
+    /** Changes the planned minutes from [today] on. Several changes on one day count as one. */
+    fun withCapacity(value: List<Int>, today: String): Preferences {
+        if (value == capacity) return this
+        val from = capacityChanges.lastOrNull()?.takeIf { it.since == today }?.from ?: capacity
+        val earlier = capacityChanges.filter { it.since != today }
+        return copy(capacity = value, capacityChanges = if (from == value) earlier else earlier + CapacityChange(today, from, value))
+    }
+}
 
 @Serializable data class Preset(
     val id: String, val name: String, val listId: String? = null, val tags: List<String> = emptyList(),

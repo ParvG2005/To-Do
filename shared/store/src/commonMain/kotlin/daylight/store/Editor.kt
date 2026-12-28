@@ -246,7 +246,8 @@ internal class Editor(private val state: State, private val env: Environment, pr
         val ids = branch.mapTo(mutableSetOf()) { it.id }
         val id = freshId()
         val anchor = root.deadline?.date ?: root.repeatRule?.startDate ?: env.today().toString()
-        val saved = branch.map { it.copy(history = emptyList(), done = false, completed = 0, deadlineMoves = emptyList()) }
+        val saved = branch.map { it.copy(history = emptyList(), done = false, completed = 0, deadlineMoves = emptyList(),
+            blockMoves = emptyList(), earlierRules = emptyList(), sourceTemplate = null) }
         state.templates[id] = Template(id, c.name?.trim() ?: root.title, saved,
             edges.values.filter { it.from in ids && it.to in ids }, anchor, root.listId?.takeIf { lists[it]?.isPrivate == true })
         return id
@@ -313,7 +314,7 @@ internal class Editor(private val state: State, private val env: Environment, pr
         // Tree snapshots task values, so roll up progress only after anchors have updated the parent.
         val tree = Tree(tasks)
         val planner by lazy { state.planner(env) }
-        tree.recompute(tasks, now) { planner.ended(it) }
+        tree.recompute(tasks, now, env.zone().id) { planner.ended(it) }
         for (item in tasks.values.filter { it.deletedAt == null && it.parentId != null &&
             (it.deadline != null || it.repeatRule != null || it.blocks.isNotEmpty()) }) {
             require(tree.ancestors(item.id).none { tasks[it]?.repeatRule != null }) {
@@ -345,7 +346,7 @@ internal class Editor(private val state: State, private val env: Environment, pr
             is CompleteTasks -> series.complete(c, roots(c.ids, Tree(tasks)))
             is ScheduleBlocks -> c.ids.map(::task).forEach {
                 val block = series.block(it, c.block.copy(id = freshId()))
-                tasks[it.id] = it.copy(blocks = it.blocks + block)
+                tasks[it.id] = it.moveBlocks(it.blocks + block, now)
             }
             is EditBlock -> series.block(task(c.id), c.block.id, c.block, c.occurrenceId, c.scope)
             is DeleteBlock -> series.block(task(c.id), c.blockId, null, c.occurrenceId, c.scope)
@@ -419,9 +420,9 @@ internal class Editor(private val state: State, private val env: Environment, pr
                 require(edges.remove(c.from + "/" + c.to) != null) { "Unknown dependency" }
             }
             is Settings -> state.preferences = state.preferences.let {
-                Preferences(c.appearance ?: it.appearance, c.firstWeekday ?: it.firstWeekday,
-                    c.timeFormat ?: it.timeFormat, c.lockDelay ?: it.lockDelay,
-                    c.capacity ?: it.capacity, c.pauseLearning ?: it.pauseLearning, it.alertDefaults)
+                it.copy(appearance = c.appearance ?: it.appearance, firstWeekday = c.firstWeekday ?: it.firstWeekday,
+                    timeFormat = c.timeFormat ?: it.timeFormat, lockDelay = c.lockDelay ?: it.lockDelay,
+                    pauseLearning = c.pauseLearning ?: it.pauseLearning).withCapacity(c.capacity ?: it.capacity, env.today().toString())
             }
             is SaveAlert -> state.setAlert(task(c.id), c.alert)
             is DeleteAlert -> state.deleteAlert(task(c.id), c.alertId)

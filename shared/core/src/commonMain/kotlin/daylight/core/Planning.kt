@@ -1,6 +1,9 @@
 package daylight.core
 
 import kotlinx.datetime.*
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.EncodeDefault.Mode.NEVER
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 
 @Serializable data class WorkBlock(
@@ -46,14 +49,36 @@ import kotlinx.serialization.Serializable
 @Serializable data class RuleVersion(
     val rule: RepeatRule, val through: String, val blocks: List<WorkBlock>, val deadline: Deadline?
 )
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable data class Occurrence(
     val id: String, val taskId: String, val original: Deadline, val start: Deadline,
     val deadline: Deadline? = null, val blocks: List<WorkBlock> = emptyList(),
     val status: String = "open", val completedSteps: List<String> = emptyList(),
-    val completedAt: Long? = null, val overrideBlocked: Boolean = false
+    val completedAt: Long? = null, val overrideBlocked: Boolean = false,
+    /** Where the person was when they finished it. */
+    @EncodeDefault(NEVER) val completedZone: String? = null,
+    /** When it was skipped or canceled. */
+    @EncodeDefault(NEVER) val droppedAt: Long? = null,
+    @EncodeDefault(NEVER) val blockMoves: List<BlockMove> = emptyList(),
+    /** Changes to the date it stands on: how a repeat with neither a block nor a deadline was postponed. */
+    @EncodeDefault(NEVER) val startMoves: List<DeadlineMove> = emptyList(),
+    @EncodeDefault(NEVER) val deadlineMoves: List<DeadlineMove> = emptyList()
 ) {
     val active get() = status == "open" || status == "postponed"
     val visible get() = status != "canceled" && status != "skipped"
+
+    /** Moves this one date and logs what changed, the same way a one-off task does. */
+    fun moved(start: Deadline = this.start, deadline: Deadline? = this.deadline, blocks: List<WorkBlock> = this.blocks, at: Long) =
+        copy(start = start, deadline = deadline, blocks = blocks, blockMoves = blockMoves.logged(this.blocks, blocks, at),
+            startMoves = if (start == this.start) startMoves else (startMoves + DeadlineMove(at, this.start, start)).trimmed(),
+            deadlineMoves = if (deadline == this.deadline || this.deadline == null) deadlineMoves
+                else (deadlineMoves + DeadlineMove(at, this.deadline, deadline)).trimmed())
+
+    fun withStatus(status: String, at: Long) = copy(status = status, droppedAt = when (status) {
+        this.status -> droppedAt
+        "skipped", "canceled" -> at
+        else -> null
+    })
 }
 
 @Serializable data class SavedRange(

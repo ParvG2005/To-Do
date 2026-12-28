@@ -67,9 +67,23 @@ private fun checkTask(task: Task, zone: TimeZone) {
     require(task.deadlineMoves.size <= 20)
     task.deadlineMoves.forEach { validateDeadline(it.from, zone); validateDeadline(it.to, zone) }
     validateBlocks(task.blocks, zone)
+    checkMoves(task.blockMoves, zone)
     checkAlerts(task.alerts)
+    task.history.forEach { it.zone?.let(TimeZone::of) }
     task.repeatRule?.let { it.validate(); date(it.startDate) }
-    task.versions.forEach {
+    require(task.earlierRules.size <= 20)
+    checkVersions(task.versions + task.earlierRules.flatMap {
+        it.versions + RuleVersion(it.rule, it.rule.startDate, it.blocks, it.deadline)
+    }, zone)
+}
+
+private fun checkMoves(moves: List<BlockMove>, zone: TimeZone) {
+    require(moves.size <= 20)
+    moves.forEach { validateBlocks(listOfNotNull(it.from), zone); validateBlocks(listOfNotNull(it.to), zone) }
+}
+
+private fun checkVersions(versions: List<RuleVersion>, zone: TimeZone) {
+    versions.forEach {
         it.rule.validate()
         date(it.rule.startDate)
         date(it.through)
@@ -167,6 +181,12 @@ internal fun State.validateBackup(env: Environment) {
         validateDeadline(occ.start, zone)
         validateDeadline(occ.deadline, zone)
         validateBlocks(occ.blocks, zone)
+        checkMoves(occ.blockMoves, zone)
+        for (moves in listOf(occ.startMoves, occ.deadlineMoves)) {
+            require(moves.size <= 20)
+            moves.forEach { validateDeadline(it.from, zone); validateDeadline(it.to, zone) }
+        }
+        occ.completedZone?.let(TimeZone::of)
     }
     presets.values.forEach { validateSetup(it, zone) }
     memory.values.forEach { m ->
@@ -195,6 +215,7 @@ internal fun State.validateBackup(env: Environment) {
     excuses.values.forEach { require(date(it.start) <= date(it.end) && (it.trackerId == null || it.trackerId in trackers)) }
     with(preferences) {
         Settings(appearance, firstWeekday, timeFormat, lockDelay, capacity, pauseLearning).validate()
+        capacityChanges.forEach { date(it.since); require(it.from.size == 7 && it.to.size == 7) }
         with(alertDefaults) {
             SetAlertDefaults(timedMin,dateTime,blockMin,allDayTime,urgent,quiet,quietFrom,quietTo,banner,recurringMin).validated()
         }
