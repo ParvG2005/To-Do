@@ -89,12 +89,13 @@ import kotlinx.coroutines.withContext
 }
 
 // Chip labels match iOS (PlanningModels.swift RepeatRule.description, ReminderService.swift Alert.label).
-internal fun captureRule(rule:RepeatRule):String {
+internal fun Planner.captureRule(rule:RepeatRule):String {
     val unit=when(rule.frequency){"weekly"->"week";"monthly"->"month";"yearly"->"year";else->"day"}
     var text=if(rule.interval==1)"Every $unit" else "Every ${rule.interval} ${unit}s"
     val days=rule.weekdays.filter{it in 1..7}.map{DayOfWeek.of(if(it==1)7 else it-1).getDisplayName(java.time.format.TextStyle.SHORT,Locale.getDefault())}
     if(days.isNotEmpty())text+=" · "+days.joinToString(", ")
     rule.monthDay?.let{text+=" · day $it"}
+    if(rule.times.isNotEmpty())text+=" · "+rule.times.joinToString(", "){time(it)}
     return text
 }
 private fun interval(min:Int)=if(min%60==0)(if(min==60)"1 hour" else "${min/60} hours") else "$min min"

@@ -148,7 +148,7 @@ internal fun overdueExpanded(saved:Boolean?,count:Int)=saved ?: (count<=3)
         }
         if(day.over>0 || clashes(day).isNotEmpty())one { DayWarnings(model,day,Modifier.padding(top=10.dp).keepClearOfOrb(model)) }
         nowLine.index=count
-        if(clear) one { ClearDay(model,unscheduled.isEmpty()) } else one(TIMELINE) { Rail(model,date,timed,nowLine,drag,::drop) }
+        if(clear) one { ClearDay(model,unscheduled.isNotEmpty()) } else one(TIMELINE) { Rail(model,date,timed,nowLine,drag,::drop) }
         if(unscheduled.isNotEmpty()){
             item { Section("Unscheduled · "+unscheduled.size) }
             itemsIndexed(unscheduled,key={_,task->task.id}) { i,task->
@@ -255,7 +255,8 @@ private fun Planner.nextDetail(e:PlanEvent):String {
     }
 }
 
-@Composable private fun ClearDay(model:Planner,first:Boolean){
+@Composable private fun ClearDay(model:Planner,waiting:Boolean){
+    val first=model.state.tasks.isEmpty()
     val rail=Brush.verticalGradient(listOf(Color(0xff8295ff).copy(.28f),plum.copy(.18f)))
     val labelWidth=(44*LocalDensity.current.fontScale.coerceIn(1f,1.7f)).dp
     Box(Modifier.padding(top=16.dp,bottom=10.dp).fillMaxWidth(),contentAlignment=Alignment.Center){
@@ -274,8 +275,11 @@ private fun Planner.nextDetail(e:PlanEvent):String {
             Column(Modifier.fillMaxWidth().padding(horizontal=18.dp,vertical=24.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(12.dp)){
                 Icon(Icons.Rounded.WbTwilight,null,Modifier.background(colors.primaryContainer,CircleShape).padding(15.dp).size(32.dp),tint=colors.primary)
                 Text("A clear day",style=type.headlineMedium,textAlign=TextAlign.Center)
-                Text(if(first)"Capture anything. It stays on this device — no account, no sign-up." else
-                    "Choose something from Unscheduled to plan your day.",style=type.bodyLarge,color=colors.secondary,textAlign=TextAlign.Center)
+                Text(when {
+                    first->"Capture anything. It stays on this device — no account, no sign-up."
+                    waiting->"Choose something from Unscheduled to plan your day."
+                    else->"Nothing is planned for this day."
+                },style=type.bodyLarge,color=colors.secondary,textAlign=TextAlign.Center)
                 Primary(if(first)"Capture your first task" else "New task"){model.sheet("capture")}
                 TextButton({model.open("templates")}){Text("Start from template")}
             }

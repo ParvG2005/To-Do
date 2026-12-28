@@ -141,7 +141,10 @@ class DeadlineEditingTest : CoreScreenTest() {
         seen("Deadline changed from Fri 18 Dec to Sun 20 Dec")
         seen("Deadline removed, was Sun 20 Dec")
         seen("Deadline set to Tue 22 Dec")
-        ui.onAllNodesWithText("Deadline changed", substring = true).assertCountEquals(1)
+        // Read later, "tomorrow" would name another day.
+        save(ScheduleTasks(listOf(id), Deadline("2026-12-16", "17:00")))
+        seen("Deadline changed from Tue 22 Dec to Wed 16 Dec 5 PM")
+        ui.onAllNodesWithText("Deadline changed", substring = true).assertCountEquals(2)
     }
 
     @Test fun theHistorySaysWhichDatesOfARepeatChanged() {
