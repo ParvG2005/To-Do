@@ -92,6 +92,8 @@ class FocusNotificationTest {
         assertTrue(running!!.clock()); assertFalse(running!!.extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN))
         assertEquals(view.countFrom, running!!.`when`)
         assertTrue(alarms.scheduledAlarms.isEmpty())
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(48)); running!!.press("Pause")
+        assertEquals("Paused at 0:48", running!!.text())
     }
 
     @Test fun pauseResumeAndFinishWorkFromTheShade() {
@@ -184,6 +186,15 @@ class FocusNotificationTest {
         shadowOf(android.os.Looper.getMainLooper()).idle()
         assertNull(planner.session)
         assertEquals("Focused for 2m", planner.message!!.text); assertNotNull(planner.message!!.change)
+    }
+
+    @Test fun theOpenAppFollowsAnotherTimeZoneAtOnce() {
+        val planner = Planner(context, store)
+        begin(); planner.readFocus()
+        planner.clock = { java.time.Instant.ofEpochMilli(time).atZone(java.time.ZoneId.of("Pacific/Auckland")) }
+        runBlocking { DaylightAlerts.update(context, AlarmEvent.TIME_ZONE) }
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals("Pacific/Auckland", planner.now.zone.id)
     }
 
     @Test fun itsButtonOpensTheSession() {

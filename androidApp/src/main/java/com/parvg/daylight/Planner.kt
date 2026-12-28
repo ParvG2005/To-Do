@@ -135,7 +135,7 @@ class Planner @JvmOverloads constructor(val app:Application, val store:daylight.
             }
         }
         // The notification has buttons too, and the clock can change behind the app.
-        viewModelScope.launch { FocusNotification.changes.collect { finished->if(finished!=null)focusFinished(finished) else readFocus() } }
+        viewModelScope.launch { FocusNotification.changes.collect { finished->if(finished!=null)focusFinished(finished) else if(clock().zone!=now.zone)refresh() else readFocus() } }
     }
     fun open(route:String){ selection=emptySet(); destinations.trySend(route) }
     fun back(){ if(modal!=null)dismiss() else open("back") }

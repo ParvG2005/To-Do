@@ -13,6 +13,7 @@ import android.net.Uri
 import android.os.SystemClock
 import android.util.Log
 import com.parvg.daylight.R
+import com.parvg.daylight.clockText
 import com.parvg.daylight.duration
 import com.parvg.daylight.surfaces.SurfaceServices
 import com.parvg.daylight.surfaces.route
@@ -102,7 +103,7 @@ object FocusNotification {
         when {
             over -> builder.setContentText(listOfNotNull(view.title, "$measured measured").joinToString(" · ")).setWhen(view.endsAt ?: 0).setShowWhen(true)
             view.state == "paused" -> builder.setShowWhen(false)
-                .setContentText("Paused · " + if (left == null) "$measured measured" else duration(((left + 59_999) / 60_000).toInt()) + " left")
+                .setContentText(if (left == null) "Paused at ${clockText(view.elapsed)}" else "Paused · ${duration(((left + 59_999) / 60_000).toInt())} left")
             start != null -> builder.setContentText(if (left == null) "Stopwatch" else "Timer of ${duration((view.length!! / 60_000).toInt())}")
                 .setUsesChronometer(true).setChronometerCountDown(left != null).setWhen(start).setShowWhen(true)
         }
