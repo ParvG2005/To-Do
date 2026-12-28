@@ -1,0 +1,15 @@
+-- Device-only settings for the hosted assistant: chosen tier, cloud consent, install id and install token.
+-- Never part of a backup and never cleared by a restore; the token belongs to this install, not the library.
+CREATE TABLE assistant_setting (
+    key TEXT NOT NULL PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
+setting:
+SELECT value FROM assistant_setting WHERE key = ?;
+
+putSetting:
+INSERT OR REPLACE INTO assistant_setting(key, value) VALUES (?, ?);
+
+removeSetting:
+DELETE FROM assistant_setting WHERE key = ?;

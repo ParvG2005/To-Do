@@ -1,0 +1,9 @@
+-- v6 had nowhere for things kept outside the library, its undo history and its backups. Additive only.
+CREATE TABLE profile (
+    key TEXT NOT NULL PRIMARY KEY,
+    value TEXT NOT NULL
+);
+CREATE TABLE draft (
+    id INTEGER NOT NULL PRIMARY KEY CHECK (id = 0),
+    payload TEXT NOT NULL
+);

@@ -1,0 +1,5 @@
+-- For the name a later release asks for. Kept apart from the library so undo and restore never touch it.
+CREATE TABLE profile (
+    key TEXT NOT NULL PRIMARY KEY,
+    value TEXT NOT NULL
+);

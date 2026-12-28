@@ -1,0 +1,14 @@
+-- The one unfinished task from the creation sheet. Never part of undo or a backup, and never a Private one.
+CREATE TABLE draft (
+    id INTEGER NOT NULL PRIMARY KEY CHECK (id = 0),
+    payload TEXT NOT NULL
+);
+
+load:
+SELECT payload FROM draft;
+
+store:
+INSERT OR REPLACE INTO draft(id, payload) VALUES (0, ?);
+
+clear:
+DELETE FROM draft;
