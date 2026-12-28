@@ -354,11 +354,14 @@ struct TaskGroup: View {
     var query = ""
     var body: some View {
         let outline = nested && items.contains { model.hasSteps($0.id) }
-        VStack(spacing:0) {
+        // A list can hold thousands of tasks, so only the rows near the screen are drawn.
+        LazyVStack(spacing:0) {
             ForEach(items) { item in
-                if item.id != items.first?.id { Divider() }
-                if nested { Branch(item:item,depth:0,outline:outline) }
-                else { TaskLine(item:item,query:query) }
+                VStack(spacing:0) {
+                    if item.id != items.first?.id { Divider() }
+                    if nested { Branch(item:item,depth:0,outline:outline) }
+                    else { TaskLine(item:item,query:query) }
+                }
             }
         }.clipShape(RoundedRectangle(cornerRadius:12)).surface()
     }

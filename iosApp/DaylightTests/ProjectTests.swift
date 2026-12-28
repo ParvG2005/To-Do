@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 @testable import Daylight
 
@@ -24,6 +25,30 @@ import Testing
         #expect(app.parents(ids[4]).map(\.title) == ["Placement", "Round", "Topic", "Set"])
         let branch = try await read(ids[2], app)
         #expect(branch.path.map(\.title) == ["Placement", "Round"] && branch.rows.map(\.id) == [ids[3], ids[4]])
+    }
+
+    /// A project can have hundreds of steps. Its page and that of its task draw the ones that show, however many there are.
+    @Test func aLongProjectDrawsOnlyWhatShows() async throws {
+        let library = try TestLibrary(), app = library.app
+        func project(_ count: Int) async throws -> String {
+            let root = try library.task("Project \(count)")
+            for n in 0..<count { try library.task("Step \(n)", ["parentId": root]) }
+            #expect(try await read(root, app).rows.count == count)
+            return root
+        }
+        func seconds(_ page: some View) -> Double {
+            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 800))
+            window.rootViewController = UIHostingController(rootView: page.environment(app))
+            let clock = ContinuousClock()
+            let took = clock.measure { window.isHidden = false; window.layoutIfNeeded(); RunLoop.main.run(until: .now) }
+            window.isHidden = true
+            return Double(took.components.seconds) + Double(took.components.attoseconds) / 1e18
+        }
+        let few = try await project(20), many = try await project(300)
+        _ = (seconds(ProjectScreen(id: few)), seconds(DetailScreen(id: few)))
+        let steps = (seconds(ProjectScreen(id: few)), seconds(ProjectScreen(id: many))), task = (seconds(DetailScreen(id: few)), seconds(DetailScreen(id: many)))
+        #expect(steps.1 < max(steps.0, 0.05) * 3, "The project: 20 steps took \(steps.0) s and 300 took \(steps.1) s")
+        #expect(task.1 < max(task.0, 0.05) * 3, "The task: 20 steps took \(task.0) s and 300 took \(task.1) s")
     }
 
     @Test func foldedBranchesAndFinishedStepsAreKeptForTheNextVisit() async throws {

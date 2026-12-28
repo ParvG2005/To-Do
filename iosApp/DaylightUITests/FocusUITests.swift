@@ -175,11 +175,15 @@ final class FocusUITests: XCTestCase {
         let clock = app.staticTexts["FocusTime"], pause = app.buttons["Pause"]
         XCTAssertTrue(clock.waitForExistence(timeout: 8))
         let before = (clock.frame.midY, pause.frame)
+        XCTAssertEqual(app.buttons["Finish"].frame.midY, pause.frame.midY, accuracy: 1, "The buttons stand beside each other, so more steps show")
         app.scrollViews["FocusSteps"].swipeUp()
         XCTAssertEqual(clock.frame.midY, before.0, accuracy: 1)
         XCTAssertEqual(pause.frame, before.1)
         tap(app.buttons["Complete Step 11"])
         XCTAssertTrue(app.buttons["Reopen Step 11"].waitForExistence(timeout: 6))
+        // On a short screen the count goes with the list.
+        app.scrollViews["FocusSteps"].swipeDown()
+        app.scrollViews["FocusSteps"].swipeDown()
         seen("1 of 11", in: app)
         XCTAssertTrue(app.buttons["Pause"].exists, "Ticking a step leaves the session alone")
         XCTAssertTrue(app.buttons["Undo"].waitForExistence(timeout: 4))

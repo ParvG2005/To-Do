@@ -85,7 +85,6 @@ private struct SearchField: View {
     @Bindable var desk: SearchDesk
     let takesFocus: Bool
     @FocusState private var focused: Bool
-    @State private var asked = false
     var body: some View {
         HStack(spacing: 16) {
             HStack(spacing: 10) {
@@ -104,10 +103,10 @@ private struct SearchField: View {
             if takesFocus { Button("Cancel") { dismiss() }.frame(minHeight: 44) }
         }
         // The field must really own the keyboard when Search opens: the first keystrokes go to it.
-        .onAppear { if takesFocus, !asked, !model.selecting { focused = true } }
+        .onAppear { if takesFocus, !desk.tookFocus, !model.selecting { focused = true } }
         .task {
-            guard takesFocus, !asked else { return }
-            asked = true
+            guard takesFocus, !desk.tookFocus else { return }
+            desk.tookFocus = true
             // Only when the push transition dropped the request above: ask again once it has landed.
             try? await Task.sleep(for: .milliseconds(400))
             if !focused, desk.filter.isEmpty, !model.selecting, model.modal == nil, model.path.last == .search { focused = true }

@@ -21,6 +21,13 @@ final class ProjectsUITests: XCTestCase {
         for _ in 0..<20 { if element.isHittable { break }; RunLoop.current.run(until: Date().addingTimeInterval(0.1)) }
         element.tap()
     }
+    /// A tap that comes while a menu still grows only marks the line, and the menu stays open.
+    @MainActor
+    private func pick(_ name: String, _ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        let choice = app.collectionViews.buttons[name].firstMatch
+        tap(choice, file: file, line: line)
+        if !choice.waitForNonExistence(timeout: 3) { tap(choice, file: file, line: line) }
+    }
     @MainActor
     private func seen(_ part: String, in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         let found = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", part)).firstMatch
@@ -140,6 +147,7 @@ final class ProjectsUITests: XCTestCase {
         tap(app.buttons["Priority"].firstMatch)
         tap(app.buttons["High"].firstMatch)
         seen("tasks changed", in: app)
+        XCTAssertFalse(app.keyboards.firstMatch.waitForExistence(timeout: 2), "The keyboard comes back over the results")
         tap(app.buttons["Undo"])
         seen("Undone", in: app)
         tap(row("Aptitude set 4", in: app))
@@ -161,6 +169,9 @@ final class ProjectsUITests: XCTestCase {
         picture("smart-list", app)
         tap(app.buttons["Smart List menu"])
         tap(app.buttons["Change filter"])
+        // On a narrow screen the row of filters goes on beside the edge.
+        XCTAssertTrue(app.buttons["Tag"].waitForExistence(timeout: 8))
+        app.buttons["Tag"].swipeLeft()
         tap(app.buttons["Priority"])
         tap(app.buttons["Low"])
         tap(app.buttons["Save"])
@@ -197,7 +208,7 @@ final class ProjectsUITests: XCTestCase {
         var parent = "Round one"
         for title in ["Aptitude", "Number work", "Ratios", "Ten questions"] {
             row(parent, in: app).press(forDuration: 1.1)
-            tap(app.collectionViews.buttons["Add step"].firstMatch)
+            pick("Add step", app)
             step(title, in: parent, app)
             app.buttons["Stop adding steps"].tap()
             parent = title

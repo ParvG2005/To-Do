@@ -76,6 +76,8 @@ private actor SearchLane {
     private(set) var blank: Bool
     private(set) var answer: Answer?
     @ObservationIgnored private var asked = 0
+    /// The keyboard comes by itself once. The field is made anew after a selection, and would ask again.
+    @ObservationIgnored var tookFocus = false
     init(_ filter: SearchFilter = SearchFilter()) { self.filter = filter; blank = filter.isEmpty }
 
     /// An answer read with Private open is never shown once it is locked.

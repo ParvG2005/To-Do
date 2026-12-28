@@ -217,21 +217,21 @@ private struct FocusFoot: View {
     var body: some View {
         VStack(spacing: 8) {
             if !scrolls { FocusNotTold(session: session) }
-            // Beside each other while the words fit.
-            ViewThatFits(in: .horizontal) { HStack(spacing: 12) { buttons }; VStack(spacing: 8) { buttons } }
+            // Beside each other while the words fit, and a little closer on a narrow screen.
+            ViewThatFits(in: .horizontal) { HStack(spacing: 12) { buttons(20) }; HStack(spacing: 8) { buttons(14) }; VStack(spacing: 8) { buttons(20) } }
             Text(session.done ? "This is done. Finish to keep the time." : "Finishing keeps the task open.").font(.type(.bodySm)).foregroundStyle(Color.muted).multilineTextAlignment(.center)
             if scrolls { FocusNotTold(session: session) }
         }.frame(maxWidth: .infinity).padding(.vertical, 12)
     }
-    @ViewBuilder private var buttons: some View {
-        if session.isOver { quiet("Add time") { model.modal = .focusMore } }
-        else if session.length != nil { quiet("Add \(FocusSurface.more) min") { model.extendFocus(Int(FocusSurface.more)) } }
+    @ViewBuilder private func buttons(_ side: CGFloat) -> some View {
+        if session.isOver { quiet("Add time", side) { model.modal = .focusMore } }
+        else if session.length != nil { quiet("Add \(FocusSurface.more) min", side) { model.extendFocus(Int(FocusSurface.more)) } }
         if session.isRunning { main("Pause") { model.changeFocus { $0.pauseFocus() } } }
         else if !session.isOver { main("Resume") { model.changeFocus { $0.resumeFocus() } } }
-        if session.isOver { main("Finish", model.finishFocus) } else { quiet("Finish", model.finishFocus) }
+        if session.isOver { main("Finish", model.finishFocus) } else { quiet("Finish", side, model.finishFocus) }
     }
-    private func quiet(_ name: String, _ run: @escaping () -> Void) -> some View {
-        Button(action: run) { Text(name).font(.type(.titleMd)).lineLimit(1).foregroundStyle(Color.ink).padding(.horizontal, 20).frame(minHeight: 48).background(Color.tray, in: Capsule()).contentShape(Capsule()) }.buttonStyle(.plain)
+    private func quiet(_ name: String, _ side: CGFloat, _ run: @escaping () -> Void) -> some View {
+        Button(action: run) { Text(name).font(.type(.titleMd)).lineLimit(1).foregroundStyle(Color.ink).padding(.horizontal, side).frame(minHeight: 48).background(Color.tray, in: Capsule()).contentShape(Capsule()) }.buttonStyle(.plain)
     }
     private func main(_ name: String, _ run: @escaping () -> Void) -> some View {
         Button(action: run) { Text(name).font(.type(.titleMd)).lineLimit(1).foregroundStyle(.white).padding(.horizontal, 30).frame(minWidth: 120, minHeight: 48).background(Color.action, in: Capsule()).contentShape(Capsule()) }.buttonStyle(.plain)
