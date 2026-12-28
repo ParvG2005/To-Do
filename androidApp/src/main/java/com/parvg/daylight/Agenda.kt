@@ -77,7 +77,8 @@ internal fun overdueExpanded(saved:Boolean?,count:Int)=saved ?: (count<=3)
     val missed=focus?.missed.orEmpty()
     // While locked, only Private work blocks are drawn (untitled); locked deadlines count only in Month density (DESIGN).
     val timed=day.events.filter { it.start.time!=null && !(it.locked && it.kind=="deadline") }
-    val unscheduled=plan.unscheduled.mapNotNull(model::item)
+    // Missed work already lists these on Today; the Plan tab passes no focus and keeps every one.
+    val unscheduled=(plan.unscheduled-missed.map{it.taskId}.toSet()).mapNotNull(model::item)
     val clear=today && day.events.isEmpty() && plan.overdue.isEmpty() && missed.isEmpty()
     val scroll=rememberLazyListState()
     val scope=rememberCoroutineScope()

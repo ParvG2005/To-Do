@@ -319,6 +319,17 @@ class FirstSetTest {
         assertEquals("catchUp", model.modal)
     }
 
+    @Test fun aMissedTaskIsNotAlsoUnscheduledOnToday() {
+        val missed = save(CreateTask("Read paper", block = block("2026-12-14", "09:00")))
+        val loose = save(CreateTask("Buy milk"))
+        show("today")
+        seen("planned Yesterday 9 AM")
+        ui.onNodeWithTag("day-agenda").performScrollToNode(hasText("UNSCHEDULED", substring = true))
+        seen("UNSCHEDULED · 1")
+        // Only Today leaves it out: the shared plan, which the Plan tab shows, still counts both.
+        assertEquals(setOf(missed, loose), model.schedule(now.toLocalDate()).unscheduled.toSet())
+    }
+
     @Test fun catchUpMovesTheTickedWorkInOneChange() {
         save(CreateTask("Pay rent", deadline = Deadline("2026-12-14")))
         save(CreateTask("Read paper", block = block("2026-12-14", "09:00")))
