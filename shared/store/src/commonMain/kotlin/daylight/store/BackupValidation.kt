@@ -220,6 +220,11 @@ internal fun State.validateBackup(env: Environment) {
     with(preferences) {
         Settings(appearance, firstWeekday, timeFormat, lockDelay, capacity, pauseLearning).validate()
         workHours?.validate()
+        require(goals.distinctBy { it.id }.size == goals.size)
+        for (goal in goals) {
+            goal.validate()
+            require((goal.trackerId == null || goal.trackerId in trackers) && goal.versions.all { it.rule.listId == null || it.rule.listId in lists })
+        }
         require(noCapacity.all { it in 1..7 } && noCapacity.distinct() == noCapacity)
         capacityChanges.forEach { date(it.since); require(it.from.size == 7 && it.to.size == 7) }
         with(alertDefaults) {

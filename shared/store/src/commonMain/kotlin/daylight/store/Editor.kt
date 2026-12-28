@@ -17,6 +17,7 @@ internal class Editor(private val state: State, private val env: Environment, pr
     private val series = SeriesChanges(state, env)
     private val now = env.now().toEpochMilliseconds()
     private val tracking = TrackEditor(state, env, ::requireUnlocked)
+    private val goals = GoalEditor(state, env, ::requireUnlocked, { list(it, true) }, tracking)
     val purged = mutableSetOf<String>()
     var privateAccess = false
         private set
@@ -273,7 +274,7 @@ internal class Editor(private val state: State, private val env: Environment, pr
     }
 
     fun purge(id: String) {
-        if (tracking.trash(id, true)) { purged.add(id); return }
+        if (tracking.trash(id, true)) { purged.add(id); state.dropLostGoals(); return }
         val l = lists[id]
         val root = tasks[id]
         require(l?.deletedAt != null || root?.trashRoot == true) { "Item is not in trash" }
@@ -289,6 +290,7 @@ internal class Editor(private val state: State, private val env: Environment, pr
         state.exceptions.entries.removeAll { it.value.taskId in removed }
         state.ranges.entries.removeAll { it.value.listId == id }
         state.templates.entries.removeAll { it.value.privateListId == id }
+        if (l != null) state.dropLostGoals()
     }
 
     private fun saveTemplate(c: SaveTemplate): String {
@@ -358,6 +360,7 @@ internal class Editor(private val state: State, private val env: Environment, pr
             val tags = t.tags.mapNotNull { if (it.equals(old, true)) new else it }.clean()
             tasks[t.id] = t.copy(tags = tags)
         }
+        if (new != null) state.renameGoalTag(old, new)
     }
 
     /** Reminders and progress that follow from any change to tasks. */
@@ -395,6 +398,10 @@ internal class Editor(private val state: State, private val env: Environment, pr
         hours?.validate()
         state.preferences = state.preferences.copy(workHours = hours)
     }
+
+    fun saveGoal(input: GoalInput) = goals.save(input)
+    fun changeGoal(id: String, change: (Goal) -> Goal) = goals.change(id, change)
+    fun orderGoals(ids: List<String>) = goals.order(ids)
 
     fun setDeadline(change: DeadlineChange) {
         val before = tasks.toMap()

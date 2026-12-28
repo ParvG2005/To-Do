@@ -3,6 +3,9 @@ package daylight.store
 import daylight.core.*
 import daylight.db.DaylightDatabase
 import kotlinx.datetime.*
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.EncodeDefault.Mode.NEVER
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -16,12 +19,15 @@ internal data class BackupManifest(
     val includesPrivate: Boolean = false
 )
 
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 internal data class BackupResult(
     val ok: Boolean, val error: String? = null, val data: String? = null,
     val appVersion: String? = null, val schemaVersion: Int? = null, val exportDate: String? = null,
     val includesPrivate: Boolean? = null, val tasks: Int? = null, val lists: Int? = null,
-    val trackers: Int? = null, val entries: Int? = null
+    val trackers: Int? = null, val entries: Int? = null,
+    /** True when the file holds a name from Profile. */
+    @EncodeDefault(NEVER) val includesProfile: Boolean? = null
 )
 
 private class BackupError(message: String) : Exception(message)
@@ -45,11 +51,13 @@ private val backupVersion get() = DaylightDatabase.Schema.version.toInt()
 private val members = setOf("manifest.json", "tasks.json", "lists.json", "templates.json", "presets.json",
     "dependencies.json", "ranges.json", "occurrences.json", "memory.json", "forgotten.json",
     "trackers.json", "entries.json", "trackerLinks.json", "excuses.json", "settings.json")
+/** Only in a backup that was asked to include the name. */
+private const val PROFILE = "profile.json"
 
 private inline fun <reified T> json(value: T) = codec.encodeToString(value).encodeToByteArray()
 
 /** Serialize domain records, never the SQL journal, health cursors or device scheduling state. */
-private class Backup(val manifest: BackupManifest, val state: State) {
+private class Backup(val manifest: BackupManifest, val state: State, val profile: Profile? = null) {
     fun report(data: String? = null) = with(manifest) {
         BackupResult(true, data = data, appVersion = appVersion, schemaVersion = schemaVersion,
             exportDate = exportDate, includesPrivate = includesPrivate,
@@ -57,7 +65,7 @@ private class Backup(val manifest: BackupManifest, val state: State) {
             tasks = state.tasks.values.count { it.deletedAt == null },
             lists = state.lists.values.count { it.deletedAt == null },
             trackers = state.trackers.values.count { it.deletedAt == null },
-            entries = state.trackEntries.values.count { it.deletedAt == null })
+            entries = state.trackEntries.values.count { it.deletedAt == null }, includesProfile = true.takeIf { profile != null })
     }
 
     fun encode(): String = with(state) {
@@ -72,6 +80,7 @@ private class Backup(val manifest: BackupManifest, val state: State) {
             "settings.json" to json(preferences)
         )
         check(files.keys == members)
+        profile?.let { files[PROFILE] = json(it) }
         if (DaylightZip.encodedSize(files) > MAX_ARCHIVE_BYTES) throw BackupError(SIZE_ERROR)
         Base64.encode(DaylightZip.write(files))
     }
@@ -96,6 +105,7 @@ private fun State.excludePrivate(env: Environment) {
         prerequisites = p.prerequisites.filterNot { it in privateTitles },
         steps = p.steps.filterNot { it in privateTitles }
     )
+    preferences = preferences.copy(goals = preferences.goals.filterNot(::isPrivate))
     lists.keys.removeAll(privateLists)
     tasks.keys.removeAll(privateTasks)
     tasks.replaceAllValues(::withoutPrivateSource)
@@ -139,12 +149,12 @@ private inline fun <T> MutableMap<String,T>.replaceAllValues(transform: (T) -> T
     entries.forEach { it.setValue(transform(it.value)) }
 }
 
-internal fun DaylightStore.makeBackup(includePrivate: Boolean, unlocked: Boolean, version: String): String = backupResponse {
+internal fun DaylightStore.makeBackup(includePrivate: Boolean, includeProfile: Boolean, unlocked: Boolean, version: String): String = backupResponse {
     if (includePrivate && !unlocked) throw BackupError("Unlock Private before exporting Private items.")
     require(version.isNotBlank())
-    val state = db.transactionWithResult { State(readRows()) }
+    val (state, profile) = db.transactionWithResult { State(readRows()) to if (includeProfile) db.loadProfile() else null }
     if (!includePrivate) state.excludePrivate(env)
-    val backup = Backup(BackupManifest(version, backupVersion, env.now().toString(), includePrivate), state)
+    val backup = Backup(BackupManifest(version, backupVersion, env.now().toString(), includePrivate), state, profile)
     backup.report(backup.encode())
 }
 
@@ -174,8 +184,8 @@ private fun decodeBackup(data: String, env: Environment): Backup {
     val manifest = codec.decodeFromString<BackupManifest>(rawManifest)
     require(manifest.schemaVersion in 1..backupVersion && manifest.appVersion.isNotBlank())
     Instant.parse(manifest.exportDate)
-    require(files.keys.all { it in members } && "tasks.json" in files)
-    if (manifest.schemaVersion == backupVersion) require(files.keys == members)
+    require(files.keys.all { it in members || it == PROFILE } && "tasks.json" in files)
+    if (manifest.schemaVersion == backupVersion) require(files.keys - PROFILE == members)
     val state = State(emptyMap())
     with(state) {
         files.load("lists.json", lists) { it.id }
@@ -201,7 +211,7 @@ private fun decodeBackup(data: String, env: Environment): Backup {
         }
         validateBackup(env)
     }
-    return Backup(manifest, state)
+    return Backup(manifest, state, files[PROFILE]?.let { codec.decodeFromString<Profile>(it.utf8()).checked() })
 }
 
 internal fun DaylightStore.readBackup(data: String, replace: Boolean, confirmed: Boolean): String = backupResponse {
@@ -228,6 +238,8 @@ internal fun DaylightStore.readBackup(data: String, replace: Boolean, confirmed:
             db.recordsQueries.clearTagIndex()
             db.recordsQueries.clearLibrary()
             db.draftQueries.clear()
+            backup.profile?.let(db::storeProfile)
+            db.markHistory(state, env, again = true)
             db.healthQueries.clearCursors()
             db.notificationsQueries.clearDeviceRequests()
             rows.forEach { (key, value) -> db.recordsQueries.putRecord(key, value) }
