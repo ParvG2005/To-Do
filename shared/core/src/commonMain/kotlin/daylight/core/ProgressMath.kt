@@ -175,6 +175,13 @@ internal class ProgressMath(private val items: WorkItems, private val loads: Day
         it.gone > today && it.dueDay != null && it.dueDay in today..today + 7 && it.closes!! >= clock }.sortedBy { it.closes }.map { it.id }
 }
 
+/** More focus time is neither better nor worse. */
+internal fun focusChange(now: PeriodProgress, before: PeriodProgress): ProgressChange {
+    val nothing = before.focusMinutes == 0
+    return ProgressChange("focus", now.focusMinutes, before.focusMinutes, if (nothing) 0 else now.focusMinutes - before.focusMinutes, null, nothing,
+        now.focusMinutes.toDouble() / maxOf(1, now.length), before.focusMinutes.toDouble() / maxOf(1, before.length), null)
+}
+
 private val falling = setOf("postponed", "carriedOver", "missed", "overloaded")
 
 internal fun changes(now: PeriodProgress, before: PeriodProgress): List<ProgressChange> {

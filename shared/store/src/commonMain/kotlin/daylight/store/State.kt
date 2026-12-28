@@ -22,6 +22,7 @@ internal class State(rows: Map<String, String>) {
     val trackEntries = linkedMapOf<String, TrackEntry>()
     val trackLinks = linkedMapOf<String, TrackLink>()
     val excuses = linkedMapOf<String, Excuse>()
+    val focusTimes = linkedMapOf<String, FocusTime>()
     var preferences = Preferences()
     fun planner(env: Environment, tasks: Map<String, Task> = this.tasks, exceptions: Map<String, Occurrence> = this.exceptions) =
         PlanningEngine(tasks, lists, edges.values, exceptions, env, preferences)
@@ -43,6 +44,7 @@ internal class State(rows: Map<String, String>) {
                 "entry" -> trackEntries[id] = codec.decodeFromString(value)
                 "trackLink" -> trackLinks[id] = codec.decodeFromString(value)
                 "excuse" -> excuses[id] = codec.decodeFromString(value)
+                "focus" -> focusTimes[id] = codec.decodeFromString(value)
                 "settings" -> preferences = codec.decodeFromString(value)
             }
         }
@@ -62,6 +64,7 @@ internal class State(rows: Map<String, String>) {
         exceptions.forEach { (id, value) -> put("occurrence:$id", codec.encodeToString(value)) }
         memory.forEach { (id, value) -> put("memory:$id", codec.encodeToString(value)) }
         forgotten.forEach { put("forgotten:$it", "true") }
+        focusTimes.forEach { (id, value) -> put("focus:$id", codec.encodeToString(value)) }
         if (preferences != Preferences()) put("settings", codec.encodeToString(preferences))
     }
 

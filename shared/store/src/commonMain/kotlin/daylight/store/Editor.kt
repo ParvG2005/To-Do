@@ -288,6 +288,7 @@ internal class Editor(private val state: State, private val env: Environment, pr
         edges.entries.removeAll { it.value.from in removed || it.value.to in removed }
         state.presets.entries.removeAll { it.value.listId == id }
         state.exceptions.entries.removeAll { it.value.taskId in removed }
+        state.focusTimes.entries.removeAll { it.value.taskId in removed }
         state.ranges.entries.removeAll { it.value.listId == id }
         state.templates.entries.removeAll { it.value.privateListId == id }
         if (l != null) state.dropLostGoals()
@@ -402,6 +403,19 @@ internal class Editor(private val state: State, private val env: Environment, pr
     fun saveGoal(input: GoalInput) = goals.save(input)
     fun changeGoal(id: String, change: (Goal) -> Goal) = goals.change(id, change)
     fun orderGoals(ids: List<String>) = goals.order(ids)
+
+    fun setEstimate(id: String, minutes: Int?) {
+        require(minutes == null || minutes in 1..1440) { "Choose between 1 minute and 24 hours." }
+        tasks[id] = task(id).copy(estimateMin = minutes)
+    }
+
+    /** Ending a session shows nothing, so it is allowed while Private is locked. Its undo step still belongs to Private. */
+    fun saveFocus(time: FocusTime) {
+        val task = tasks[time.taskId] ?: return
+        if (time.runs.isEmpty()) return
+        if (lists[task.listId]?.isPrivate == true) privateAccess = true
+        state.focusTimes[time.id] = time
+    }
 
     fun setDeadline(change: DeadlineChange) {
         val before = tasks.toMap()

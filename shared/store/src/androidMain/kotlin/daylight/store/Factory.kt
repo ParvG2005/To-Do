@@ -2,7 +2,10 @@ package daylight.store
 
 import android.content.Context
 import app.cash.sqldelight.driver.android.AndroidSqliteDriver
+import android.os.SystemClock
+import android.provider.Settings
 import daylight.core.Environment
+import daylight.core.Uptime
 import daylight.db.DaylightDatabase
 import java.util.Calendar
 import java.util.concurrent.atomic.AtomicReference
@@ -34,7 +37,11 @@ internal class AndroidProjection(database: DaylightDatabase) : () -> State {
 // Do not open this database from a direct-boot-aware component.
 private class AndroidStores(context: Context) {
     private val database = DaylightDatabase(AndroidSqliteDriver(DaylightDatabase.Schema, context, "daylight.db"))
-    private val environment = Environment(systemFirstWeekday = { Calendar.getInstance().firstDayOfWeek })
+    private val environment = Environment(systemFirstWeekday = { Calendar.getInstance().firstDayOfWeek }, uptime = {
+        // Without a boot count two starts of the phone can't be told apart, so the clock has to do.
+        runCatching { Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT) }.getOrNull()
+            ?.let { Uptime(it.toString(), SystemClock.elapsedRealtime()) }
+    })
     val app by lazy { DaylightStore(database, environment, projectionSource = AndroidProjection(database)) }
     val locked by lazy { DaylightStore(database, environment, permanentlyLocked = true) }
 }

@@ -13,7 +13,8 @@ private fun newId() = Uuid.random().toString()
 
 /** Only what a template keeps of a task: no progress, history or bin. */
 private fun Task.asStep() = Task(id, title.trim(), notes, links.clean(), tags.clean(), priority, listId, parentId, order, deadline,
-    blocks = blocks, repeatRule = repeatRule?.copy(pauses = emptyList()), alerts = alerts, readyToStart = alerts.any { it.kind == "ready-to-start" })
+    blocks = blocks, repeatRule = repeatRule?.copy(pauses = emptyList()), alerts = alerts, readyToStart = alerts.any { it.kind == "ready-to-start" },
+    estimateMin = estimateMin)
 
 private fun String.day() = LocalDate.parse(this)
 

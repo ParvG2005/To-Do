@@ -24,7 +24,9 @@ import kotlinx.serialization.Serializable
     /** The pinned goals, for the period of each that holds the day asked for. */
     val goals: List<GoalView>,
     /** Tasks named above that are in Recently Deleted now. */
-    val deleted: List<String>
+    val deleted: List<String>,
+    /** How the focus time compares: like one of [changes], with "focus" as its name. */
+    val focus: ProgressChange? = null
 )
 
 /** [start] to [end], counted up to now, or up to the same point when it is compared with a period that still runs. */
@@ -58,7 +60,9 @@ import kotlinx.serialization.Serializable
     val conflicts: List<Conflict>,
     /** The same two tasks at the same time on two days or more. */
     val repeatedConflicts: List<Conflict>,
-    val byList: List<ProgressShare>, val byPriority: List<ProgressShare>, val days: List<DayProgress>
+    val byList: List<ProgressShare>, val byPriority: List<ProgressShare>, val days: List<DayProgress>,
+    /** Focus time: minutes measured by sessions that were finished, and on what. Never part of the planned [minutes]. */
+    val focusMinutes: Int = 0, val focused: List<String> = emptyList()
 )
 
 /** One day, by the same rules as [PeriodProgress]. On a day to come [planned] is what stands there now. */
@@ -70,7 +74,9 @@ import kotlinx.serialization.Serializable
     /** As it was that day. Null: none set. [over] stays 0 on a [closed] day and without a capacity. */
     val capacity: Int?, val closed: Boolean, val over: Int,
     /** For a day from today on with [over]: the next day the extra work fits on. */
-    val room: RoomDay?
+    val room: RoomDay?,
+    /** Measured by focus sessions, apart from the planned [minutes]. */
+    val focusMinutes: Int = 0
 )
 
 @Serializable data class RoomDay(val date: String, val free: Int)

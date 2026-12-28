@@ -61,6 +61,8 @@ data class Deadline(
     @EncodeDefault(NEVER) val earlierRules: List<EarlierRule> = emptyList(),
     /** The template this task was made from. */
     @EncodeDefault(NEVER) val sourceTemplate: String? = null,
+    /** How long the person thinks it takes. Without it the length of the planned work stands in. */
+    @EncodeDefault(NEVER) val estimateMin: Int? = null,
     /** Worked out when the task is read, like [warning]: its deadline is near, or its work is planned past it. */
     @EncodeDefault(NEVER) val dueSoon: Boolean = false, @EncodeDefault(NEVER) val endsLate: Boolean = false
 ) {
