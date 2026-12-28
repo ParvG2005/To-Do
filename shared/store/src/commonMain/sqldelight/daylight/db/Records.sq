@@ -25,6 +25,9 @@ CREATE INDEX tasks_by_tag ON task_tag(tag);
 allRecords:
 SELECT * FROM entity ORDER BY rowid;
 
+record:
+SELECT payload FROM entity WHERE key = ?;
+
 -- Quick capture runs on each keystroke and must never load task notes or histories.
 presetInputs:
 SELECT * FROM entity WHERE key GLOB 'preset:*' OR key GLOB 'list:*' OR key GLOB 'memory:*' OR key GLOB 'forgotten:*' OR key GLOB 'tracker:*';

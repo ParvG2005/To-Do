@@ -78,7 +78,7 @@ internal class Editor(private val state: State, private val env: Environment, pr
         siblings.forEachIndexed { i, t -> tasks[t.id] = t.copy(order = i) }
     }
 
-    private fun create(c: CreateTask): String {
+    private fun create(c: CreateTask, blocks: List<WorkBlock> = listOfNotNull(c.block)): String {
         val owner = destination(c.parentId, c.listId)
         // Saved presets and the original capture form use titles. Assistant v5
         // sends IDs, which must resolve exactly or the entire capture fails.
@@ -88,8 +88,8 @@ internal class Editor(private val state: State, private val env: Environment, pr
         val root = Task(id, c.title.trim(), c.notes, c.links.clean(), c.tags.clean(),
             c.priority, owner, c.parentId, deadline = c.deadline?.resolved(env.zone()))
         c.repeatRule?.validate()
-        val block = c.block?.copy(id = freshId())?.resolved(env.zone())
-        insert(listOf(root.copy(blocks = listOfNotNull(block), repeatRule = c.repeatRule, createdAt = now)), c.parentId, owner, null)
+        val placed = blocks.map { it.copy(id = freshId()).resolved(env.zone()) }
+        insert(listOf(root.copy(blocks = placed, repeatRule = c.repeatRule, createdAt = now)), c.parentId, owner, null)
         if (c.prerequisiteIds.isNotEmpty()) {
             val tree = Tree(tasks)
             for (source in c.prerequisiteIds) {
@@ -111,6 +111,56 @@ internal class Editor(private val state: State, private val env: Environment, pr
             tasks[step.id] = step
         }
         return id
+    }
+
+    private fun link(from: String, to: String) {
+        task(from); task(to)
+        Tree(tasks).checkDependency(from, to, edges.values)
+        val key = "$from/$to"
+        require(key !in edges) { "These tasks are already linked" }
+        edges[key] = Dependency(from, to, now)
+    }
+
+    /** What a new task teaches: its suggestion's tracker, and the pattern for next time. */
+    private fun captured(id: String, suggestionId: String?) {
+        val captured = tasks.getValue(id)
+        suggestionId?.let { chosen ->
+            val link = state.memoryItems(env).firstOrNull { it.value.id == chosen }?.value?.trackerLink
+            if (link != null) state.trackLinks.getOrPut(captured.id) { link.copy(taskId = captured.id) }
+        }
+        state.learn(captured, suggestionId, env)
+        captured.parentId?.let { state.learn(tasks.getValue(it), null, env, true) }
+    }
+
+    fun createDetailed(wanted: DetailedTask): String {
+        val before = tasks.toMap()
+        val made = mutableListOf<Pair<DetailedTask, String>>()
+        val keys = mutableMapOf<String, String>()
+        val chosen = mutableMapOf<String, List<Alert>>()
+        fun add(item: DetailedTask, parentId: String?): String {
+            val command = item.command(parentId)
+            command.validate()
+            val id = create(command, item.blocks)
+            made += item to id
+            item.key?.let { require(keys.put(it, id) == null) { "Two tasks here share the key “${it.short()}”." } }
+            val blockIds = item.blocks.zip(tasks.getValue(id).blocks).associate { (asked, saved) -> asked.id to saved.id }
+            item.alerts?.let { alerts -> chosen[id] = alerts.map { it.copy(blockId = blockIds[it.blockId] ?: it.blockId) } }
+            for (step in item.steps) {
+                require(step.listId == null && step.parentId == null && step.suggestionId == null) { "A step is filed with its task. Remove its own list." }
+                add(step, id)
+            }
+            return id
+        }
+        val root = add(wanted, wanted.parentId)
+        for ((item, id) in made) {
+            item.waitsOn.forEach { link(keys[it] ?: it, id) }
+            item.holdsUp.forEach { link(id, keys[it] ?: it) }
+        }
+        settle(before, null, chosen)
+        for ((item, id) in made) item.tracker?.let { tracking.apply(LinkTracker(id, it.trackerId, it.values)) }
+        captured(root, wanted.suggestionId)
+        tracking.finish()
+        return root
     }
 
     private fun changeTask(c: EditTask) {
@@ -309,8 +359,8 @@ internal class Editor(private val state: State, private val env: Environment, pr
     }
 
     /** Reminders and progress that follow from any change to tasks. */
-    private fun settle(before: Map<String, Task>, command: Command?, result: String?) {
-        state.updateAlertAnchors(before, command, result)
+    private fun settle(before: Map<String, Task>, command: Command? = null, chosen: Map<String, List<Alert>> = emptyMap()) {
+        state.updateAlertAnchors(before, command, chosen)
         // Tree snapshots task values, so roll up progress only after anchors have updated the parent.
         val tree = Tree(tasks)
         val planner by lazy { state.planner(env) }
@@ -326,13 +376,13 @@ internal class Editor(private val state: State, private val env: Environment, pr
     fun finish(ids: List<String>, overrideBlocked: Boolean) {
         val before = tasks.toMap()
         series.finish(roots(ids, Tree(tasks)), overrideBlocked)
-        settle(before, null, null)
+        settle(before)
     }
 
     fun catchUp(request: CatchUp): CaughtUp {
         val before = tasks.toMap()
         val result = CatchUpPlan(state, env, request, now, ::task).move()
-        settle(before, null, null)
+        settle(before)
         return result
     }
 
@@ -408,13 +458,7 @@ internal class Editor(private val state: State, private val env: Environment, pr
             is SavePreset -> result = savePreset(c)
             is RenameTag -> replaceTag(c.name, c.newName)
             is DeleteTag -> replaceTag(c.name, null)
-            is AddDependency -> {
-                task(c.from); task(c.to)
-                Tree(tasks).checkDependency(c.from, c.to, edges.values)
-                val key = c.from + "/" + c.to
-                require(key !in edges) { "These tasks are already linked" }
-                edges[key] = Dependency(c.from, c.to, now)
-            }
+            is AddDependency -> link(c.from, c.to)
             is RemoveDependency -> {
                 task(c.from); task(c.to)
                 require(edges.remove(c.from + "/" + c.to) != null) { "Unknown dependency" }
@@ -430,17 +474,9 @@ internal class Editor(private val state: State, private val env: Environment, pr
             is SetAlertDefaults -> state.preferences = state.preferences.copy(alertDefaults = c.validated())
             Undo, Redo -> error("Handled by journal")
         }
-        settle(alertBefore, c, result)
+        settle(alertBefore, c, if (c is CreateTask && c.alerts != null) mapOf(result!! to c.alerts!!) else emptyMap())
         when (c) {
-            is CreateTask -> {
-                val captured = tasks.getValue(requireNotNull(result))
-                c.suggestionId?.let { chosen ->
-                    val link = state.memoryItems(env).firstOrNull { it.value.id == chosen }?.value?.trackerLink
-                    if (link != null) state.trackLinks[captured.id] = link.copy(taskId = captured.id)
-                }
-                state.learn(captured, c.suggestionId, env)
-                captured.parentId?.let { state.learn(tasks.getValue(it), null, env, true) }
-            }
+            is CreateTask -> captured(requireNotNull(result), c.suggestionId)
             is LinkTracker -> state.learn(task(c.taskId), null, env, true)
             is EditTask -> state.learn(task(c.id), null, env, true)
             is SaveAlert -> state.learn(task(c.id), null, env, true)

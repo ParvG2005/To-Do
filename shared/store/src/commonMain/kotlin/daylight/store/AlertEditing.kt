@@ -70,8 +70,9 @@ internal fun Task.copyAlertIds(original: Task, days: Int, zone: TimeZone): Task 
     })
 }
 
-/** Only newly added anchors receive defaults. Removing an alert sticks through later edits. */
-internal fun State.updateAlertAnchors(before: Map<String, Task>, command: Command?, result: String?) {
+/** Only newly added anchors receive defaults. Removing an alert sticks through later edits. [chosen] holds the
+ * reminders picked for each new task. */
+internal fun State.updateAlertAnchors(before: Map<String, Task>, command: Command?, chosen: Map<String, List<Alert>>) {
     val defaults = preferences.alertDefaults
     for ((id, task) in tasks.toMap()) {
         val old = before[id]
@@ -85,7 +86,7 @@ internal fun State.updateAlertAnchors(before: Map<String, Task>, command: Comman
                 else -> true
             }
         }.toMutableList()
-        val custom = (command as? CreateTask)?.takeIf { result == task.id }?.alerts
+        val custom = chosen[task.id]
         if (custom != null) for (input in custom) values += resolveAlert(task, input.copy(id = ""))
         // Adding a repeat rule converts standalone reminders to occurrence-start alerts by the 01 rule (04).
         val rule = task.repeatRule

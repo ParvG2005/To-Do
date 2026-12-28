@@ -213,6 +213,12 @@ class DaylightStore @JvmOverloads internal constructor(
         edit("finish") { it.finish(ids, overrideBlocked); Saved() }
     }
 
+    /** Saves a [DetailedTask] with everything under it as one change, or nothing at all. Answers like [execute]. */
+    fun createDetailed(task: String): String = respond {
+        val wanted = codec.decodeFromString<DetailedTask>(task)
+        edit("createDetailed") { Saved(it.createDetailed(wanted)) }
+    }
+
     /** Moves what fell behind to one date. [request] is a [CatchUp]; the answer also has "moved", "late" and "left". */
     fun catchUp(request: String): String = respond {
         val wanted = codec.decodeFromString<CatchUp>(request)
@@ -237,6 +243,23 @@ class DaylightStore @JvmOverloads internal constructor(
     /** A [Deadline] as JSON: when to start [minutes] of work so it fits before [deadline]. */
     fun suggestWork(deadline: String?, minutes: Int): String =
         codec.encodeToString(suggestWork(deadline?.let { codec.decodeFromString<Deadline>(it) }, minutes, env))
+
+    private val unfinished = Draft(db)
+
+    /** Keeps [draft], any JSON object, as the one unfinished task. "saved" is false when it was left out because it
+     * belongs to Private: keep that one in memory only. */
+    fun saveDraft(draft: String): String = respond { Saved(more = mapOf("saved" to JsonPrimitive(unfinished.save(draft)))) }
+
+    /** The unfinished task as it was saved, or null. */
+    fun draft(): String? {
+        val text = unfinished.load() ?: return null
+        if (!unfinished.namesPrivate(codec.parseToJsonElement(text))) return text
+        // Its list became Private after it was saved.
+        writeTransaction { unfinished.clear() }
+        return text.takeIf { unlocked.value }
+    }
+
+    fun clearDraft(): String = respond { unfinished.clear(); Saved() }
 
     private class Saved(val id: String? = null, val more: Map<String, JsonElement> = emptyMap())
 

@@ -227,6 +227,7 @@ internal fun DaylightStore.readBackup(data: String, replace: Boolean, confirmed:
             db.recordsQueries.clearUndo()
             db.recordsQueries.clearTagIndex()
             db.recordsQueries.clearLibrary()
+            db.draftQueries.clear()
             db.healthQueries.clearCursors()
             db.notificationsQueries.clearDeviceRequests()
             rows.forEach { (key, value) -> db.recordsQueries.putRecord(key, value) }
