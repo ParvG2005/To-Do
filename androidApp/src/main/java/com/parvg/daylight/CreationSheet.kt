@@ -143,18 +143,18 @@ private fun Creation.use(model:Planner,suggestion:Preset) {
     fun setDue(value:Deadline?){form.task=form.task.withDue(value)}
     fun setWork(value:WorkBlock?){form.task=form.task.withWork(value)}
     @Composable fun DueRow() {
-        DateRow(Icons.Rounded.Flag,"Deadline",due?.let(model::deadlineLabel),open=="Deadline",{
+        DateRow(Icons.Rounded.Flag,"Deadline",due?.let{model.deadlineLabel(it,form.named)},open=="Deadline",{
             if(due==null)setDue(Deadline(model.today.toString()))
             open=if(open=="Deadline")"" else "Deadline"
         }){setDue(null);if(open=="Deadline")open=""}
         if(open=="Deadline" && due!=null)DateFields{DeadlineFields(model,due,::setDue)}
     }
     @Composable fun WorkRow() {
-        DateRow(Icons.Rounded.Schedule,WORK_ON_IT,work?.let(model::workLabel),open==WORK_ON_IT,{
+        DateRow(Icons.Rounded.Schedule,WORK_ON_IT,work?.let{model.workLabel(it,form.named)},open==WORK_ON_IT,{
             if(work==null)setWork(model.newWork(due))
             open=if(open==WORK_ON_IT)"" else WORK_ON_IT
         }){setWork(null);if(open==WORK_ON_IT)open=""}
-        val late=model.lateNote(due).takeIf{work!=null && model.endsLate(work,due)}
+        val late=model.lateNote(due,form.named).takeIf{work!=null && model.endsLate(work,due)}
         if(open==WORK_ON_IT && work!=null)DateFields{WorkFields(model,work,late,::setWork)}
         else if(late!=null)Text(late,Modifier.padding(start=44.dp,end=14.dp,bottom=10.dp),style=type.bodySmall,color=colors.secondary)
     }
@@ -281,13 +281,13 @@ private fun Creation.use(model:Planner,suggestion:Preset) {
     }
 }
 /** The fields people set most, labelled from the start. The first four stay above the keyboard. */
-@Composable private fun Main(model:Planner,form:Creation) {
+@Composable internal fun Main(model:Planner,form:Creation) {
     val task=form.task
     val read=form.reading
     var open by rememberSaveable{mutableStateOf("")}
     fun toggle(which:String){open=if(open==which)"" else which}
     Panel {
-        if(form.parent==null) {
+        if(form.parent==null && form.scene==null) {
             DateRow(Icons.Rounded.List,"List",model.folder(task.listId)?.name,open=="List",{toggle("List")},"Inbox",null)
             if(open=="List")ListChoice(model,form){open=""}
             HorizontalDivider(color=colors.outlineVariant)
@@ -302,12 +302,12 @@ private fun Creation.use(model:Planner,suggestion:Preset) {
             alerts==null->if(read.anchor==null)null else "Usual"
             alerts.isEmpty()->null
             else->(if(alerts.size==1)model.captureAlert(read.fit(alerts[0])?:alerts[0]) else count(alerts.size,"reminder"))+
-                if(model.usual(read).isEmpty())"" else " + usual"
+                if(form.scene!=null || model.usual(read).isEmpty())"" else " + usual"
         },open==REMIND,{toggle(REMIND)},clear=if(alerts.isNullOrEmpty())null else {{form.task=form.task.copy(alerts=emptyList())}})
         if(open==REMIND)DateFields{Reminders(model,form,read)}
         HorizontalDivider(color=colors.outlineVariant)
         DateRow(Icons.Rounded.Repeat,"Repeat",read.rule?.let(::captureRule),open=="Repeat",{toggle("Repeat")},clear={form.task=form.task.copy(rule=null,dropRule=true)})
-        if(open=="Repeat")RuleDialog(read.rule,{open=""},model){open="";form.task=form.task.copy(rule=it,dropRule=it==null)}
+        if(open=="Repeat")RuleDialog(read.rule,{open=""},model,pausable=form.scene==null){open="";form.task=form.task.copy(rule=it,dropRule=it==null)}
     }
 }
 /** The dates that also get their usual reminder, because none of the chosen ones is for them. */
@@ -328,10 +328,11 @@ private val times=listOf(0 to "At the time",10 to "10 min before",30 to "30 min 
         chosen.forEach{alert->Chip(model.captureAlert(alert)+"  ×",true){set(chosen-alert)}}
     }
     FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-        Chip("Usual",read.alerts==null){set(null)}
+        // A template says exactly which reminders its steps get.
+        if(form.scene==null)Chip("Usual",read.alerts==null){set(null)}
         Chip("None",read.alerts?.isEmpty()==true){set(emptyList())}
     }
-    val usual=model.usual(read)
+    val usual=if(form.scene==null)model.usual(read) else emptyList()
     if(usual.isNotEmpty())Text("The "+usual.joinToString(" and the ")+(if(usual.size==1)" keeps its" else " keep their")+" usual reminder.",
         style=type.bodySmall,color=colors.secondary)
     @Composable fun Before(title:String,anchor:String,timed:Boolean) {
@@ -379,7 +380,7 @@ private val times=listOf(0 to "At the time",10 to "10 min before",30 to "30 min 
     }
     if(open)DateFields(content)
 }
-@Composable private fun More(model:Planner,form:Creation) {
+@Composable internal fun More(model:Planner,form:Creation) {
     val task=form.task
     val read=form.reading
     fun change(next:NewTask){form.task=next}
@@ -391,8 +392,10 @@ private val times=listOf(0 to "At the time",10 to "10 min before",30 to "30 min 
         Group(form,"Duration and more blocks",Icons.Rounded.MoreTime,
             if(task.more.isEmpty())read.work?.takeIf{it.time!=null}?.let{duration(it.durationMin)} else count(task.more.size+(if(read.work==null)0 else 1),"block")){Blocks(model,form,read)}
         HorizontalDivider(color=colors.outlineVariant)
-        Group(form,"Subtasks",Icons.Rounded.Checklist,task.steps.count{it.title.isNotBlank()}.takeIf{it>0}?.toString()){Subtasks(form)}
-        HorizontalDivider(color=colors.outlineVariant)
+        if(form.scene==null) {
+            Group(form,"Subtasks",Icons.Rounded.Checklist,task.steps.count{it.title.isNotBlank()}.takeIf{it>0}?.toString()){Subtasks(form)}
+            HorizontalDivider(color=colors.outlineVariant)
+        }
         Group(form,"Tags",Icons.Rounded.LocalOffer,task.allTags.joinToString{"#$it"}) {
             Entry("Tags, separated by commas",task.tags){change(task.copy(tags=it))}
             val used=remember(model.state.tasks){model.visible.flatMap{it.tags}.groupingBy{it}.eachCount().entries.sortedByDescending{it.value}.take(8).map{it.key}}
@@ -407,8 +410,10 @@ private val times=listOf(0 to "At the time",10 to "10 min before",30 to "30 min 
         }
         HorizontalDivider(color=colors.outlineVariant)
         Group(form,"Waits on / Blocks",Icons.Rounded.Link,(task.waitsOn.size+task.holdsUp.size).takeIf{it>0}?.toString()){Links(model,form)}
-        HorizontalDivider(color=colors.outlineVariant)
-        Group(form,"Tracker",Icons.Rounded.DonutLarge,model.trackerName(task)){TrackerFields(model,form)}
+        if(form.scene==null) {
+            HorizontalDivider(color=colors.outlineVariant)
+            Group(form,"Tracker",Icons.Rounded.DonutLarge,model.trackerName(task)){TrackerFields(model,form)}
+        }
     }
 }
 @Composable private fun Entry(label:String,value:String,lines:Int=1,change:(String)->Unit) =
@@ -423,9 +428,9 @@ private val times=listOf(0 to "At the time",10 to "10 min before",30 to "30 min 
         Chip(duration(m),work?.durationMin==m){form.task=task.withWork(work?.copy(durationMin=m)?:model.newWork(read.due,m))}
     }}
     task.more.forEachIndexed { i,block->
-        val late=model.lateNote(read.due).takeIf{model.endsLate(block,read.due)}
+        val late=model.lateNote(read.due,form.named).takeIf{model.endsLate(block,read.due)}
         Panel {
-            DateRow(Icons.Rounded.Schedule,"Time block ${i+2}",model.workLabel(block),open==i,{open=if(open==i)-1 else i}) {
+            DateRow(Icons.Rounded.Schedule,"Time block ${i+2}",model.workLabel(block,form.named),open==i,{open=if(open==i)-1 else i}) {
                 form.task=task.copy(more=task.more.filterIndexed{j,_->j!=i});open=-1
             }
             if(open==i)DateFields{WorkFields(model,block,late){next->form.task=form.task.copy(more=form.task.more.toMutableList().apply{set(i,next)})}}
@@ -464,8 +469,7 @@ private val times=listOf(0 to "At the time",10 to "10 min before",30 to "30 min 
                 keyboardOptions=KeyboardOptions(imeAction=ImeAction.Next),
                 keyboardActions=KeyboardActions(onNext={if(step.title.isNotBlank())add(steps.branchEnd(i),step.depth)}),
                 decorationBox={inner->Box{if(step.title.isEmpty())Text("Subtask",style=type.bodyLarge,color=colors.secondary);inner()}})
-            // The nearest row above on the same level takes it in.
-            val above=(i-1 downTo 0).firstOrNull{steps[it].depth<=step.depth}?.let{steps[it]}?.takeIf{it.depth==step.depth}
+            val above=steps.above(i)?.let(steps::get)
             Menu("Options for "+step.title.ifBlank{"subtask"},buildList {
                 if(above!=null)add("Make it a step of “${above.title.ifBlank{"Subtask"}}”" to {set(steps.nested(i,1))})
                 if(step.depth>0)add("Move out one level" to {set(steps.nested(i,-1))})
@@ -479,22 +483,26 @@ private val times=listOf(0 to "At the time",10 to "10 min before",30 to "30 min 
 @Composable private fun ColumnScope.Links(model:Planner,form:Creation) {
     val task=form.task
     var adding by rememberSaveable{mutableStateOf<String?>(null)}
+    val scene=form.scene
+    val others=scene?.steps?.invoke()
     @Composable fun Side(title:String,ids:List<String>,button:String,remove:(String)->Unit) {
         SectionLabel(title)
         ids.forEach { id->
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-                val name=model.item(id)?.title?:"Private task"
+                val name=if(others==null)model.item(id)?.title?:"Private task" else others.find{it.id==id}?.title.orEmpty()
                 Text(name,Modifier.weight(1f),style=type.bodyMedium)
                 Action(Icons.Rounded.Close,"Remove $name"){remove(id)}
             }
         }
         TextButton({adding=title}){Text(button)}
     }
-    Side("Waits on",task.waitsOn,"Add a task to wait on"){id->form.task=task.copy(waitsOn=task.waitsOn-id)}
-    Side("Blocks",task.holdsUp,"Add a task this blocks"){id->form.task=task.copy(holdsUp=task.holdsUp-id)}
+    Side("Waits on",task.waitsOn,if(scene==null)"Add a task to wait on" else "Add a step to wait on"){id->form.task=task.copy(waitsOn=task.waitsOn-id)}
+    Side("Blocks",task.holdsUp,if(scene==null)"Add a task this blocks" else "Add a step this blocks"){id->form.task=task.copy(holdsUp=task.holdsUp-id)}
     adding?.let { side->
         val taken=(task.waitsOn+task.holdsUp).toSet()
-        TaskPicker(model,if(side=="Blocks")"Add a task this blocks" else "Add a task to wait on",{it.id !in taken && !it.done && it.id!=form.parent?.id},{adding=null}) { id->
+        val what=if(scene==null)"task" else "step"
+        TaskPicker(model,if(side=="Blocks")"Add a $what this blocks" else "Add a $what to wait on",
+            {it.id !in taken && if(scene==null)!it.done && it.id!=form.parent?.id else scene.mayLink(it.id,side!="Blocks")},{adding=null},others) { id->
             form.task=if(side=="Blocks")task.copy(holdsUp=task.holdsUp+id) else task.copy(waitsOn=task.waitsOn+id)
             adding=null
         }

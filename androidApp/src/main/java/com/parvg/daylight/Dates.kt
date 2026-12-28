@@ -25,8 +25,8 @@ import java.time.format.DateTimeFormatter
 internal const val END_OF_DAY="End of day"
 internal const val WORK_ON_IT="Work on it"
 internal const val ENDS_LATE="Ends after the deadline"
-internal fun Planner.deadlineLabel(value:Deadline)=due(value)+if(value.time==null)" · $END_OF_DAY" else ""
-internal fun Planner.workLabel(block:WorkBlock)=due(block.start())+" · "+when {
+internal fun Planner.deadlineLabel(value:Deadline,named:(Deadline,Boolean)->String=::due)=named(value,false)+if(value.time==null)" · $END_OF_DAY" else ""
+internal fun Planner.workLabel(block:WorkBlock,named:(Deadline,Boolean)->String=::due)=named(block.start(),false)+" · "+when {
     block.time!=null->duration(block.durationMin)
     block.days>1->"${block.days} days"
     else->"All day"
@@ -37,7 +37,7 @@ internal fun Planner.endsLate(block:WorkBlock,deadline:Deadline?):Boolean {
     return deadline!=null && runCatching{block.resolved(zone).endsAfter(deadline.resolved(zone),zone)}.getOrDefault(false)
 }
 /** The quiet line for work that is planned past [deadline]: it names the date, and never stops a save. */
-internal fun Planner.lateNote(deadline:Deadline?)=ENDS_LATE+deadline?.let{", "+due(it,true)}.orEmpty()
+internal fun Planner.lateNote(deadline:Deadline?,named:(Deadline,Boolean)->String=::due)=ENDS_LATE+deadline?.let{", "+named(it,true)}.orEmpty()
 /** "Due Fri 18 Dec 5 PM", so a deadline never looks like planned work. [soon] is within a day of it. */
 internal fun Planner.dueLabel(value:Deadline,soon:Boolean)=(if(soon)"Due soon, " else "Due ")+due(value,true)
 /** A suggested start for new work, before [deadline] when there is one. */

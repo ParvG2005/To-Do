@@ -396,21 +396,23 @@ private fun DependencyPicker(model: Planner, task: Task, incoming: Boolean, clos
     }
 }
 
-/** Finds one task by its title among those that [fits]. */
+/** Finds one task by its title among those that [fits], or one of the [steps] of a template. */
 @Composable
-internal fun TaskPicker(model: Planner, title: String, fits: (Task) -> Boolean, close: () -> Unit, pick: (String) -> Unit) {
+internal fun TaskPicker(model: Planner, title: String, fits: (Task) -> Boolean, close: () -> Unit, steps: List<Task>? = null, pick: (String) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
-    val available = remember(model.state, query, title) {
-        model.visible.filter { it.title.contains(query.trim(), true) && fits(it) }.sortedBy { it.title.lowercase() }
+    val available = remember(model.state, query, title, steps) {
+        (steps ?: model.visible).filter { it.title.contains(query.trim(), true) && fits(it) }.sortedBy { it.title.lowercase() }
     }
     AlertDialog(onDismissRequest = close, title = { Text(title) },
         text = {
             Column {
-                OutlinedTextField(query, { query = it }, label = { Text("Search tasks") }, singleLine = true)
+                OutlinedTextField(query, { query = it }, label = { Text(if (steps == null) "Search tasks" else "Search steps") }, singleLine = true)
                 Column(Modifier.verticalScroll(rememberScrollState())) {
-                    if (available.isEmpty()) Text("No matching tasks", Modifier.padding(vertical = 12.dp),
+                    if (available.isEmpty()) Text(if (steps == null) "No matching tasks" else "No matching steps", Modifier.padding(vertical = 12.dp),
                         color = colors.secondary)
-                    available.forEach { item -> Line(item.title, model.folder(item.listId)?.name ?: "Inbox") { pick(item.id) } }
+                    available.forEach { item ->
+                        Line(item.title, if (steps == null) model.folder(item.listId)?.name ?: "Inbox" else null) { pick(item.id) }
+                    }
                 }
             }
         }, confirmButton = { TextButton(close) { Text("Cancel") } })

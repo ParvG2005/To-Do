@@ -94,14 +94,14 @@ private fun Planner.overlapLine(overlap: TemplateOverlap) = "Overlaps " + (if (o
     ", " + due(overlap.start, true) + if (overlap.times > 1) ", and on ${overlap.times - 1} more " + (if (overlap.times == 2) "day" else "days") else ""
 
 /** When the step happens: "Every day from Mon 28 Dec 7 PM · 1h · until Sun 14 Feb", "Fri 9 Jan · due Mon 12 Jan". */
-private fun Planner.whenText(step: TemplateStep): String {
-    val block = step.blocks.firstOrNull()
+private fun Planner.whenText(step: TemplateStep) = whenText(step.blocks, step.repeatRule, step.deadline)
+internal fun Planner.whenText(blocks: List<WorkBlock>, rule: RepeatRule?, deadline: Deadline?, named: (Deadline, Boolean) -> String = ::due): String {
+    val block = blocks.firstOrNull()
     val length = block?.let { if (it.time != null) duration(it.durationMin) else if (it.days > 1) "${it.days} days" else null }
-    val rule = step.repeatRule
-    val dates = if (rule == null) step.blocks.map { due(it.start()) } else listOf(
-        captureRule(rule) + (if (rule.skipWeekends) " except weekends" else "") + " from " + due(block?.start() ?: Deadline(rule.startDate), true))
-    return (dates + listOfNotNull(length, rule?.until?.let { "until " + due(Deadline(it), true) },
-        step.deadline?.let { (if (dates.isEmpty()) "Due " else "due ") + due(it, true) })).joinToString(" · ")
+    val dates = if (rule == null) blocks.map { named(it.start(), false) } else listOf(
+        captureRule(rule) + (if (rule.skipWeekends) " except weekends" else "") + " from " + named(block?.start() ?: Deadline(rule.startDate), true))
+    return (dates + listOfNotNull(length, rule?.until?.let { "until " + named(Deadline(it), true) },
+        deadline?.let { (if (dates.isEmpty()) "Due " else "due ") + named(it, true) })).joinToString(" · ")
 }
 private fun Planner.facts(step: TemplateStep, titles: Map<String, String>) = buildList {
     if (step.past) add(StepFact(Icons.Rounded.History, "In the past", true))

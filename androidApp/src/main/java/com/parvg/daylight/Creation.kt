@@ -6,6 +6,8 @@ import androidx.compose.ui.text.input.TextFieldValue
 import daylight.core.*
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
+import java.time.LocalDate
+import java.time.temporal.ChronoUnit
 
 /** A subtask while it is typed. [depth] 0 sits directly under the task, 1 under the one above it, and so on. */
 @Serializable internal data class NewStep(val key:String,val title:String="",val depth:Int=0)
@@ -99,11 +101,26 @@ internal fun List<NewStep>.nested(at:Int,by:Int):List<NewStep> {
 }
 /** Where the rows under [at] end. */
 internal fun List<NewStep>.branchEnd(at:Int)=(at+1..lastIndex).firstOrNull{this[it].depth<=this[at].depth}?:size
+/** The nearest row above [at] on the same level, which can take it in. */
+internal fun List<NewStep>.above(at:Int)=(at-1 downTo 0).firstOrNull{this[it].depth<=this[at].depth}?.takeIf{this[it].depth==this[at].depth}
+
+/** Set while the form edits a step of a template. Its dates are days counted from [dayOne], it is linked to the
+ * template's other [steps], and [mayLink] tells whether it can wait on one of them or, with false, hold it up. */
+internal class StepScene(private val model:Planner,private val dayOne:LocalDate,val steps:()->List<Task>,val mayLink:(String,Boolean)->Boolean) {
+    /** "Day 4 6 PM", or "day 4" [within] a sentence. */
+    fun named(value:Deadline,within:Boolean):String {
+        val n=ChronoUnit.DAYS.between(dayOne,LocalDate.parse(value.date))+1
+        val day=if(n>0)"day $n" else if(n==0L)"1 day before day 1" else "${1-n} days before day 1"
+        return (if(within)day else day.replaceFirstChar{it.uppercase()})+value.time?.let{" "+model.time(it)}.orEmpty()
+    }
+}
 
 /** One open creation sheet. It lives in the model, so turning or folding the device changes nothing in it. */
 internal class Creation(private val model:Planner,val route:String,val parent:Task?,start:NewTask,
                         /** Whether this is the one draft. A step and a shared text are not. */
-                        val keeps:Boolean) {
+                        val keeps:Boolean,val scene:StepScene?=null) {
+    /** How the form writes a date. */
+    val named:(Deadline,Boolean)->String=scene?.let{it::named}?:model::due
     var task by mutableStateOf(start)
     /** The title with its cursor. */
     var field by mutableStateOf(titleAtEnd(start.title))

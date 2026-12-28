@@ -307,6 +307,7 @@ private val tabs=listOf("today","inbox","lists","plan","track")
         "search" -> SearchScreen(model)
         "templates" -> TemplatesScreen(model)
         "template" -> TemplateScreen(model,id)
+        "editTemplate" -> TemplateEditorScreen(model,id)
         "lock" -> PrivateScreen(model)
         else -> SettingsScreen(model,route)
     }

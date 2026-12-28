@@ -67,6 +67,7 @@ internal fun Planner.listToTemplate(id: String) = save("Template saved") { it.te
 
 /** What can be done with a template besides adding it. [gone] runs after it was deleted. */
 internal fun templateOptions(model: Planner, entry: TemplateEntry, rename: () -> Unit, gone: () -> Unit = {}) = buildList<Pair<String, () -> Unit>> {
+    add("Edit" to { model.open("editTemplate/" + entry.id) })
     add("Rename" to rename)
     add("Duplicate" to { model.save("“${entry.name} copy” is in $MINE") { it.duplicateTemplate(entry.id) }; Unit })
     if (entry.customised) add("Reset to original" to { model.save("Template reset") { it.resetTemplate(entry.id) }; Unit })
@@ -91,7 +92,7 @@ internal fun templateOptions(model: Planner, entry: TemplateEntry, rename: () ->
     LaunchedEffect(shelf) { if (shelf?.categories?.none { it.name == category } == true) category = null }
     fun narrow(change: () -> Unit) { change(); scroll.requestScrollToItem(0) }
     Column(Modifier.fillMaxSize()) {
-        Header("Templates", model::back) { NewTemplate { picking = it } }
+        Header("Templates", model::back) { NewTemplate { if (it == "empty") model.open("editTemplate/$NEW_TEMPLATE") else picking = it } }
         OutlinedTextField(query, { narrow { query = it } }, Modifier.fillMaxWidth().padding(horizontal = 20.dp), singleLine = true, shape = CircleShape,
             placeholder = { Text("Search templates", maxLines = 1) }, leadingIcon = { Icon(Icons.Rounded.Search, null) },
             trailingIcon = { if (query.isNotEmpty()) Action(Icons.Rounded.Close, "Clear search") { narrow { query = "" } } })
@@ -148,13 +149,13 @@ internal fun templateOptions(model: Planner, entry: TemplateEntry, rename: () ->
     }
 }
 
-/** Makes a template from something that exists. [pick] gets "task" or "list". */
+/** A new template, empty or from something that exists. [pick] gets "task", "list" or "empty". */
 @Composable private fun NewTemplate(pick: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
         Action(Icons.Rounded.Add, "New template") { open = true }
         DropdownMenu(open, { open = false }, containerColor = colors.surface) {
-            listOf("task" to "From a task", "list" to "From a list").forEach { (kind, label) ->
+            listOf("task" to "From a task", "list" to "From a list", "empty" to "Start empty").forEach { (kind, label) ->
                 DropdownMenuItem({ Text(label) }, { open = false; pick(kind) })
             }
         }

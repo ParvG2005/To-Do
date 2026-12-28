@@ -79,7 +79,7 @@ internal fun postponeDefault(start:Deadline,today:LocalDate):Deadline {
     return start.copy(date=next.toString(),epochMillis=null)
 }
 
-@Composable internal fun RuleDialog(initial:RepeatRule?,close:()->Unit,model:Planner?=null,times:List<String> = emptyList(),save:(RepeatRule?)->Unit){
+@Composable internal fun RuleDialog(initial:RepeatRule?,close:()->Unit,model:Planner?=null,times:List<String> = emptyList(),pausable:Boolean=true,save:(RepeatRule?)->Unit){
     val context=LocalContext.current
     val today=model?.today?:LocalDate.now()
     val saver=remember { Saver<RepeatRule,String>(
@@ -145,7 +145,7 @@ internal fun postponeDefault(start:Deadline,today:LocalDate):Deadline {
             }
             rule.until?.let{end->PickDate("Ends",end,model){rule=rule.copy(until=it)}}
             if(rule.count!=null)NumberField("Occurrences",count){count=it}
-            if(initial!=null){
+            if(initial!=null && pausable){
                 val pause=rule.pauses.lastOrNull { it.end==null || it.end.orEmpty()>=today.toString() }
                 Option("Pause series",pause!=null){enabled->
                     rule=rule.copy(pauses=if(enabled)rule.pauses+PauseRange(today.toString()) else

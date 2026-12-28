@@ -68,6 +68,8 @@ class Planner @JvmOverloads constructor(val app:Application, val store:daylight.
     // The open creation sheet, and an unfinished task that must not be written down because it is about something Private.
     internal var creating:Creation?=null
     internal var unsaved:NewTask?=null
+    // The template that is open in the editor, so turning or folding the device keeps its changes.
+    internal var editing:TemplateDraft?=null
     val destinations=Channel<String>(Channel.UNLIMITED)
     var route by mutableStateOf("today")
     var lockAt:Long?=null
@@ -183,6 +185,7 @@ class Planner @JvmOverloads constructor(val app:Application, val store:daylight.
         store.setUnlocked(false)
         if(!keepSheet)dismiss()
         unsaved=null
+        editing=editing?.takeIf{!it.isPrivate}
         confirmation=null;notice=null
         selection=if(keepSheet)selection.filterNot(::taskIsPrivate).toSet() else emptySet()
         refresh()
@@ -201,6 +204,7 @@ class Planner @JvmOverloads constructor(val app:Application, val store:daylight.
             "task" -> taskIsPrivate(id)
             "tracker" -> trackerIsPrivate(id)
             "template" -> templateIsPrivate(id)
+            "editTemplate" -> id!=NEW_TEMPLATE && templateIsPrivate(id)
             else -> true
         }
     }
