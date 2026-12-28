@@ -262,6 +262,48 @@ class FirstSetTest {
         seen("Late 30").assertIsDisplayed()
     }
 
+    @Test fun aLeftSwipeSkipsARepeatOnTheTimelineAndAmongOverdue() {
+        save(CreateTask("Yoga", block = block(day, "10:00"), repeatRule = RepeatRule("daily", day)))
+        save(CreateTask("Laundry", deadline = Deadline("2026-12-14"), repeatRule = RepeatRule("weekly", "2026-12-14")))
+        save(CreateTask("Essay", block = block(day, "11:00")))
+        show("today")
+        val card = hasText("Yoga") and hasAnyAncestor(hasTestTag("day-agenda")) and hasAnyAncestor(hasTestTag("now-next")).not()
+        // A right swipe, a short one and a scroll that starts on the row all leave it alone.
+        find(card).performTouchInput { swipeRight() }
+        find(card).performTouchInput { swipe(center, center - androidx.compose.ui.geometry.Offset(40f, 0f)) }
+        find(card).performTouchInput { swipe(center, center - androidx.compose.ui.geometry.Offset(0f, 60f)) }
+        find(hasText("Essay") and hasClickAction() and hasAnyAncestor(hasTestTag("now-next")).not()).performTouchInput { swipeLeft() }
+        ui.waitForIdle()
+        assertNull(model.notice)
+        assertEquals("today", model.route)
+        find(card).performTouchInput { swipeLeft() }
+        ui.waitForIdle()
+        assertEquals("Occurrence skipped", model.notice)
+        assertEquals("today", model.route)
+        tap("Undo")
+        assertEquals("Undone", model.notice)
+        find(hasText("Laundry") and hasClickAction()).performTouchInput { swipeLeft() }
+        ui.waitForIdle()
+        assertEquals("Occurrence skipped", model.notice)
+        ui.waitUntil(5000L) { ui.onAllNodesWithText("Laundry").fetchSemanticsNodes().isEmpty() }
+    }
+
+    @Test fun aSwipeSaysSkipBeforeItSkips() {
+        save(CreateTask("Yoga", block = block(day, "10:00"), repeatRule = RepeatRule("daily", day)))
+        show("today")
+        val card = hasText("Yoga") and hasAnyAncestor(hasTestTag("day-agenda")) and hasAnyAncestor(hasTestTag("now-next")).not()
+        find(card).performTouchInput { down(center); moveBy(androidx.compose.ui.geometry.Offset(-40f, 0f)); moveBy(androidx.compose.ui.geometry.Offset(-40f, 0f)) }
+        ui.onNodeWithText("Skip").assertIsDisplayed()
+        // Letting go too early puts the row back.
+        find(card).performTouchInput { up() }
+        ui.onNodeWithText("Skip").assertDoesNotExist()
+        assertNull(model.notice)
+        // So does a drag that something else interrupts.
+        find(card).performTouchInput { down(center); moveBy(androidx.compose.ui.geometry.Offset(-80f, 0f)); moveBy(androidx.compose.ui.geometry.Offset(-200f, 0f)); cancel() }
+        ui.onNodeWithText("Skip").assertDoesNotExist()
+        assertNull(model.notice)
+    }
+
     // ---- 3. Catch up
 
     @Test fun missedWorkHasItsOwnGroupAndOneButton() {

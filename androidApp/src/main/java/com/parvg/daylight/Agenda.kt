@@ -25,6 +25,8 @@ import java.util.Locale
 
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.*
 import androidx.compose.ui.platform.testTag
 import kotlinx.coroutines.launch
@@ -329,8 +331,22 @@ private fun Planner.skip(event:PlanEvent) {
         (t?.total?:1)>1->t?.completed.toString()+" of "+t?.total
         else->null
     }
-    Box {
-    Row(Modifier.fillMaxWidth().padding(vertical=2.dp).clip(shape).background(colors.surface)
+    // Only sideways movement counts, so scrolling the page that starts on a row still scrolls.
+    val limit=with(LocalDensity.current){72.dp.toPx()}
+    var offset by remember(e){mutableFloatStateOf(0f)}
+    val swipe=if(e.occurrenceId!=null && !e.done && !e.locked)Modifier.pointerInput(e,limit){
+        detectHorizontalDragGestures(onDragCancel={offset=0f},onDragEnd={if(offset < -limit)model.skip(e);offset=0f}){change,amount->
+            change.consume()
+            offset=(offset+amount).coerceIn(-limit*1.3f,0f)
+        }
+    } else Modifier
+    Box(swipe) {
+    // The colour turns once letting go would skip it.
+    if(offset!=0f)Box(Modifier.matchParentSize().padding(vertical=2.dp).clip(shape).background(if(offset < -limit)colors.tertiary else colors.surfaceVariant)
+        .padding(horizontal=12.dp),contentAlignment=Alignment.CenterEnd){
+        Text("Skip",style=type.labelLarge,color=if(offset < -limit)colors.surface else colors.secondary)
+    }
+    Row(Modifier.fillMaxWidth().offset{IntOffset(offset.toInt(),0)}.padding(vertical=2.dp).clip(shape).background(colors.surface)
         .border(1.dp,colors.outlineVariant,shape).combinedClickable(onClick={model.visit(e)},onLongClick={
             if(e.locked)model.unlock() else menu=true
         }).height(IntrinsicSize.Min),verticalAlignment=Alignment.CenterVertically) {
