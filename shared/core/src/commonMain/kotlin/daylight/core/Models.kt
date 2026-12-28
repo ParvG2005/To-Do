@@ -1,6 +1,9 @@
 package daylight.core
 
 import kotlinx.datetime.*
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.EncodeDefault.Mode.NEVER
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -76,10 +79,17 @@ data class Deadline(
 }
 
 @Serializable data class Dependency(val from: String, val to: String, val createdAt: Long = 0)
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable data class Template(
     val id: String, val name: String, val tasks: List<Task>, val dependencies: List<Dependency>,
     val anchor: String, val privateListId: String? = null,
-    val lastUsedAt: Long? = null
+    val lastUsedAt: Long? = null,
+    // Left out of the saved text while empty, so templates from before these fields keep their exact text.
+    @EncodeDefault(NEVER) val summary: String? = null, @EncodeDefault(NEVER) val icon: String? = null,
+    /** The kind of a [TrackStarters] tracker that goes well with this template. */
+    @EncodeDefault(NEVER) val tracker: String? = null,
+    /** Only on a built-in: the version it is, or the one the person's own copy was changed from. */
+    @EncodeDefault(NEVER) val version: Int? = null
 )
 @Serializable data class TemplateSummary(
     val id: String, val name: String, val count: Int,
