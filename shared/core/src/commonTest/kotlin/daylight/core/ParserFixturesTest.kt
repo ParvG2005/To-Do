@@ -73,6 +73,57 @@ class ParserFixturesTest {
         assertNull(gym.deadline, "a time with every… sets the rule's time of day, not a deadline")
     }
 
+    /** The capture sheet suggests “every Tue 7:30am”, so the time must work on either side of the repeat. */
+    @Test fun aTimeAfterTheRepeat() {
+        fun rule(input: String, title: String): RepeatRule {
+            val c = parser.parse(input)
+            assertEquals(title, c.title, input); assertNull(c.deadline, input)
+            return assertNotNull(c.repeatRule, input)
+        }
+        for (input in listOf("Water plants every Tue 7:30am", "Water plants every Tue at 7:30am", "Water plants 7:30am every Tue")) {
+            val r = rule(input, "Water plants")
+            assertEquals(listOf(3), r.weekdays, input); assertEquals(listOf("07:30"), r.times, input)
+        }
+        for (input in listOf("Gym every day 7am", "Gym everyday 7am", "Gym daily at 7am", "Gym every morning 7am")) {
+            val r = rule(input, "Gym")
+            assertEquals("daily", r.frequency, input); assertEquals(listOf("07:00"), r.times, input)
+        }
+        assertEquals(listOf(7, 1), rule("Laundry every sat and sun 9am", "Laundry").weekdays)
+        assertEquals(listOf(2, 4, 6), rule("Run every mon, wed and fri 6am", "Run").weekdays)
+        assertEquals((2..6).toList(), rule("Standup every weekday 10am", "Standup").weekdays)
+        assertEquals(2, rule("Water plants every other day", "Water plants").interval)
+        for (input in listOf("Pay rent every month on 1st", "Pay rent on the 1st of every month")) assertEquals(1, rule(input, "Pay rent").monthDay, input)
+        val read = parser.parse("Read every day 3pm for 20 min")
+        assertEquals("Read", read.title); assertEquals("15:00", read.block?.time); assertEquals("daily", read.repeatRule?.frequency)
+        val pill = parser.parse("Take pill every day 9pm remind me 10 min before")
+        assertEquals("Take pill", pill.title); assertEquals(listOf("21:00"), pill.repeatRule?.times); assertEquals(-10, pill.alerts.single().offsetMin)
+    }
+
+    @Test fun commonWaysToWriteADay() {
+        for ((input, title, due) in listOf(
+            Triple("Doctor day after tomorrow 5pm", "Doctor", "2026-12-17 17:00"),
+            Triple("Doctor the day after tomorrow", "Doctor", "2026-12-17"),
+            Triple("Submit form 5th jan 5pm", "Submit form", "2027-01-05 17:00"),
+            Triple("Submit form jan 5th", "Submit form", "2027-01-05"),
+            Triple("Submit form on 5th of march", "Submit form", "2027-03-05"),
+            Triple("Buy milk tmrw 6pm", "Buy milk", "2026-12-16 18:00"),
+            Triple("Pay fee tomorrow, 6pm", "Pay fee", "2026-12-16 18:00"),
+        )) {
+            val c = parser.parse(input)
+            assertEquals(title, c.title, input); assertEquals(due, deadline(c), input)
+        }
+    }
+
+    /** A date the parser only half understands stays in the title instead of landing on the wrong day. */
+    @Test fun halfADateIsLeftAlone() {
+        for (literal in listOf("Submit form 5/1 5pm", "Pay rent on 1st 5pm", "Meet Asha next week 6pm", "Pay fee by tomorrow evening",
+            "Skim the daily", "Meeting 3pm every day 7am", "Stretch every now and then 7am", "Gym every morning")) {
+            val c = parser.parse(literal)
+            assertEquals(literal, c.title, literal)
+            assertNull(c.deadline, literal); assertNull(c.block, literal); assertNull(c.repeatRule, literal)
+        }
+    }
+
     @Test fun phaseThreeReminders() {
         val dentist = parser.parse("Dentist Fri 9am remind me 1 hour before")
         assertEquals("Dentist", dentist.title); assertEquals("2026-12-18 09:00", deadline(dentist))
