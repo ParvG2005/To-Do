@@ -52,11 +52,14 @@ import kotlinx.coroutines.withContext
     ModalBottomSheet(onDismissRequest={if(requestClose())model.dismiss()},sheetState=state,
         sheetMaxWidth=600.dp,containerColor=colors.surface,contentColor=colors.onSurface,
         shape=RoundedCornerShape(topStart=12.dp,topEnd=12.dp)){
-        Column(Modifier.fillMaxWidth().imePadding().testTag("sheet-content").verticalScroll(rememberScrollState()).padding(start=20.dp,end=20.dp,bottom=22.dp),
+        Column(Modifier.fillMaxWidth().imePadding().testTag("sheet-content")
+            // Catch up scrolls its own list, with the buttons below it.
+            .then(if(kind=="catchUp")Modifier else Modifier.verticalScroll(rememberScrollState())).padding(start=20.dp,end=20.dp,bottom=22.dp),
             verticalArrangement=Arrangement.spacedBy(10.dp)) {
             when {
                 capture -> CaptureForm(model,kind,task,title,{title=it}){if(requestClose())model.dismiss()}
                 kind in listOf("schedule","deadline","repeat","postpone")->TimingSheet(model,route)
+                kind=="catchUp"->CatchUpSheet(model)
                 kind=="alerts" && task!=null->AlertsEditor(model,task)
                 kind=="edit" && task!=null->{
                     var name by rememberSaveable {mutableStateOf(task.title)}
@@ -98,6 +101,7 @@ internal fun withDictation(title:String,spoken:String)=if(title.isBlank())spoken
     var tags by rememberSaveable{mutableStateOf("")}
     var notes by rememberSaveable{mutableStateOf(model.sharedLink)}
     var menu by rememberSaveable{mutableStateOf("")}
+    var dates by rememberSaveable{mutableStateOf("")} // the date row that is open
     var choice by rememberSaveable{mutableStateOf<String?>(null)}
     val preset=choice?.let{codec.decodeFromString<Preset>(it)}
     var ignore by rememberSaveable{mutableStateOf(false)}
@@ -105,13 +109,12 @@ internal fun withDictation(title:String,spoken:String)=if(title.isBlank())spoken
     var dropDue by rememberSaveable{mutableStateOf(false)}
     var dropBlock by rememberSaveable{mutableStateOf(false)}
     var droppedAlerts by rememberSaveable{mutableStateOf(listOf<Int>())}
-    var useDate by rememberSaveable{mutableStateOf(kind=="captureDate")}
-    val firstDate=(if(kind=="captureDate")model.selectedDate else model.today).toString()
-    var date by rememberSaveable{mutableStateOf(firstDate)}
-    var timed by rememberSaveable{mutableStateOf(model.selectedTime!=null)}
-    var time by rememberSaveable{mutableStateOf(model.selectedTime?:"09:00")}
-    var block by rememberSaveable{mutableStateOf(model.selectedTime!=null)}
-    var minutes by rememberSaveable{mutableStateOf("30")}
+    // Dates set by hand, which win over typed ones. A tapped hour starts as work time and a tapped day as a deadline.
+    val tapped=model.selectedDate.toString().takeIf{kind=="captureDate"}
+    var tappedDue by rememberSaveable{mutableStateOf(tapped!=null && model.selectedTime==null)}
+    var tappedWork by rememberSaveable{mutableStateOf(tapped!=null && model.selectedTime!=null)}
+    var dueText by rememberSaveable{mutableStateOf<String?>(null)}
+    var workText by rememberSaveable{mutableStateOf<String?>(null)}
     var removeRule by rememberSaveable{mutableStateOf(false)}
     var ruleText by rememberSaveable{mutableStateOf<String?>(null)}
     var offset by rememberSaveable{mutableStateOf<Int?>(null)}
@@ -120,18 +123,19 @@ internal fun withDictation(title:String,spoken:String)=if(title.isBlank())spoken
     val input=title.replace(hashTag,"").trim()
     val hashtags=hashTag.findAll(title).map{it.groupValues[1]}.toList()
     var parsed by remember{mutableStateOf(ParsedCapture(""))}
-    val typedBlock=parsed.block.takeUnless{dropBlock}
-    val typedStart=typedBlock?.start()?:parsed.deadline.takeUnless{dropDue}
+    // Text with only a time parses as today; on a tapped day it means that day.
+    fun onTappedDay(date:String)=if(tapped!=null && date==model.today.toString())tapped else date
+    fun dueOf(p:ParsedCapture)=dueText?.let{codec.decodeFromString<Deadline>(it)}
+        ?:p.deadline?.takeUnless{dropDue}?.let{if(it.time==null)it else it.copy(date=onTappedDay(it.date),epochMillis=null)}
+        ?:tapped?.takeIf{tappedDue}?.let{Deadline(it)}?:preset?.deadline?.takeUnless{dropDue}
+    fun workOf(p:ParsedCapture)=workText?.let{codec.decodeFromString<WorkBlock>(it)}
+        ?:p.block?.takeUnless{dropBlock}?.let{it.copy(date=onTappedDay(it.date),epochMillis=null)}
+        ?:tapped?.takeIf{tappedWork}?.let{WorkBlock(date=it,time=model.selectedTime)}?:preset?.block?.takeUnless{dropBlock}
+    fun setDue(value:Deadline?){dueText=value?.let{codec.encodeToString(Deadline.serializer(),it)};if(value==null){dropDue=true;tappedDue=false}}
+    fun setWork(value:WorkBlock?){workText=value?.let{codec.encodeToString(WorkBlock.serializer(),it)};if(value==null){dropBlock=true;tappedWork=false}}
+    val due=dueOf(if(ignore)ParsedCapture("") else parsed)
+    val work=workOf(if(ignore)ParsedCapture("") else parsed)
     HoldDraft(model){list!=null && model.folder(list)?.isPrivate!=false}
-    // Until a date is picked by hand, the pickers follow the typed one, so opening Date never swaps “friday” for today.
-    LaunchedEffect(parsed,dropDue,dropBlock,useDate){
-        if(useDate)return@LaunchedEffect
-        val at=if(typedStart!=null)typedStart.time else model.selectedTime
-        date=typedStart?.date?:firstDate
-        timed=at!=null;time=at?:"09:00"
-        block=typedBlock!=null || typedStart==null && model.selectedTime!=null
-        minutes=(typedBlock?.durationMin?:30).toString()
-    }
     val store=model.store
     LaunchedEffect(input,list,model.state.settings.pauseLearning){
         if(input.isBlank()){parsed=ParsedCapture("");return@LaunchedEffect}
@@ -144,19 +148,13 @@ internal fun withDictation(title:String,spoken:String)=if(title.isBlank())spoken
     fun add(){
         if(added)return
         val raw=if(ignore)ParsedCapture(input) else codec.decodeFromString<ParsedCapture>(store.parseInList(input,list))
-        val p=raw.copy(deadline=raw.deadline.takeUnless{dropDue},block=raw.block.takeUnless{dropBlock},
-            alerts=raw.alerts.filterIndexed{i,_->i !in droppedAlerts})
-        val at=if(useDate)Deadline(date,time.takeIf{timed}) else p.deadline?:preset?.deadline
-        val work=when {
-            useDate && block->WorkBlock(date=date,time=time.takeIf{timed},durationMin=minutes.toIntOrNull()?:0)
-            useDate->null
-            else->p.block?:preset?.block
-        }
+        val p=raw.copy(alerts=raw.alerts.filterIndexed{i,_->i !in droppedAlerts})
+        val due=dueOf(raw)
+        val work=workOf(raw)
         val rule=if(removeRule)null else manualRule?:p.repeatRule?:preset?.repeatRule
-        val due=if(block && useDate)null else at
         val anchor=when {work!=null->"block";due!=null->"deadline";rule!=null->"occurrence";else->null}
         val selected=offset
-        if(selected!=null && anchor==null){menu="Date";model.error="Choose a date or repeat schedule for this alert.";return}
+        if(selected!=null && anchor==null){model.error="Choose a date or repeat schedule for this alert.";return}
         val alerts=when{
             !reminder->emptyList()
             selected!=null->listOf(Alert(anchor=requireNotNull(anchor),offsetMin=selected))
@@ -187,18 +185,13 @@ internal fun withDictation(title:String,spoken:String)=if(title.isBlank())spoken
             if(title.isEmpty())Text(if(model.talking)"Listening…" else "What do you need to do?",color=colors.secondary,style=type.titleLarge)
             inner()
         })
-    if(!ignore && (parsed.deadline!=null || parsed.block!=null || parsed.repeatRule!=null || parsed.alerts.isNotEmpty()) || useDate || hashtags.isNotEmpty() || preset!=null || manualRule!=null)Strip {
+    if(!ignore && (parsed.repeatRule!=null || parsed.alerts.isNotEmpty()) || hashtags.isNotEmpty() || preset!=null || manualRule!=null)Strip {
         if(!ignore) {
-            parsed.deadline?.takeUnless{dropDue || useDate}?.let{Chip(model.due(it)+"  ×",true){dropDue=true}}
-            typedBlock?.takeUnless{useDate}?.let{b->
-                Chip(model.due(b.start())+" · "+duration(b.durationMin)+"  ×",true){dropBlock=true}
-            }
             if(manualRule==null)parsed.repeatRule?.takeUnless{removeRule}?.let{Chip(captureRule(it)+"  ×",true){removeRule=true}}
             parsed.alerts.forEachIndexed{i,a->
                 if(i !in droppedAlerts)Chip(model.captureAlert(a)+"  ×",true){droppedAlerts=droppedAlerts+i}
             }
         }
-        if(useDate)Chip(model.due(Deadline(date,time.takeIf{timed}))+"  ×",true){useDate=false}
         if(manualRule!=null)Chip(manualRule.frequency+"  ×",true){ruleText=null}
         hashtags.forEach { tag->Chip("#$tag  ×"){change(titleAtEnd(title.replace("#$tag","").trim()))} }
         preset?.let{Chip(it.name+"  ×",true){choice=null;steps="";tags="";priority="none";list=initialList}}
@@ -210,10 +203,11 @@ internal fun withDictation(title:String,spoken:String)=if(title.isBlank())spoken
                     choice=codec.encodeToString(Preset.serializer(),suggestion)
                     list=initialList?:suggestion.listId
                     steps=suggestion.steps.joinToString("\n");tags=suggestion.tags.joinToString(", ");priority=suggestion.priority
-                    if(suggestion.durationMin!=null && suggestion.block==null){
-                        minutes=suggestion.durationMin.toString();block=true;useDate=true
-                        val at=suggestion.timeOfDay?:typedStart?.time?:model.selectedTime
-                        timed=at!=null;time=at?:"09:00"
+                    // The usual length becomes work time. It never touches the deadline.
+                    suggestion.durationMin?.takeIf{suggestion.block==null}?.let{minutes->
+                        setWork(work?.copy(durationMin=minutes)?:suggestion.timeOfDay?.let{at->
+                            WorkBlock(date=due?.date?:model.today.toString(),time=at,durationMin=minutes)
+                        }?:model.newWork(due,minutes))
                     }
                 }.padding(start=12.dp,top=8.dp,bottom=8.dp)){
                     Text(suggestion.name,style=type.titleMedium)
@@ -223,14 +217,27 @@ internal fun withDictation(title:String,spoken:String)=if(title.isBlank())spoken
             }
         }
     }
-    HorizontalDivider(color=colors.outlineVariant)
+    Panel {
+        DateRow(Icons.Rounded.Flag,"Deadline",due?.let(model::deadlineLabel),dates=="Deadline",{
+            if(due==null)setDue(Deadline(model.today.toString()))
+            dates=if(dates=="Deadline")"" else "Deadline"
+        }){setDue(null);if(dates=="Deadline")dates=""}
+        if(dates=="Deadline" && due!=null)DateFields{DeadlineFields(model,due,::setDue)}
+        HorizontalDivider(color=colors.outlineVariant)
+        DateRow(Icons.Rounded.Schedule,WORK_ON_IT,work?.let(model::workLabel),dates==WORK_ON_IT,{
+            if(work==null)setWork(model.newWork(due))
+            dates=if(dates==WORK_ON_IT)"" else WORK_ON_IT
+        }){setWork(null);if(dates==WORK_ON_IT)dates=""}
+        val late=ENDS_LATE.takeIf{work!=null && model.endsLate(work,due)}
+        if(dates==WORK_ON_IT && work!=null)DateFields{WorkFields(model,work,late,::setWork)}
+        else if(late!=null)Text(late,Modifier.padding(start=44.dp,end=14.dp,bottom=10.dp),style=type.bodySmall,color=colors.secondary)
+    }
     Strip {
         fun toggle(which:String){menu=if(menu==which)"" else which}
         if(parent==null)Chip(model.folder(list)?.name?:"Inbox",list!=null){toggle("List")}
         Chip(if(priority=="none")"Priority" else priority.replaceFirstChar{it.uppercase()},priority!="none"){toggle("Priority")}
         Chip("Alert",offset!=null || parsed.alerts.isNotEmpty()){toggle("Alert")}
         Chip("Repeat",!removeRule && (manualRule!=null || parsed.repeatRule!=null)){toggle("Repeat")}
-        Chip("Date",useDate){toggle("Date")}
         Chip("Details",advanced){advanced=!advanced}
         if(model.listen!=null)Action(Icons.Rounded.Mic,"Dictate task"){model.listen?.invoke()}
     }
@@ -254,15 +261,6 @@ internal fun withDictation(title:String,spoken:String)=if(title.isBlank())spoken
         "Alert"->Strip {
             Chip("None",!reminder){reminder=false;offset=null;menu=""}
             listOf(0,5,10,15,30,60).forEach{m->Chip(if(m==0)"At start" else "$m min before",offset==-m){reminder=true;offset=-m;menu=""}}
-        }
-        "Date"->{
-            Strip {listOf("Today","Tomorrow").forEachIndexed{i,t->Chip(t){useDate=true;date=model.today.plusDays(i.toLong()).toString()}}}
-            PickDate("Date",date){useDate=true;date=it}
-            Option("Set time",timed){useDate=true;timed=it}
-            if(timed)PickTime("Time",time,model){useDate=true;time=it}
-            Option("Reserve time",block){useDate=true;block=it}
-            if(block)NumberField("Minutes",minutes){minutes=it}
-            Primary("Use date"){useDate=true;menu=""}
         }
     }
     if(advanced || notes.isNotBlank() || steps.isNotBlank() || tags.isNotBlank()){

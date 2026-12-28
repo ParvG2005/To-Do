@@ -147,7 +147,7 @@ internal class AssistantSession(private val model: Planner) {
         model.refresh()
         DaylightAlerts.refresh(model.app)
         SurfaceServices.afterCommit(model.app)
-        model.toast(changes(current.cards.size) + " applied")
+        model.toast(changes(current.cards.size) + " applied", model.store.lastChange())
     }
 }
 

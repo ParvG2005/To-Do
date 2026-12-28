@@ -76,12 +76,13 @@ internal fun libraryRows(tasks: List<Task>, collapsed: Set<String>, root: String
 }
 
 @Composable
-fun TaskRow(model: Planner, task: Task, includeChildren: Boolean = true) {
+fun TaskRow(model: Planner, task: Task, includeChildren: Boolean = true,
+            folds: MutableState<ArrayList<String>> = rememberSaveable(task.id) { mutableStateOf(arrayListOf()) }) {
     if (!includeChildren) {
         TaskLine(model, BranchRow(task, 0, false))
         return
     }
-    var folded by rememberSaveable(task.id) { mutableStateOf(arrayListOf<String>()) }
+    var folded by folds
     val rows = remember(model.state.tasks, task, folded) {
         libraryRows(model.visible.map { if (it.id == task.id) task else it }.sortedBy { it.order }, folded.toSet(), task.id)
             .map { row -> if (task.nextOccurrenceId == null) row else
@@ -214,7 +215,8 @@ private fun TaskLine(
                     DropdownMenuItem({ Text(if (chosen) "Deselect" else "Select") }, { run { model.select(task.id) } })
                     DropdownMenuItem({ Text("Add step") }, { run { newStep = true } })
                     DropdownMenuItem({ Text("File or nest") }, { run { model.file(task.id) } })
-                    DropdownMenuItem({ Text("Schedule") }, { run { model.selectedDate = model.today; model.sheet("schedule/" + task.id) } })
+                    DropdownMenuItem({ Text("Deadline") }, { run { model.sheet("deadline/" + task.id) } })
+                    DropdownMenuItem({ Text(WORK_ON_IT) }, { run { model.selectedDate = model.today; model.sheet("schedule/" + task.id) } })
                     if (occurrence != null) {
                         DropdownMenuItem({ Text("Skip this occurrence") }, { run { skip() } })
                         DropdownMenuItem({ Text("Postpone") }, { run { model.sheet("postpone/" + task.id + "/" + occurrence) } })
@@ -378,7 +380,7 @@ fun LibraryScreen(model: Planner, id: String?) {
 private fun SelectionHeading(model: Planner, visibleIds: List<String>) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween) {
-        TextButton({ model.selection = visibleIds.toSet() }) { Text("Select all") }
+        TextButton({ model.selection = visibleIds.toSet() }, enabled = visibleIds.isNotEmpty()) { Text("Select all") }
         Text("${model.selection.size} selected", style = type.titleMedium)
         TextButton({ model.selection = emptySet() }) { Text("Done") }
     }
@@ -388,7 +390,7 @@ private fun SelectionHeading(model: Planner, visibleIds: List<String>) {
 fun BulkBar(model: Planner) {
     val ids = model.selection.toList()
     if (ids.isEmpty()) return
-    val options = listOf(Icons.Rounded.DriveFileMove to "File", Icons.Rounded.CalendarMonth to "Schedule",
+    val options = listOf(Icons.Rounded.DriveFileMove to "File", Icons.Rounded.Flag to "Deadline", Icons.Rounded.Schedule to WORK_ON_IT,
         Icons.Rounded.CheckCircleOutline to "Complete", Icons.Rounded.LocalOffer to "Tag", Icons.Rounded.DeleteOutline to "Delete")
     Panel(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
@@ -396,16 +398,19 @@ fun BulkBar(model: Planner) {
                 Column(Modifier.widthIn(min = 66.dp).clickable {
                     when (i) {
                         0 -> model.sheet("move")
-                        1 -> model.sheet("schedule/bulk")
-                        2 -> model.toggle(ids, true)
-                        3 -> model.sheet("tags")
-                        else -> model.ask("Delete selected tasks?", "Their steps will also move to Recently Deleted.", "Delete") {
-                            if (model.send(DeleteTasks(ids), "Tasks deleted")) model.selection = emptySet()
+                        1 -> model.sheet("deadline/bulk")
+                        2 -> { model.selectedDate = model.today; model.sheet("schedule/bulk") }
+                        3 -> model.toggle(ids, true)
+                        4 -> model.sheet("tags")
+                        else -> model.ask(if (ids.size == 1) "Delete 1 task?" else "Delete ${ids.size} tasks?",
+                            "Tasks and their steps stay in Recently Deleted for 30 days.", "Delete") {
+                            if (model.send(DeleteTasks(ids), if (ids.size == 1) "Task deleted" else "${ids.size} tasks deleted"))
+                                model.selection = emptySet()
                         }
                     }
                 }.padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(icon, null, tint = if (i == 4) colors.error else colors.onSurface)
-                    Text(name, style = type.labelSmall, color = if (i == 4) colors.error else colors.onSurface)
+                    Icon(icon, null, tint = if (name == "Delete") colors.error else colors.onSurface)
+                    Text(name, style = type.labelSmall, color = if (name == "Delete") colors.error else colors.onSurface)
                 }
             }
         }
@@ -428,6 +433,18 @@ fun ListsScreen(model: Planner) {
             else -> filter.removePrefix("#") in it.tags
         }
     }
+    val folds = rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    fun roots(list: String) = matches.filter { it.listId == list && (filter.isNotEmpty() || it.parentId == null) }
+        .sortedWith(compareBy({ it.done }, { it.order }))
+    // Only the open list shows tasks, less the steps folded away inside it.
+    fun shownRows(): List<String> {
+        val open = model.lists.find { it.id == expanded }?.takeIf { !it.isPrivate || model.state.unlocked } ?: return emptyList()
+        val folded = folds.value.toSet()
+        val ordered = visible.sortedBy { it.order }
+        return roots(open.id).flatMap { task -> if (filter.isNotEmpty()) listOf(task) else libraryRows(ordered, folded, task.id).map { it.task } }
+            .map { it.id }
+    }
+    SideEffect { model.openList = expanded }
     val lists = model.lists.filter { list -> filter.isBlank() || matches.any { it.listId == list.id } }
     Column {
         Header("Lists") {
@@ -439,7 +456,7 @@ fun ListsScreen(model: Planner) {
             Menu(options = listOf<Pair<String, () -> Unit>>("Tags" to { model.open("tags") },
                 "Templates" to { model.open("templates") }, "Archived" to { model.open("archive") }) + model.history())
         }
-        if (model.selection.isNotEmpty()) SelectionHeading(model, matches.map { it.id })
+        if (model.selection.isNotEmpty()) SelectionHeading(model, shownRows())
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 20.dp, vertical = 6.dp)) {
             item {
                 Row(Modifier.fillMaxWidth().clip(CircleShape).background(colors.surfaceVariant)
@@ -464,7 +481,7 @@ fun ListsScreen(model: Planner) {
             items(lists, key = { it.id }) { list ->
                 val locked = list.isPrivate && !model.state.unlocked
                 val tasks = matches.filter { it.listId == list.id }
-                val roots = tasks.filter { filter.isNotEmpty() || it.parentId == null }.sortedWith(compareBy({ it.done }, { it.order }))
+                val roots = roots(list.id)
                 val count = roots.sumOf { it.total }
                 val done = roots.sumOf { it.completed }
                 val late = tasks.count { model.overdue(it) }
@@ -492,12 +509,12 @@ fun ListsScreen(model: Planner) {
                             CircularProgressIndicator(progress = { done.toFloat() / count }, modifier = Modifier.size(20.dp),
                                 strokeWidth = 2.dp, color = colors.tertiary, trackColor = colors.outlineVariant)
                             Action(if (expanded == list.id) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                                "Show tasks in " + list.name) { expanded = if (expanded == list.id) null else list.id }
+                                (if (expanded == list.id) "Hide" else "Show") + " tasks in " + list.name) { expanded = if (expanded == list.id) null else list.id }
                         } else Action(Icons.Rounded.ChevronRight, "Open " + list.name) { open() }
                     }
                     if (!locked && expanded == list.id) for (task in roots) key(task.id) {
                         HorizontalDivider(color = colors.outlineVariant)
-                        if (filter.isEmpty()) TaskRow(model, task) else TaskLine(model, BranchRow(task, 0, false))
+                        if (filter.isEmpty()) TaskRow(model, task, folds = folds) else TaskLine(model, BranchRow(task, 0, false))
                     }
                 }
             }

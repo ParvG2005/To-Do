@@ -61,8 +61,9 @@ class CaptureTile : TileService() {
     }
 }
 
-internal data class WidgetTask(val id: String, val occurrence: String?, val title: String, val time: String) {
-    fun complete() = CompleteTasks(listOf(id), true, overrideBlocked = true, occurrenceId = occurrence)
+/** [waiting]: other tasks must finish first. Ticking it opens it in the app, where that question is asked. */
+internal data class WidgetTask(val id: String, val occurrence: String?, val title: String, val time: String, val waiting: Boolean = false) {
+    fun complete() = CompleteTasks(listOf(id), true, occurrenceId = occurrence)
 }
 internal data class WidgetDay(val tasks: List<WidgetTask> = emptyList(), val done: Int = 0, val hidden: Int = 0) {
     val remaining get() = tasks.size + hidden
@@ -107,7 +108,7 @@ internal fun projectDay(snapshot: Snapshot, plan: Plan, zone: ZoneId, system24: 
             val format = if (use24) "HH:mm" else if (it.minute == 0) "h a" else "h:mm a"
             it.format(DateTimeFormatter.ofPattern(format, locale))
         }.orEmpty()
-        WidgetTask(task.id, event.occurrenceId, task.title, formatted)
+        WidgetTask(task.id, event.occurrenceId, task.title, formatted, event.blockedBy.isNotEmpty())
     }
     return WidgetDay(items, done, day.privateCount)
 }
@@ -135,7 +136,7 @@ class CompleteWidgetTask : ActionCallback {
             val task = readWidgets(context, today = true).today.tasks.find {
                 it.id == parameters[owner] && it.occurrence.orEmpty() == parameters[occurrence].orEmpty()
             }
-            if (task != null && openLockedStore(context).command(task.complete()).succeeded) DaylightAlerts.refresh(context)
+            if (task != null && !task.waiting && openLockedStore(context).command(task.complete()).succeeded) DaylightAlerts.refresh(context)
             updateWidgets(context)
         }
 }

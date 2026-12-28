@@ -172,10 +172,11 @@ private fun TodayContent(context: Context, day: WidgetDay, tall: Boolean) {
             if (day.remaining == 0) Text(context.getString(R.string.surface_empty), style = style(colors.onSurfaceVariant, 14))
             for (task in rows) {
                 Row(GlanceModifier.fillMaxWidth().defaultWeight(), verticalAlignment = Alignment.CenterVertically) {
-                    val action = actionRunCallback<CompleteWidgetTask>(actionParametersOf(owner to task.id,
+                    val action = if (task.waiting) actionStartActivity(route(context, "task", task.id)) else actionRunCallback<CompleteWidgetTask>(actionParametersOf(owner to task.id,
                         occurrence to task.occurrence.orEmpty()))
                     Box(GlanceModifier.width(38.dp).fillMaxHeight().clickable(action), contentAlignment = Alignment.CenterStart) {
-                        Glyph(R.drawable.surface_circle, colors.onSurfaceVariant, 22, context.getString(R.string.surface_complete, task.title))
+                        Glyph(if (task.waiting) R.drawable.surface_link else R.drawable.surface_circle, colors.onSurfaceVariant, 22,
+                            context.getString(if (task.waiting) R.string.surface_waiting else R.string.surface_complete, task.title))
                     }
                     Row(GlanceModifier.defaultWeight().fillMaxHeight()
                         .clickable(actionStartActivity(route(context, "task", task.id))), verticalAlignment = Alignment.CenterVertically) {

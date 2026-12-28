@@ -131,6 +131,8 @@ fun PlanScreen(model: Planner, initialMode: Int = 1, provided: Plan? = null) {
             else -> selected.plusMonths(direction)
         }
     }
+    // Day is the only mode that lists tasks, so only there can a new task already be in sight.
+    SideEffect { model.openDay = if (mode == 0) {{ model.schedule(start, end, list, tag) }} else null }
     // Remember the result only for its exact inputs. In particular an unlocked
     // projection must never flash while the replacement locked query runs.
     val projection = key(start, end, list, tag, model.state, model.today, model.now.zone) {
@@ -514,7 +516,7 @@ private fun CapacityDays(model: Planner, plan: Plan, custom: Boolean, open: (Loc
         val event = edit.item
         val block = movedBlock(requireNotNull(event.block), edit.origin, edit.target)
         if (model.send(EditBlock(event.taskId, block, event.occurrenceId, scope), "Work block moved")) {
-            if (model.item(event.taskId)?.warning == true) model.toast("Scheduled before a prerequisite finishes")
+            if (model.item(event.taskId)?.warning == true) model.toast("Scheduled before a prerequisite finishes", model.message?.change)
         }
     }
     fun drop(item: DragItem, target: LocalDate) {

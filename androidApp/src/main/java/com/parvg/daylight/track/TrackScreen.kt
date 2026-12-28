@@ -36,8 +36,17 @@ import androidx.compose.material.icons.automirrored.rounded.ShowChart
 
 internal fun Planner.openLog(t:Tracker,quick:Boolean=false) {
     if (t.locked) unlock { sheet("trackLog/${t.id}") }
-    else if (quick && t.quickIncrement) send(LogEntry(t.id,quick=true),"Entry logged")
+    else if (quick && t.quickIncrement) send(LogEntry(t.id,quick=true),t.quickLogged())
     else sheet("trackLog/${t.id}")
+}
+/** "Water · 1 glass added". A Private tracker never says what was logged. */
+internal fun Tracker.quickLogged():String {
+    val field=quickField
+    return when {
+        isPrivate || field==null -> "Entry logged"
+        field.type=="count" -> "$name · ${field.pretty(1.0)} added"
+        else -> "$name · logged"
+    }
 }
 internal fun Planner.viewTracker(t:Tracker) {
     if (t.locked) unlock { open("tracker/${t.id}") }

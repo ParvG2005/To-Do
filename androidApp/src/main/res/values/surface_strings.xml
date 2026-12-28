@@ -19,6 +19,7 @@
     <string name="surface_today_left">Today · %1$d left</string>
     <string name="surface_empty">No tasks left today</string>
     <string name="surface_complete">Complete %1$s</string>
+    <string name="surface_waiting">Open %1$s, waiting on another task</string>
     <string name="surface_log">Log %1$s</string>
     <string name="surface_health">Health Connect</string>
     <string name="surface_health_title">Daylight and Health Connect</string>

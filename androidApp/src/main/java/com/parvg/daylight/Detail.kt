@@ -154,15 +154,19 @@ fun DetailScreen(model: Planner, id: String) {
                     }
                     HorizontalDivider(color = colors.outlineVariant)
                     val due = if (occurrence != null) occurrence.deadline else task.deadline
-                    Line("Deadline", due?.let { model.due(it) } ?: "None", Icons.Rounded.Flag) { sheet("deadline/$id") }
-                    (occurrence?.blocks ?: task.blocks).forEach { block ->
-                        val span = if (block.time == null) "All day" else "${block.durationMin} min"
-                        Line(model.due(block.start()), span, Icons.Rounded.Schedule) {
+                    Line("Deadline", due?.let(model::deadlineLabel) ?: "None", Icons.Rounded.Flag) { sheet("deadline/$id") }
+                    fun addWork() { model.selectedDate = occurrence?.start?.date?.let(LocalDate::parse) ?: model.today; sheet("schedule/$id") }
+                    val blocks = occurrence?.blocks ?: task.blocks
+                    if (blocks.isEmpty()) Line(WORK_ON_IT, "None", Icons.Rounded.Schedule, onClick = ::addWork)
+                    blocks.forEach { block ->
+                        Line(WORK_ON_IT, model.workLabel(block), Icons.Rounded.Schedule) {
                             sheet("schedule/$id/${block.id}/${occurrence?.id.orEmpty()}")
                         }
                     }
-                    TextButton({ model.selectedDate = occurrence?.start?.date?.let(LocalDate::parse) ?: model.today; sheet("schedule/$id") }) {
-                        Text("+ Add work block")
+                    if (blocks.isNotEmpty()) {
+                        if (blocks.any { model.endsLate(it, due) }) Text(ENDS_LATE, Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
+                            style = type.bodySmall, color = colors.secondary)
+                        TextButton(::addWork) { Text("+ Add more work time") }
                     }
                 }
             }

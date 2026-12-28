@@ -64,7 +64,7 @@ class UsabilityFixesTest {
             DaylightTheme("light") {
                 Box(Modifier.fillMaxSize()) { Route(model, page) }
                 model.modal?.let { key(it) { SheetContent(model, it) } }
-                model.confirmation?.let { Ask(it.title, it.message, it.positive, close = { model.confirmation = null }, action = it.action) }
+                model.confirmation?.let { Ask(it.title, it.message, it.positive, close = { model.confirmation = null }, other = it.other, action = it.action) }
             }
         }
         ui.waitForIdle()
@@ -120,28 +120,26 @@ class UsabilityFixesTest {
         assertEquals("deadline/$rent", model.modal)
     }
 
-    @Test fun openingDateKeepsTheTypedDay() {
+    @Test fun openingTheDeadlineKeepsTheTypedDay() {
         capture("dentist friday 3pm")
         waitFor("Fri 18 Dec")
-        tap("Date")
-        ui.onNodeWithText("Set time").performClick()
-        ui.waitForIdle()
-        // The typed chip is gone and the manual one carries its day.
-        ui.onAllNodesWithText("Fri 18 Dec  ×").assertCountEquals(1)
-        ui.onAllNodes(hasText("3 PM", substring = true) and hasText("×", substring = true)).assertCountEquals(0)
+        tap("Deadline")
+        tap("End of day instead")
+        // The row follows: the typed day stays, the typed time is gone.
+        waitFor("Fri 18 Dec · End of day")
+        ui.onAllNodes(hasText("Dec 3 PM", substring = true)).assertCountEquals(0)
         tap("Add")
-        val saved = model.state.tasks.single().let { it.deadline?.date ?: it.blocks.single().date }
-        assertEquals("2026-12-18", saved)
+        val saved = model.state.tasks.single().deadline
+        assertEquals("2026-12-18" to null, saved?.date to saved?.time)
     }
 
-    @Test fun aRemovedTypedDateNoLongerSeedsThePicker() {
+    @Test fun aRemovedTypedDateNoLongerSeedsTheDeadline() {
         capture("dentist friday")
         waitFor("Fri 18 Dec")
-        ui.onNodeWithText("Fri 18 Dec  ×").performClick()
-        tap("Date")
-        tap("Use date")
+        press("Remove deadline")
+        tap("Deadline")
         tap("Add")
-        assertEquals(day, model.state.tasks.single().let { it.deadline ?: it.blocks.single().start() }.date)
+        assertEquals(day, model.state.tasks.single().deadline?.date)
     }
 
     @Test fun dictationAppendsToATypedTitle() {

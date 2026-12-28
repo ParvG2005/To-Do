@@ -83,19 +83,23 @@ class SurfaceActionsTest {
     @Test fun completeWidgetUsesTheSelectedOccurrenceOnlyOnce() = runBlocking {
         val today = LocalDate.now(SurfaceServices.environment.clock())
         val prerequisite = send(CreateTask("Widget prerequisite"))
-        val id = send(CreateTask("Widget integration", prerequisites = listOf(prerequisite),
+        val id = send(CreateTask("Widget integration", prerequisiteIds = listOf(prerequisite),
             repeatRule = RepeatRule("daily", today.toString(), count = 3)))
         try {
             val row = readWidgets(app, today = true).today.tasks.single { it.id == id }
             val args = actionParametersOf(owner to id, occurrence to requireNotNull(row.occurrence))
+            // While it waits on another task, ticking it completes nothing.
+            assertTrue(row.waiting)
+            CompleteWidgetTask().onAction(app, widget, args)
+            assertEquals("open", store.occurrence(id, "$id@$today")?.status)
+            send(CompleteTasks(listOf(prerequisite), true))
             repeat(2) { CompleteWidgetTask().onAction(app, widget, args) }
             val done = requireNotNull(store.occurrence(id, "$id@$today"))
             assertEquals("done", done.status)
-            assertTrue(done.overrideBlocked)
+            assertFalse(done.overrideBlocked)
             assertEquals("open", store.occurrence(id, "$id@${today.plusDays(1)}")?.status)
             val tasks = store.readSnapshot().tasks
             assertEquals(1, tasks.single { it.id == id }.history.size)
-            assertFalse(tasks.single { it.id == prerequisite }.done)
         } finally {
             send(DeleteTasks(listOf(id, prerequisite)))
             send(DeleteNow(id, true, listOf(prerequisite)))
