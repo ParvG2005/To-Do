@@ -69,9 +69,10 @@ internal fun DaylightStore.nowRows(at: ZonedDateTime, system24: Boolean, locale:
         }
         WidgetRow("Focus · $state", if (s.locked) PRIVATE else s.title ?: "Focus timer", "focus", locked = s.locked)
     }
-    val now = view.now?.takeUnless { session?.taskId != null && it.taskId == session.taskId }
-        ?.let { row(it, listOfNotNull("Now", it.end?.let { end -> "until " + time(end) }).joinToString(" · ")) }
-    val next = view.next?.let { row(it, "Next · " + (if (it.kind == "deadline") "due " else "") + time(it.start)) }
+    // The task in the session is not said again.
+    fun NextItem.shown() = takeUnless { session?.taskId != null && it.taskId == session.taskId }
+    val now = view.now?.shown()?.let { row(it, listOfNotNull("Now", it.end?.let { end -> "until " + time(end) }).joinToString(" · ")) }
+    val next = view.next?.shown()?.let { row(it, "Next · " + (if (it.kind == "deadline") "due " else "") + time(it.start)) }
     return WidgetNow(listOfNotNull(focus, now, next), minOf(view.until, session?.endsAt?.takeIf { session.state == "running" } ?: Long.MAX_VALUE))
 }
 private const val PRIVATE = "Private"

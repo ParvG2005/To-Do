@@ -101,6 +101,13 @@ class NowNextWidgetTest {
         }
     }
 
+    /** Starting on what comes next, before its time. */
+    @Test fun theNextTaskInTheSessionIsNotSaidTwice() {
+        val run = task("Morning run", "18:00")
+        ok(store.startFocus(codec.encodeToString(FocusRequest(run, minutes = 15))))
+        assertEquals(listOf("Focus · until 10:44 AM"), read().rows.map { it.label })
+    }
+
     @Test fun aSmallWidgetKeepsWhatMattersMost() {
         task("Draft slides", "10:00"); task("Call with Priya", "13:30")
         widget(read(), DpSize(150.dp, 60.dp)) {
