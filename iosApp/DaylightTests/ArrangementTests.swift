@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 @testable import Daylight
 
@@ -29,6 +30,29 @@ import Testing
         #expect(next.tab == .today && next.path.isEmpty)
         await app.undoMessage()
         #expect(app.prefs.openingTab == "today")
+    }
+
+    /// Thousands of tasks without a day once held up the whole page, because every row was drawn at once.
+    @Test func aLongUnscheduledListDrawsOnlyWhatShows() throws {
+        let app = try TestLibrary().app
+        func seconds(_ count: Int) throws -> Double {
+            let tasks: [[String: Any]] = (0..<count).map { n in
+                ["id": "t\(n)", "title": "Task \(n)", "notes": "", "priority": "none", "links": [String](), "tags": [String](), "order": n, "total": 0, "completed": 0,
+                 "done": false, "trashRoot": false, "history": [String](), "blocks": [String](), "blockedBy": [String](), "reopenedPrerequisite": false, "warning": false,
+                 "missed": 0, "alerts": [String](), "readyToStart": false]
+            }
+            app.state.tasks = try JSONDecoder().decode([Item].self, from: JSONSerialization.data(withJSONObject: tasks))
+            let page = ScrollView { VStack { UnscheduledTray(ids: app.state.tasks.map(\.id), today: true) } }.environment(app)
+            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 800))
+            window.rootViewController = UIHostingController(rootView: page)
+            let clock = ContinuousClock()
+            let took = clock.measure { window.isHidden = false; window.layoutIfNeeded(); RunLoop.main.run(until: .now) }
+            window.isHidden = true
+            return Double(took.components.seconds) + Double(took.components.attoseconds) / 1e18
+        }
+        _ = try seconds(40)
+        let short = try seconds(40), long = try seconds(1200)
+        #expect(long < max(short, 0.05) * 8, "40 tasks took \(short) s and 1200 took \(long) s")
     }
 
     @Test func theOrderOfTodayIsKeptAndGoesBack() async throws {

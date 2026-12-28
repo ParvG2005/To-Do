@@ -328,13 +328,18 @@ struct UnscheduledTray: View {
             VStack(alignment:.leading,spacing:4) {
                 let title = "Unscheduled · \(ids.count)"
                 Group { if today { FoldHeading(section:"unscheduled",title:title) } else { Text(title).sectionLabel() } }.padding(.horizontal,12)
-                ForEach(today && model.folded("unscheduled") == true ? [] : ids,id:\.self) { id in
-                    if let item = model.state.item(id) {
-                        HStack {
-                            TaskLine(item:item,wash:false)
-                            Button { model.modal = .schedule([id]) } label: { Image(systemName:"calendar.badge.plus").frame(width:44,height:44) }
-                                .accessibilityLabel("Schedule \(item.title)")
-                        }.background(model.selecting && model.selected.contains(id) ? Color.wash : Color.clear).draggable("unscheduled:" + id)
+                // Thousands of tasks can be without a day, so only the rows near the screen are drawn.
+                if !(today && model.folded("unscheduled") == true) {
+                    LazyVStack(alignment:.leading,spacing:4) {
+                        ForEach(ids,id:\.self) { id in
+                            if let item = model.state.item(id) {
+                                HStack {
+                                    TaskLine(item:item,wash:false)
+                                    Button { model.modal = .schedule([id]) } label: { Image(systemName:"calendar.badge.plus").frame(width:44,height:44) }
+                                        .accessibilityLabel("Schedule \(item.title)")
+                                }.background(model.selecting && model.selected.contains(id) ? Color.wash : Color.clear).draggable("unscheduled:" + id)
+                            }
+                        }
                     }
                 }
             }.padding(.vertical,14).padding(.horizontal,4).background(Color.tray,in:RoundedRectangle(cornerRadius:14))

@@ -319,6 +319,24 @@ class FirstSetTest {
         assertEquals("catchUp", model.modal)
     }
 
+    /** Thousands of tasks without a day would hold up the whole page if every one was drawn at once. */
+    @Test fun aLongUnscheduledListInPlanComesInParts() {
+        repeat(130) { save(CreateTask("Loose %03d".format(it))) }
+        model.route = "plan"
+        ui.setContent { DaylightTheme("light") { PlanScreen(model, 1) } }
+        val more = hasText("Show 60 more") and hasClickAction()
+        val page = hasScrollToNodeAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)
+        ui.waitUntil(5_000) { ui.onAllNodes(page).fetchSemanticsNodes().isNotEmpty() }
+        ui.onNode(page).performScrollToNode(more)
+        val drawn = hasText("Loose ", substring = true)
+        ui.onAllNodes(drawn, useUnmergedTree = true).assertCountEquals(60)
+        ui.onNode(more).performClick()
+        ui.onAllNodes(drawn, useUnmergedTree = true).assertCountEquals(120)
+        ui.onNode(hasText("Show 10 more") and hasClickAction()).performScrollTo().performClick()
+        ui.onAllNodes(drawn, useUnmergedTree = true).assertCountEquals(130)
+        ui.onAllNodes(hasText("Show ", substring = true) and hasClickAction()).assertCountEquals(0)
+    }
+
     @Test fun aMissedTaskIsNotAlsoUnscheduledOnToday() {
         val missed = save(CreateTask("Read paper", block = block("2026-12-14", "09:00")))
         val loose = save(CreateTask("Buy milk"))

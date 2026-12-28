@@ -715,12 +715,15 @@ private fun CapacityDays(model: Planner, plan: Plan, custom: Boolean, open: (Loc
                     if (count == 0 && plan.privateCount == 0) {
                         Text("No unscheduled work", Modifier.padding(16.dp), style = type.bodyMedium, color = colors.secondary)
                     }
+                    // Thousands of tasks can be without a day, so they come in parts.
+                    var shown by rememberSaveable { mutableIntStateOf(PILLS) }
                     if (count > 0) FlowRow(Modifier.padding(10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        plan.unscheduled.forEach { id ->
+                        plan.unscheduled.take(shown).forEach { id ->
                             val task = tasks[id] ?: return@forEach
                             DragPill(DragItem(id, null), wire, task.title, task.blockedBy.isNotEmpty(), false, drag?.id == id)
                         }
                     }
+                    if (count > shown) TextButton({ shown += PILLS }, Modifier.padding(start = 10.dp, bottom = 6.dp)) { Text("Show ${minOf(PILLS, count - shown)} more") }
                     PrivatePlanRow(model, plan.privateCount)
                 }
             }
@@ -805,6 +808,9 @@ private fun CapacitySlice(first: Boolean, last: Boolean, content: @Composable Co
 
 private class DragWire(val start: (DragItem, Offset) -> Unit, val update: (Offset) -> Unit,
                        val finish: (Boolean) -> Unit, val click: (DragItem) -> Unit)
+
+/** How many unscheduled tasks Plan shows at a time. */
+private const val PILLS = 60
 
 @Composable
 private fun DragPill(item: DragItem, actions: DragWire, title: String, blocked: Boolean, overlap: Boolean, active: Boolean,

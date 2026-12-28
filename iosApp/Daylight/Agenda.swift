@@ -123,7 +123,7 @@ struct TodayScreen: View {
         }.accessibilityAddTraits(.isHeader).accessibilityValue(expanded ? "Expanded" : "Collapsed")
         if expanded {
             // Clipped, so a row swiped aside for Skip stays inside the panel.
-            VStack(spacing:0) {
+            LazyVStack(spacing:0) {
                 ForEach(events) { event in
                     if event.id != events.first?.id { Divider() }
                     EventRow(event:event)
