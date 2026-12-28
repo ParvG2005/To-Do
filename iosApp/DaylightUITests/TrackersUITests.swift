@@ -29,6 +29,16 @@ final class TrackersUITests: XCTestCase {
     private func button(_ part: String, in app: XCUIApplication) -> XCUIElement {
         app.buttons.matching(NSPredicate(format: "label CONTAINS %@", part)).firstMatch
     }
+    /// Typing lets the keyboard slide away and back for a moment, and the sheet moves with it.
+    @MainActor
+    private func settle(_ element: XCUIElement) {
+        var last = CGRect.null, still = 0
+        for _ in 0..<24 where still < 3 {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+            still = element.frame == last ? still + 1 : 0
+            last = element.frame
+        }
+    }
     /// An entry in the sheet of a date. The page behind it lists the same ones.
     @MainActor
     private func entry(_ words: String, in app: XCUIApplication) -> XCUIElement {
@@ -74,7 +84,7 @@ final class TrackersUITests: XCTestCase {
         reach(today, in: app)
         XCTAssertEqual(today.label, day(0) + ", Today, Logged, 250 ml")
         today.tap()
-        tap(button("1 glass", in: app))
+        entry("1 glass", in: app).tap()
         XCTAssertTrue(app.navigationBars["Edit entry"].waitForExistence(timeout: 8))
         tap(app.buttons["Cancel"])
         app.scrollViews.firstMatch.swipeDown(velocity: .fast)
@@ -83,6 +93,22 @@ final class TrackersUITests: XCTestCase {
         seen("3 of 8 glasses", in: app)
         tap(app.buttons["Undo"])
         seen("1 of 8 glasses", in: app)
+    }
+
+    /// On iPad the number pad once swallowed the first taps on a menu below it.
+    @MainActor
+    func testAMenuOpensOnTheFirstTapAfterANumber() {
+        let app = start()
+        tap(app.buttons["Track"])
+        tap(app.buttons["New tracker"])
+        tap(app.buttons["Continue"])
+        let value = app.textFields["Target"], menu = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Target'")).firstMatch
+        for _ in 0..<6 where !(value.exists && menu.exists && menu.isHittable) { app.collectionViews.firstMatch.swipeUp(velocity: .slow) }
+        tap(value)
+        value.typeText("9")
+        settle(menu)
+        tap(menu)
+        XCTAssertTrue(app.buttons["Entry count"].waitForExistence(timeout: 4), "The menu didn't open")
     }
 
     @MainActor

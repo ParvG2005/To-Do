@@ -167,7 +167,7 @@ struct TrackEdit: View {
                 TextField(t.starterKind == "medication" ? "Medicine name" : "Tracker name",text:$t.name)
                 if t.starterKind == "medication",let i = t.fields.firstIndex(where:{ $0.id == "dose" }) {
                     HStack {
-                        TextField("Default dose",text:Binding(get:{ t.fields[i].defaultValue ?? "" },set:{ t.fields[i].defaultValue = $0 })).keyboardType(.decimalPad)
+                        TextField("Default dose",text:Binding(get:{ t.fields[i].defaultValue ?? "" },set:{ t.fields[i].defaultValue = $0 })).numberKeys(decimal: true)
                         TextField("Unit",text:$t.fields[i].unit).frame(width:64).disabled(!t.id.isEmpty)
                             .onChange(of:t.fields[i].unit) { _,v in t.fields[i].displayUnit = v }
                     }
@@ -340,7 +340,7 @@ private struct TrackGoalEdit:View {
     let fields:[TrackField]
     var body:some View {
         Picker("Comparison",selection:$goal.atMost) { Text("At least").tag(false); Text("At most").tag(true) }.pickerStyle(.segmented)
-        HStack { Text("Value"); TextField("Target",value:$goal.target,format:.number).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
+        HStack { Text("Value"); TextField("Target",value:$goal.target,format:.number).numberKeys(decimal: true).multilineTextAlignment(.trailing)
             if let f = fields.first(where:{ $0.id == goal.fieldId }) { Text(f.unit).foregroundStyle(Color.muted) }
         }
         Picker("Target",selection:$goal.fieldId) {

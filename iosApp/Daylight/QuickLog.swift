@@ -180,7 +180,7 @@ struct LogButtons: View {
                 Wrap(spacing: 6) { ForEach(choices) { button($0) } }
             }
         }.alert(t.name, isPresented: $asking) {
-            TextField(quick.unit.isEmpty ? "Amount" : "Amount in " + quick.unit, text: $text).keyboardType(.decimalPad)
+            TextField(quick.unit.isEmpty ? "Amount" : "Amount in " + quick.unit, text: $text).numberKeys(decimal: true)
             Button("Log") {
                 guard let amount = typedAmount(text) else { return }
                 model.logQuick(t, .init(trackerId: t.id, amount: amount), said: amountText(amount, quick.unit))
@@ -265,7 +265,7 @@ struct AmountsSheet: View {
                 }
                 if amounts.count < 4 {
                     HStack {
-                        TextField(unit.isEmpty ? "Amount" : "Amount in " + unit, text: $text).keyboardType(.decimalPad).frame(minHeight: 44)
+                        TextField(unit.isEmpty ? "Amount" : "Amount in " + unit, text: $text).numberKeys(decimal: true).frame(minHeight: 44)
                         Button("Add") { if let next { amounts = (amounts + [next]).sorted(); text = "" } }.disabled(next == nil).frame(minWidth: 44, minHeight: 44)
                     }
                 }

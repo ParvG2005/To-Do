@@ -32,7 +32,10 @@ final class ArrangementUITests: XCTestCase {
             // The page itself: Today also has a small strip that scrolls sideways.
             guard let page = app.scrollViews.allElementsBoundByIndex.max(by: { $0.frame.height < $1.frame.height }) else { break }
             if element.waitForExistence(timeout: 1), element.isHittable, element.frame.maxY < page.frame.maxY - 120 { return }
+            let before = element.exists ? element.frame : .null
             page.swipeUp(velocity: 400)
+            // At the end of the page there is no more room to give.
+            if element.exists, element.isHittable, abs(element.frame.minY - before.minY) < 1 { return }
         }
         XCTFail("Couldn't reach \(element)", file: file, line: line)
     }

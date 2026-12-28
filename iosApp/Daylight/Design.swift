@@ -223,3 +223,10 @@ extension UINavigationController: @retroactive UIGestureRecognizerDelegate {
         viewControllers.count > 1
     }
 }
+extension View {
+    /// The number pad, but on iPad the keyboard that starts with its digits. There the pad is a popover that turns into a keyboard
+    /// when a menu opens, which moves the sheet and closes the menu.
+    func numberKeys(decimal: Bool) -> some View {
+        keyboardType(UIDevice.current.userInterfaceIdiom == .pad ? .numbersAndPunctuation : decimal ? .decimalPad : .numberPad)
+    }
+}

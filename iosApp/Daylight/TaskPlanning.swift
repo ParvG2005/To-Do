@@ -16,7 +16,7 @@ struct BlockFields: View {
         else {
             HStack {
                 Text("Minutes")
-                TextField("Minutes",value:$block.durationMin,format:.number).keyboardType(.numberPad).multilineTextAlignment(.trailing)
+                TextField("Minutes",value:$block.durationMin,format:.number).numberKeys(decimal: false).multilineTextAlignment(.trailing)
                 Stepper("Duration",value:$block.durationMin,in:1...525600,step:5).labelsHidden()
             }
         }

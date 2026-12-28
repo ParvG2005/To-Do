@@ -119,7 +119,7 @@ struct ReminderEditor: View {
                         DatePicker("Time", selection: $moment, displayedComponents: .hourAndMinute)
                     } else if mode != "at" {
                         HStack {
-                            TextField("Minutes", value: $minutes, format: .number).keyboardType(.numberPad)
+                            TextField("Minutes", value: $minutes, format: .number).numberKeys(decimal: false)
                             Text("minutes").foregroundStyle(Color.muted)
                             Stepper("Minutes", value: $minutes, in: 1...525600).labelsHidden()
                         }

@@ -125,7 +125,7 @@ struct TrackLog: View {
         switch f.type {
         case "number","count","duration":
             HStack {
-                TextField("0",text:text(f)).keyboardType(.decimalPad).font(.head(24)).accessibilityLabel(f.name)
+                TextField("0",text:text(f)).numberKeys(decimal: true).font(.head(24)).accessibilityLabel(f.name)
                 Text(f.displayUnit).foregroundStyle(Color.muted)
                 if f.type == "count" {
                     Stepper("Count",value:Binding(get:{ Int(Double(values[f.id]?.value ?? "") ?? 0) },set:{ text(f).wrappedValue = String($0) }),in:0...999999).labelsHidden()
