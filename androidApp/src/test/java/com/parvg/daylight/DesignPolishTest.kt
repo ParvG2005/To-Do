@@ -451,6 +451,8 @@ class DesignPolishTest {
     @Test fun aDayOnItsOwnKeepsItsCapital() {
         save(CreateTask("Pay rent", listId = save(CreateList("Hostel")), deadline = Deadline("2026-12-14")))
         show("list/" + model.state.lists.single { it.name == "Hostel" }.id)
-        find(hasText("Yesterday"), true)
+        // In a row it follows "Due", so there it has none.
+        find(hasText("Due yesterday"), true)
+        assertEquals("Yesterday", model.due(Deadline("2026-12-14")))
     }
 }

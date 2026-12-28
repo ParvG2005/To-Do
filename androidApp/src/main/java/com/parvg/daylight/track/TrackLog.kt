@@ -137,37 +137,13 @@ private fun TrackField.stored(v:TrackValue,original:TrackValue?):TrackValue {
                             else Hint(stringResource(R.string.track_optional))
                         }
                     }
-                    when(f.type) {
-                        "single","multi" -> FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                            f.options.forEach { o -> TrackChip(o.name,v?.choices?.contains(o.id)==true) { select(f,o.id) } }
-                            TextButton({adding=f.id}) { Icon(Icons.Rounded.Add,null);Text(stringResource(R.string.track_add_option)) }
-                        }
-                        "time" -> {
-                            val fixedDose=f.role=="scheduledTime" && (occurrence!=null || entry?.source=="reminder")
-                            if(fixedDose) Hint(model.clock(v?.value.orEmpty()))
-                            else TrackTime(model,v?.value ?: current.toLocalTime().truncatedTo(ChronoUnit.MINUTES).toString()) {
-                                set(f.id,TrackValue(f.id,it))
-                            }
-                        }
-                        "scale" -> FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                            for(i in 1..5) TrackChip(i.toString(),v?.value==i.toString()) {set(f.id,TrackValue(f.id,i.toString()))}
-                        }
-                        "yesNo" -> FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                            val labels=if(f.role=="medicationTaken") listOf("Taken","Skipped") else listOf("Yes","No")
-                            labels.forEachIndexed { i,name->
-                                val value=(i==0).toString()
-                                TrackChip(name,v?.value==value) {set(f.id,TrackValue(f.id,value))}
-                            }
-                        }
-                        "derived" -> {
-                            val computed=runCatching { TrackMath.values(t,stored(),health=true) }
-                                .getOrNull()?.find { it.fieldId==f.id }?.value?.toDoubleOrNull()
-                            Text(computed?.let { f.pretty(it) } ?: "—",style=fonts.headlineSmall)
-                        }
-                        else -> TrackInput(f.displayUnit.ifEmpty { f.name },v?.value.orEmpty(),number=f.type!="text",multiline=f.type=="text") {
-                            set(f.id,it.takeIf(String::isNotBlank)?.let { raw->TrackValue(f.id,raw) })
-                        }
-                    }
+                    val fixedDose=f.role=="scheduledTime" && (occurrence!=null || entry?.source=="reminder")
+                    if(fixedDose) Hint(model.clock(v?.value.orEmpty()))
+                    else if(f.type=="derived") {
+                        val computed=runCatching { TrackMath.values(t,stored(),health=true) }
+                            .getOrNull()?.find { it.fieldId==f.id }?.value?.toDoubleOrNull()
+                        Text(computed?.let { f.pretty(it) } ?: "—",style=fonts.headlineSmall)
+                    } else FieldInput(model,f,v,{select(f,it)},{adding=f.id}) { set(f.id,it) }
                 }
             }
         }
@@ -204,5 +180,53 @@ private fun TrackField.stored(v:TrackValue,original:TrackValue?):TrackValue {
                 t=t.replacing(f.copy(options=f.options+option)); select(f,option.id);adding=null
             },enabled=name.isNotBlank()) { Text("Add") } },
             dismissButton={TextButton({adding=null}) { Text(stringResource(R.string.track_cancel)) }})
+    }
+}
+
+/** The control for one value of a tracker. [more] adds an option where that is possible. */
+@Composable private fun FieldInput(model:Planner,f:TrackField,v:TrackValue?,select:(String)->Unit,more:(()->Unit)?,set:(TrackValue?)->Unit) {
+    when(f.type) {
+        "single","multi" -> FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+            f.options.forEach { o -> TrackChip(o.name,v?.choices?.contains(o.id)==true) { select(o.id) } }
+            if(more!=null) TextButton(more) { Icon(Icons.Rounded.Add,null);Text(stringResource(R.string.track_add_option)) }
+        }
+        "time" -> TrackTime(model,v?.value ?: model.now.toLocalTime().truncatedTo(ChronoUnit.MINUTES).toString()) {
+            set(TrackValue(f.id,it))
+        }
+        "scale" -> FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+            for(i in 1..5) TrackChip(i.toString(),v?.value==i.toString()) {set(TrackValue(f.id,i.toString()))}
+        }
+        "yesNo" -> FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            val labels=if(f.role=="medicationTaken") listOf("Taken","Skipped") else listOf("Yes","No")
+            labels.forEachIndexed { i,name->
+                val value=(i==0).toString()
+                TrackChip(name,v?.value==value) {set(TrackValue(f.id,value))}
+            }
+        }
+        else -> TrackInput(f.displayUnit.ifEmpty { f.name },v?.value.orEmpty(),number=f.type!="text",multiline=f.type=="text") {
+            set(it.takeIf(String::isNotBlank)?.let { raw->TrackValue(f.id,raw) })
+        }
+    }
+}
+
+/** What finishing a task logs to [t], as part of another form. [values] and [change] use the units the tracker stores. */
+@Composable internal fun LinkValues(model:Planner,t:Tracker,values:List<TrackValue>,change:(List<TrackValue>)->Unit) {
+    val fields=t.fields.filterNot { it.hidden || it.type=="derived" }
+    // As typed: converting back and forth would change the text under the cursor.
+    var shown by draft<List<TrackValue>>(t.id) {
+        fields.mapNotNull { f -> values.find { it.fieldId==f.id }?.let(f::displayEntry) ?: f.defaultValue?.let { TrackValue(f.id,it) } }
+    }
+    fields.forEach { f ->
+        val v=shown.find { it.fieldId==f.id }
+        fun set(value:TrackValue?) {
+            shown=shown.filterNot { it.fieldId==f.id }+listOfNotNull(value)
+            change(shown.mapNotNull { t.field(it.fieldId)?.stored(it,null) })
+        }
+        Hint(if(f.required) f.name else f.name+" · "+stringResource(R.string.track_optional))
+        FieldInput(model,f,v,{ id ->
+            val now=v?.choices.orEmpty()
+            val next=if(f.type=="single") listOf(id) else if(id in now) now-id else now+id
+            set(next.takeIf { it.isNotEmpty() }?.let { TrackValue(f.id,choices=it) })
+        },null,::set)
     }
 }
