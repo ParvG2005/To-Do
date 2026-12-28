@@ -166,7 +166,7 @@ struct FolderContent: View {
         let done = roots.reduce(0) { $0 + $1.completed }
         ScrollView {
             VStack(alignment:.leading,spacing:16) {
-                if model.selecting { SelectionHeader(items:model.state.visible.filter { $0.listId == folder.id && (!ready || $0.ready) }) }
+                if model.selecting { SelectionHeader(items:ready ? model.state.visible.filter { $0.listId == folder.id && $0.ready } : model.state.rows(roots,closed:model.closed)) }
                 else {
                     HStack {
                         NavBack(title:folder.archived ? "Archived" : "Lists")
@@ -219,18 +219,18 @@ struct Branch: View {
     let depth: Int
     /// False only for a flat list (no row has steps): then no chevron column is needed at all.
     var outline = true
-    @State private var expanded = true
     @State private var target = false
     var body: some View {
         let children = model.state.children(item.id).openFirst
+        let expanded = !model.closed.contains(item.id)
         VStack(spacing:0) {
             HStack(spacing:0) {
                 // The chevron column is always reserved, so a row's text indent depends only on its depth:
                 // a child never sits left of a parent that happens to have a disclosure chevron.
                 Group {
                     if !children.isEmpty {
-                        Button { expanded.toggle() } label: { Image(systemName:expanded ? "chevron.down":"chevron.right").font(.caption).frame(width:Self.chevron,height:44) }
-                            .accessibilityLabel(expanded ? "Collapse":"Expand")
+                        Button { if expanded { model.closed.insert(item.id) } else { model.closed.remove(item.id) } } label: { Image(systemName:expanded ? "chevron.down":"chevron.right").font(.caption).frame(width:Self.chevron,height:44) }
+                            .accessibilityLabel("Steps of \(item.title)").accessibilityValue(expanded ? "Expanded" : "Collapsed")
                     } else if outline { Color.clear.frame(width:Self.chevron,height:1).accessibilityHidden(true) }
                 }
                 TaskLine(item:item)
@@ -247,7 +247,7 @@ struct Branch: View {
                 fields["listId"] = item.listId
                 if location.x > Self.indent(depth) + (outline ? Self.chevron : 0) + 50 && location.y > 13 && location.y < 45 {
                     fields["parentId"] = item.id
-                    expanded = true
+                    model.closed.remove(item.id)
                 } else {
                     fields["parentId"] = item.parentId
                     let siblings = model.state.tasks.filter { $0.listId == item.listId && $0.parentId == item.parentId && $0.deletedAt == nil && $0.id != source.id }

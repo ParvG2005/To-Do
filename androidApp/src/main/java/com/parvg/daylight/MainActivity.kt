@@ -42,6 +42,8 @@ import com.parvg.daylight.track.*
 import kotlinx.coroutines.*
 import android.net.Uri
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.*
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.layout.onSizeChanged
 
@@ -176,7 +178,7 @@ private val tabs=listOf("today","inbox","lists","plan","track")
     SyncAppearance(model)
     val nav=rememberNavController()
     val entry by nav.currentBackStackEntryAsState()
-    val current=entry?.arguments?.getString("page")?:"today"
+    val current=entry?.let{it.arguments?.getString("page")?:it.destination.route}?:"today"
     val root=current in tabs
     val icons=listOf(Icons.Rounded.Today,Icons.Rounded.Inbox,Icons.Rounded.Checklist,Icons.Rounded.CalendarMonth,Icons.Rounded.ShowChart)
     LaunchedEffect(current){model.route=current;model.selection=emptySet()}
@@ -185,13 +187,20 @@ private val tabs=listOf("today","inbox","lists","plan","track")
             // Never pop the Today start destination (a double-tapped back arrow did), or the
             // Today tab has nothing to return to and system Back leaves the app from a tab.
             "back"->if(nav.previousBackStackEntry!=null)nav.popBackStack()
-            "today"->if(!nav.popBackStack("today",false))nav.navigate("today"){popUpTo(nav.graph.id){inclusive=true};launchSingleTop=true}
-            else-> nav.navigate("page/"+Uri.encode(route)) {
-                if(route in tabs)popUpTo("today")
-                // All pushed screens share the page/{page} destination. Single-top
-                // would replace the previous page even when its argument differs.
-                launchSingleTop=route in tabs
+            in tabs->{
+                // Screens pushed on a tab close first, so a tab always opens at its own page. Each tab
+                // is a destination of its own: leaving one keeps its scroll position for the way back.
+                while(nav.currentDestination?.route !in tabs && nav.popBackStack())Unit
+                when {
+                    nav.currentDestination?.route==route->Unit
+                    route!="today"->nav.navigate(route){popUpTo("today"){saveState=true};launchSingleTop=true;restoreState=true}
+                    !nav.popBackStack("today",inclusive=false,saveState=true)->
+                        nav.navigate("today"){popUpTo(nav.graph.id){inclusive=true};launchSingleTop=true}
+                }
             }
+            // All pushed screens share the page/{page} destination. Single-top would
+            // replace the previous page even when its argument differs.
+            else->nav.navigate("page/"+Uri.encode(route))
         }
     }
     LaunchedEffect(Unit){
@@ -214,15 +223,11 @@ private val tabs=listOf("today","inbox","lists","plan","track")
                 Column(Modifier.fillMaxSize()){
                     Box(Modifier.weight(1f).onSizeChanged{pageHeight=it.height}){
                         NavHost(nav,startDestination="today"){
-                            composable("today"){ Route(model,"today") }
+                            for(tab in tabs)composable(tab){ Route(model,tab) }
                             composable("page/{page}") { Route(model,it.arguments?.getString("page").orEmpty()) }
                         }
                     }
-                    model.notice?.let { message ->
-                        Snackbar(Modifier.padding(horizontal=20.dp,vertical=4.dp),shape=RoundedCornerShape(24.dp),
-                            containerColor=if(colors.background==Color(0xff141518))colors.surfaceVariant else colors.onBackground,
-                            contentColor=Color.White,action={if(model.state.canUndo)TextButton({model.send(Undo)}){Text("Undo",color=Color(0xffaeb9ff))}}){ Text(message,maxLines=1,overflow=TextOverflow.Ellipsis) }
-                    }
+                    model.message?.let { MessageBar(model,it) }
                     if(model.selection.isNotEmpty()) BulkBar(model)
                     else if(root || current.startsWith("list/") && model.folder(current.substringAfter('/'))?.let{!it.archived && (!it.isPrivate || model.state.unlocked)}==true) {
                         val slot=orbUsesSlot(model,orb)
@@ -261,14 +266,26 @@ private val tabs=listOf("today","inbox","lists","plan","track")
     Dialogs(model)
 }
 
-@Composable private fun Dialogs(model:Planner) {
+/** What just happened, read aloud by screen readers. Undo reverses only that change. */
+@Composable internal fun MessageBar(model:Planner,message:Notice) {
+    val actions=listOfNotNull(message.view?.let{id->"View" to {model.notice=null;model.open("task/"+id)}},
+        message.change?.let{change->"Undo" to {model.undo(change)}})
+    Snackbar(Modifier.padding(horizontal=20.dp,vertical=4.dp).semantics{liveRegion=LiveRegionMode.Polite},shape=RoundedCornerShape(24.dp),
+        containerColor=if(colors.background==Color(0xff141518))colors.surfaceVariant else colors.onBackground,contentColor=Color.White,
+        // Large text needs the whole width for the sentence.
+        actionOnNewLine=LocalDensity.current.fontScale>1.3f && actions.isNotEmpty(),
+        action=if(actions.isEmpty())null else {{
+            Row { actions.forEach{(label,run)->TextButton(run){Text(label,color=Color(0xffaeb9ff))}} }
+        }}){ Text(message.text,maxLines=4,overflow=TextOverflow.Ellipsis) }
+}
+@Composable internal fun Dialogs(model:Planner) {
     model.modal?.let { route -> key(route) {
         if (route == "assistant") {
             if (model.pro.assistantEnabled) AssistantWindow(model)
             else LaunchedEffect(Unit) { model.dismiss() }
         } else SheetContent(model, route)
     } }
-    model.confirmation?.let { request->Ask(request.title,request.message,request.positive,close={model.confirmation=null},action=request.action) }
+    model.confirmation?.let { request->Ask(request.title,request.message,request.positive,other=request.other,close={model.confirmation=null},action=request.action) }
     model.error?.let { text->AlertDialog(onDismissRequest={model.error=null},title={Text("Daylight")},text={Text(text)},confirmButton={TextButton({model.error=null}){Text("OK")}}) }
 }
 

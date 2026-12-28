@@ -24,6 +24,7 @@ import com.parvg.daylight.Ask
 import com.parvg.daylight.HoldDraft
 import com.parvg.daylight.Planner
 import com.parvg.daylight.R
+import com.parvg.daylight.expander
 import daylight.core.*
 import java.time.*
 import java.time.format.DateTimeFormatter
@@ -107,10 +108,52 @@ private fun starterCopy(model:Planner,original:Tracker):Tracker {
         alerts=if(medication) listOfNotNull(alert?.let { Alert("dose","occurrence",offsetMin=it,isDefault=true) }) else original.alerts)
 }
 
+@Composable private fun Modifier.choice(chosen:Boolean,choose:()->Unit)=clip(panelShape)
+    .background(if(chosen) palette.primaryContainer else palette.surface)
+    .border(1.dp,if(chosen) palette.primary else palette.outlineVariant,panelShape)
+    .clickable(onClick=choose).semantics { this.selected=chosen }
+@Composable private fun StarterTile(t:Tracker,detail:String,chosen:Boolean,modifier:Modifier,choose:()->Unit) {
+    Column(modifier.fillMaxHeight().heightIn(min=99.dp).choice(chosen,choose).padding(horizontal=4.dp,vertical=10.dp),
+        verticalArrangement=Arrangement.spacedBy(4.dp,Alignment.CenterVertically),horizontalAlignment=Alignment.CenterHorizontally) {
+        Icon(t.glyph,null,tint=if(chosen) palette.primary else palette.secondary)
+        Text(t.name,textAlign=TextAlign.Center,style=fonts.labelLarge)
+        Hint(detail)
+    }
+}
+/** A group of templates: its name and a few of the trackers inside, and the tiles when it is open. */
+@Composable private fun StarterGroupBox(group:StarterGroup,starters:List<Tracker>,open:Boolean,holdsChoice:Boolean,toggle:()->Unit,
+                                        tile:@Composable (Tracker,Modifier)->Unit) {
+    if(starters.isEmpty()) return
+    TrackBox {
+        Row(Modifier.fillMaxWidth().expander(open,toggle).heightIn(min=56.dp).padding(horizontal=14.dp,vertical=8.dp),
+            horizontalArrangement=Arrangement.spacedBy(12.dp),verticalAlignment=Alignment.CenterVertically) {
+            Icon(glyphs[group.icon] ?: Icons.Rounded.Star,null,tint=if(holdsChoice) palette.primary else palette.secondary)
+            Column(Modifier.weight(1f)) {
+                Text(group.name,style=fonts.titleMedium)
+                Hint(starters.take(3).joinToString { it.name }+if(starters.size>3) "…" else "")
+            }
+            Icon(if(open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,null,tint=palette.secondary)
+        }
+        if(open) {
+            val columns = if(LocalDensity.current.fontScale > 1.35f) 2 else 3
+            Column(Modifier.padding(start=10.dp,end=10.dp,bottom=10.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                starters.chunked(columns).forEach { row ->
+                    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                        row.forEach { tile(it,Modifier.weight(1f)) }
+                        repeat(columns-row.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable private fun ColumnScope.ChooseStarter(model:Planner,data:TrackData,requestClose:()->Boolean,close:()->Unit) {
     var selected by rememberSaveable { mutableStateOf(data.starters.indexOfFirst { it.starterKind=="water" }.coerceAtLeast(0)) }
     var editing by rememberSaveable { mutableStateOf(false) }
     val starter = data.starters.getOrNull(selected) ?: return
+    // One group is open at a time; the chosen template's group opens first.
+    var open by rememberSaveable { mutableStateOf(data.starterGroups.firstOrNull { starter.starterKind in it.kinds }?.name.orEmpty()) }
     if(editing) {
         androidx.activity.compose.BackHandler { if(requestClose()) editing=false }
         EditTracker(model,starterCopy(model,starter),close)
@@ -121,26 +164,19 @@ private fun starterCopy(model:Planner,original:Tracker):Tracker {
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)) {
         Text(stringResource(R.string.track_templates),style=fonts.headlineMedium)
         Hint(stringResource(R.string.track_customise))
-        TrackSection("Templates")
-        val columns = if(LocalDensity.current.fontScale > 1.35f) 2 else 3
-        data.starters.chunked(columns).forEachIndexed { group,row ->
-            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                row.forEachIndexed { col,t ->
-                    val index=group*columns+col
-                    val chosen=selected==index
-                    Column(Modifier.weight(1f).fillMaxHeight().heightIn(min=99.dp).clip(panelShape)
-                        .background(if(chosen) palette.primaryContainer else palette.surface)
-                        .border(1.dp,if(chosen) palette.primary else palette.outlineVariant,panelShape)
-                        .clickable {selected=index}.semantics { this.selected=chosen }
-                        .padding(horizontal=4.dp,vertical=10.dp),
-                        verticalArrangement=Arrangement.spacedBy(4.dp,Alignment.CenterVertically),
-                        horizontalAlignment=Alignment.CenterHorizontally) {
-                        Icon(t.glyph,null,tint=if(chosen) palette.primary else palette.secondary)
-                        Text(t.name,textAlign=TextAlign.Center,style=fonts.labelLarge)
-                        Hint(starterDetails.getOrNull(index) ?: "")
-                    }
-                }
-                repeat(columns-row.size) { Spacer(Modifier.weight(1f)) }
+        data.starterGroups.forEach { group ->
+            val starters = group.kinds.mapNotNull { kind -> data.starters.firstOrNull { it.starterKind==kind } }
+            StarterGroupBox(group,starters,open==group.name,starter in starters,{ open=if(open==group.name) "" else group.name }) { t,modifier ->
+                val index=data.starters.indexOf(t)
+                StarterTile(t,starterDetails.getOrNull(index) ?: "",selected==index,modifier) { selected=index }
+            }
+        }
+        data.starters.indexOfFirst { it.starterKind==null }.takeIf { it>=0 }?.let { own ->
+            val chosen=selected==own
+            Row(Modifier.fillMaxWidth().choice(chosen) { selected=own }.heightIn(min=56.dp).padding(horizontal=14.dp,vertical=8.dp),
+                horizontalArrangement=Arrangement.spacedBy(12.dp),verticalAlignment=Alignment.CenterVertically) {
+                Icon(data.starters[own].glyph,null,tint=if(chosen) palette.primary else palette.secondary)
+                Column { Text("Build your own",style=fonts.titleMedium); Hint(starterDetails.getOrNull(own) ?: "") }
             }
         }
         TrackSection("Fields")

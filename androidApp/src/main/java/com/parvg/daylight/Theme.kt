@@ -24,6 +24,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.*
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.semantics.*
 
 val colors: ColorScheme @Composable get() = MaterialTheme.colorScheme
 val type: Typography @Composable get() = MaterialTheme.typography
@@ -134,7 +135,14 @@ private val fonts = Typography(
         confirmButton={TextButton({action(text.trim());close()},enabled=text.isNotBlank()){Text(submit)}},
         dismissButton={TextButton(close){Text("Cancel")}})
 }
-@Composable fun Ask(title:String,body:String,positive:String,negative:String="Cancel",close:()->Unit,action:()->Unit) {
+@Composable fun Ask(title:String,body:String,positive:String,negative:String="Cancel",close:()->Unit,other:Pair<String,()->Unit>?=null,action:()->Unit) {
     AlertDialog(onDismissRequest=close,title={Text(title)},text={Text(body)},confirmButton={TextButton({close();action()}){Text(positive)}},
-        dismissButton={TextButton(close){Text(negative)}})
+        dismissButton={
+            other?.let{(label,invoke)->TextButton({close();invoke()}){Text(label)}}
+            TextButton(close){Text(negative)}
+        })
 }
+/** Opens and closes a group. Screen readers hear which it is now and what a tap does. */
+internal fun Modifier.expander(open:Boolean,change:()->Unit)=
+    clickable(onClickLabel=if(open)"Collapse" else "Expand",role=Role.Button,onClick=change)
+        .semantics{stateDescription=if(open)"Expanded" else "Collapsed"}

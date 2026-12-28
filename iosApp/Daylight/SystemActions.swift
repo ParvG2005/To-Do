@@ -147,7 +147,7 @@ extension Planner {
         guard await unlock() else { error = lock.message; return false }
         return send(op,fields,toast:toast)
     }
-    func undo() { Task { await sendUnlocking("undo") } }
+    func undo() { Task { if await sendUnlocking("undo") { show(Message(text:"Undone")) } } }
     func redo() { Task { await sendUnlocking("redo") } }
 
     func keyboardComplete() {
@@ -188,11 +188,11 @@ struct KeyboardActions: View {
             Button("Undo last change") { model.undo() }.keyboardShortcut("z").disabled(!model.state.canUndo)
             Button("Redo last change") { model.redo() }.keyboardShortcut("z",modifiers:[.command,.shift]).disabled(!model.state.canRedo)
             ForEach(Array(SectionTab.allCases.enumerated()),id:\.offset) { index, tab in
-                Button("Switch to " + tab.rawValue) { model.deselect(); model.path = []; model.tab = tab }
+                Button("Switch to " + tab.rawValue) { model.select(tab) }
                     .keyboardShortcut(KeyEquivalent(Character(String(index+1))))
             }
         }
-        .disabled(model.modal != nil || !model.toConfirm.isEmpty || model.blockedAction != nil)
+        .disabled(model.modal != nil || !model.toConfirm.isEmpty || model.finishing != nil || model.askingUndo || model.blockedAction != nil)
         .accessibilityHidden(true).opacity(0).frame(width:0,height:0).clipped().allowsHitTesting(false)
     }
 }

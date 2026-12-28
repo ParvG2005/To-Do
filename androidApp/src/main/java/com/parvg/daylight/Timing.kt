@@ -30,21 +30,26 @@ import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
+import android.content.Context
 
+internal fun pickDate(context:Context,date:String,onChange:(String)->Unit) {
+    val d=LocalDate.parse(date)
+    DatePickerDialog(context,{_,y,m,day->onChange(LocalDate.of(y,m+1,day).toString())},d.year,d.monthValue-1,d.dayOfMonth).show()
+}
+private fun Planner?.clock24(context:Context)=when(this?.state?.settings?.timeFormat){"24"->true;"12"->false;else->android.text.format.DateFormat.is24HourFormat(context)}
+internal fun pickTime(context:Context,model:Planner?,time:String,onChange:(String)->Unit) {
+    val t=LocalTime.parse(time)
+    TimePickerDialog(context,{_,h,m->onChange(LocalTime.of(h,m).toString())},t.hour,t.minute,model.clock24(context)).show()
+}
 @Composable internal fun PickDate(label:String,date:String,onChange:(String)->Unit) {
     val c=LocalContext.current
-    val d=LocalDate.parse(date)
-    Line(label,d.format(DateTimeFormatter.ofPattern("EEE d MMM yyyy")),Icons.Rounded.CalendarToday){
-        DatePickerDialog(c,{_,y,m,day->onChange(LocalDate.of(y,m+1,day).toString())},d.year,d.monthValue-1,d.dayOfMonth).show()
-    }
+    Line(label,LocalDate.parse(date).format(DateTimeFormatter.ofPattern("EEE d MMM yyyy")),Icons.Rounded.CalendarToday){pickDate(c,date,onChange)}
 }
 @Composable internal fun PickTime(label:String,time:String,model:Planner?=null,onChange:(String)->Unit) {
     val c=LocalContext.current
     val t=LocalTime.parse(time)
-    val use24=when(model?.state?.settings?.timeFormat){"24"->true;"12"->false;else->android.text.format.DateFormat.is24HourFormat(c)}
-    Line(label,model?.time(time)?:t.format(DateTimeFormatter.ofPattern(if(use24)"HH:mm" else if(t.minute==0)"h a" else "h:mm a")),Icons.Rounded.Schedule){
-        TimePickerDialog(c,{_,h,m->onChange(LocalTime.of(h,m).toString())},t.hour,t.minute,use24).show()
-    }
+    Line(label,model?.time(time)?:t.format(DateTimeFormatter.ofPattern(if(model.clock24(c))"HH:mm" else if(t.minute==0)"h a" else "h:mm a")),
+        Icons.Rounded.Schedule){pickTime(c,model,time,onChange)}
 }
 @Composable internal fun NumberField(label:String,text:String,change:(String)->Unit){
     OutlinedTextField(text,{if(it.length<=6 && it.all(Char::isDigit))change(it)},label={Text(label)},
@@ -187,54 +192,73 @@ internal fun postponeDefault(start:Deadline,today:LocalDate):Deadline {
     val occurrence=path.getOrNull(if(kind=="schedule")3 else 2)?.takeIf{it.isNotBlank()}
     val instance=remember(id,occurrence,model.state){occurrence?.let{model.store.occurrence(id,it)}}
     val block=(instance?.blocks?:task?.blocks)?.find{it.id==path.getOrNull(2)}
-    val base=when { due->task?.deadline;kind=="postpone"->instance?.start?.let{postponeDefault(it,model.today)};else->block?.start() }
-    var date by rememberSaveable{mutableStateOf(base?.date?:(if(due)model.today else model.selectedDate).toString())}
-    var timed by rememberSaveable{mutableStateOf(base?.let{it.time!=null}?:!due)}
-    var time by rememberSaveable{mutableStateOf(base?.time?:"09:00")}
-    var length by rememberSaveable{mutableStateOf((block?.durationMin?:30).toString())}
-    var days by rememberSaveable{mutableStateOf((block?.days?:1).toString())}
+    val today=model.today.toString()
+    // New work follows the deadline, unless another day was open when it was added.
+    var value by timing(when(kind) {
+        "deadline"->task?.deadline?:Deadline(today)
+        "postpone"->instance?.start?.let{postponeDefault(it,model.today)}?:Deadline(today)
+        else->block?.start()?:if(model.selectedDate==model.today)model.newWork(task?.deadline).start()
+            else Deadline(model.selectedDate.toString(),"09:00",model.now.zone.id)
+    })
+    var length by rememberSaveable{mutableStateOf(block?.durationMin?:30)}
+    var days by rememberSaveable{mutableStateOf(block?.days?:1)}
     var scope by rememberSaveable{mutableStateOf(if(occurrence==null)"all" else if(kind=="repeat")"future" else "one")}
-    var zone by rememberSaveable{mutableStateOf(base?.zone?:model.now.zone.id)}
-    fun submit(command:Command) { if(model.send(command,"Schedule updated")){model.dismiss();model.selection=emptySet()} }
-    Text(when(kind){"postpone"->"Postpone to";"deadline"->"Deadline";"repeat"->"Repeat";else->if(block==null)"Schedule" else "Edit time block"},style=type.headlineMedium)
+    fun submit(command:Command,message:String) { if(model.send(command,message)){model.dismiss();model.selection=emptySet()} }
+    Text(when(kind){"postpone"->"Postpone to";"deadline"->"Deadline";"repeat"->"Repeat";else->WORK_ON_IT},style=type.headlineMedium)
     if(occurrence!=null && kind!="postpone"){
         Strip { listOf("one" to "This one","future" to "This and future","all" to "All").filterNot{it.first=="one" && kind=="repeat"}.forEach{(key,title)->Chip(title,key==scope){scope=key}} }
     }
     if(kind=="repeat"){
-        fun save(rule:RepeatRule?)=submit(SetRepeat(id,rule,occurrence,scope))
+        fun save(rule:RepeatRule?)=submit(SetRepeat(id,rule,occurrence,scope),"Repeat updated")
         // Nothing to review yet: go straight to the rule, and Cancel closes the sheet with it.
         if(task?.repeatRule==null)RuleDialog(null,model::dismiss,model){save(it)} else RuleEditor(task.repeatRule,model){save(it)}
         return
     }
-    Strip {
-        listOf("Today","Tomorrow").forEachIndexed{i,title->val d=model.today.plusDays(i.toLong()).toString();Chip(title,date==d){date=d}}
-    }
-    Panel {
-        PickDate("Date",date){date=it}
-        Option("Set time",timed){timed=it}
-        if(timed){
-            PickTime("Time",time,model){time=it}
-            ZoneChoice(zone){zone=it}
+    val zone=value.zone?:model.now.zone.id
+    val work=WorkBlock(block?.id.orEmpty(),value.date,value.time,value.zone,length,days)
+    when(kind) {
+        "deadline"->DeadlineFields(model,value){value=it}
+        "schedule"->{
+            val late=if(id=="bulk")ids.count{model.endsLate(work,model.item(it)?.deadline)} else if(model.endsLate(work,instance?.deadline?:task?.deadline))1 else 0
+            WorkFields(model,work,when{late==0->null;ids.size==1->ENDS_LATE;late==1->"1 ends after its deadline";else->"$late end after their deadlines"}) {
+                value=it.start();length=it.durationMin;days=it.days
+            }
+        }
+        else->{
+            Strip {
+                listOf("Today","Tomorrow").forEachIndexed{i,title->
+                    val d=model.today.plusDays(i.toLong()).toString()
+                    Chip(title,value.date==d){value=Deadline(d,value.time,value.zone)}
+                }
+            }
+            Panel {
+                PickDate("Date",value.date){value=Deadline(it,value.time,value.zone)}
+                Option("Set time",value.time!=null){value=Deadline(value.date,if(it)"09:00" else null,if(it)zone else null)}
+                value.time?.let{time->PickTime("Time",time,model){value=Deadline(value.date,it,zone)}}
+            }
+            // Separate work time moves on its own. A repeat with only a deadline moves that deadline.
+            instance?.deadline?.let{Text(if(instance.blocks.isEmpty())"The deadline moves with it." else "The deadline stays ${model.due(it)}.",
+                style=type.bodySmall,color=colors.secondary)}
         }
     }
-    if(kind=="schedule"){
-        if(timed){
-            Strip { listOf(15,30,45,60,90).forEach{m->Chip("$m min",length==m.toString()){length=m.toString()}} }
-            NumberField("Minutes",length){length=it}
-        } else NumberField("Days",days){days=it}
-    }
+    if(value.time!=null)Panel{ZoneChoice(zone){value=Deadline(value.date,value.time,it)}}
     Primary("Save"){
-        val start=Deadline(date,time.takeIf{timed},zone.takeIf{timed})
-        val b=WorkBlock(block?.id.orEmpty(),date,start.time,start.zone,if(timed)length.toIntOrNull()?:0 else 30,if(!timed)days.toIntOrNull()?:0 else 1)
-        submit(when {
-            due->ScheduleTasks(ids,start)
-            kind=="postpone"->EditOccurrence(id,requireNotNull(occurrence),"postponed",start)
-            block!=null->EditBlock(id,b,occurrence,scope)
-            else->ScheduleBlocks(ids,b)
-        })
+        val start=Deadline(value.date,value.time,zone.takeIf{value.time!=null})
+        val b=work.copy(zone=start.zone,durationMin=if(start.time!=null)length else 30,days=if(start.time==null)days else 1)
+        when {
+            due->submit(ScheduleTasks(ids,start),"Deadline updated")
+            kind=="postpone"->submit(EditOccurrence(id,requireNotNull(occurrence),"postponed",start),"Postponed")
+            block!=null->submit(EditBlock(id,b,occurrence,scope),"Work time updated")
+            else->submit(ScheduleBlocks(ids,b),"Work time added")
+        }
     }
-    if(due && (task?.deadline!=null || id=="bulk"))TextButton({submit(ScheduleTasks(ids))}){Text("Remove deadline",color=colors.error)}
-    if(block!=null)TextButton({submit(DeleteBlock(id,block.id,occurrence,scope))}){Text("Remove block",color=colors.error)}
+    if(due && (task?.deadline!=null || id=="bulk"))TextButton({submit(ScheduleTasks(ids),"Deadline removed")}){Text("Remove deadline",color=colors.error)}
+    if(block!=null)TextButton({submit(DeleteBlock(id,block.id,occurrence,scope),"Work time removed")}){Text("Remove work time",color=colors.error)}
+}
+/** A date the form is changing, kept across rotation. */
+@Composable private fun timing(initial:Deadline)=rememberSaveable(stateSaver=Saver<Deadline,String>(
+    save={codec.encodeToString(Deadline.serializer(),it)},restore={codec.decodeFromString<Deadline>(it)})) {
+    mutableStateOf(initial.copy(epochMillis=null))
 }
 
 @Composable internal fun ZoneChoice(zone:String,onChange:(String)->Unit) {

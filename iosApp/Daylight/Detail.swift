@@ -34,8 +34,7 @@ struct DetailScreen: View {
                         Button {
                             // A repeating task completes its next occurrence (as on Android); the series stays open.
                             if item.repeatRule != nil, let next = item.nextOccurrenceId {
-                                model.toggle([id],complete:true,occurrence:next)
-                                if model.error == nil && model.blockedAction == nil && model.toConfirm.isEmpty { model.toast = "Occurrence completed" }
+                                model.toggle([id],complete:true,occurrence:next,toast:"Occurrence completed")
                             } else { model.toggle([id],complete:!item.done) }
                         } label: {
                             Image(systemName:item.done ? "checkmark.circle.fill":"circle").font(.title).foregroundStyle(item.done ? Color.moss:Color.blueInk).frame(width:44,height:44)

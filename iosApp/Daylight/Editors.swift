@@ -34,20 +34,41 @@ struct PriorityPicker: View {
 struct DeadlineControls: View {
     @Binding var due: Due?
     @Environment(Planner.self) var model
+    @Environment(\.dynamicTypeSize) private var textSize
+    @State var picking = false
     var body: some View {
-        Toggle("Deadline",isOn:Binding(get:{ due != nil },set:{ due = $0 ? Dates.due(model.now,timed:false) : nil }))
+        Toggle("Deadline",isOn:Binding(get:{ due != nil },set:{ due = $0 ? Dates.due(model.now,timed:false) : nil; picking = false }))
         if let current = due {
-            DatePicker("Date",selection:Binding(get:{ current.localDate },set:{ due = Dates.due($0,timed:current.time != nil) }),displayedComponents:.date)
-            Toggle("Set a time",isOn:Binding(get:{ current.time != nil },set:{ timed in
-                let cal = Calendar.current
-                let target = cal.date(bySettingHour:cal.component(.hour,from:model.now),minute:cal.component(.minute,from:model.now),second:0,of:current.localDate) ?? current.localDate
-                due = Dates.due(target,timed:timed)
-            }))
+            if textSize.isAccessibilitySize {
+                VStack(alignment:.leading,spacing:8) { date(current); time(current) }.frame(maxWidth:.infinity,alignment:.leading)
+            } else {
+                HStack { date(current); Spacer(minLength:12); time(current) }
+            }
             if current.time != nil {
-                DatePicker("Time",selection:Binding(get:{ current.localDate },set:{ due = Dates.due($0,timed:true) }),displayedComponents:.hourAndMinute)
-                    .clockFormat(model.state.settings.timeFormat)
+                if picking {
+                    DatePicker("Time",selection:Binding(get:{ current.localDate },set:{ due = Dates.due($0,timed:true) }),displayedComponents:.hourAndMinute)
+                        .datePickerStyle(.wheel).labelsHidden().frame(maxWidth:.infinity).clockFormat(model.state.settings.timeFormat)
+                }
+                Button("Back to end of day") { due = Dates.due(current.localDate,timed:false); picking = false }
+                    .buttonStyle(.borderless).foregroundStyle(Color.blueInk).frame(maxWidth:.infinity,minHeight:44,alignment:.trailing)
             }
         }
+    }
+    private func date(_ current:Due) -> some View {
+        DatePicker("Deadline date",selection:Binding(get:{ current.localDate },set:{ due = Dates.due($0,timed:current.time != nil) }),displayedComponents:.date)
+            .labelsHidden().fixedSize()
+    }
+    /// A deadline ends with its day until a time is picked.
+    private func time(_ current:Due) -> some View {
+        Button {
+            if current.time == nil { due = Dates.due(Due.firstTime(on:current.localDate,now:model.now),timed:true); picking = true }
+            else { picking.toggle() }
+        } label: {
+            Text(current.time == nil ? "End of day" : Dates.clock(current.localDate,model.state.settings.timeFormat)).monospacedDigit().fixedSize()
+                .foregroundStyle(picking ? Color.blueInk : Color.ink).padding(.horizontal,12).frame(minHeight:36)
+                .background(Color.tray,in:Capsule()).frame(minHeight:44).contentShape(Rectangle())
+        }.buttonStyle(.borderless).accessibilityLabel("Deadline time")
+            .accessibilityValue(current.time == nil ? "End of day" : Dates.clock(current.localDate,model.state.settings.timeFormat))
     }
 }
 struct CaptureSheet: View {
@@ -72,14 +93,7 @@ struct CaptureSheet: View {
     @State private var suggestionId: String?
     @State private var customAlerts: [TaskReminder]?
     private var captureAlerts: [TaskReminder] {
-        (customAlerts ?? parsed.alerts).compactMap { alert in
-            if alert.anchor == "none" { return alert }
-            guard planBlock != nil || due != nil else { return nil }
-            var copy = alert
-            copy.anchor = planBlock != nil ? "block" : "deadline"
-            copy.blockId = nil
-            return copy
-        }
+        (customAlerts ?? parsed.alerts).anchored(work:planBlock != nil,deadline:due != nil,repeats:planRule != nil)
     }
     @State private var prerequisites = ""
     @State private var block: WorkBlock?
@@ -180,12 +194,8 @@ struct CaptureSheet: View {
                         VStack(spacing:14) {
                             DeadlineControls(due:Binding(get:{ due },set:{ manual = $0; ignoreDate = true }))
                             Divider()
-                            Toggle("Schedule work",isOn:Binding(get:{planBlock != nil},set:{ on in
-                                editPlan(); block = on ? .new(due?.localDate ?? model.now.addingTimeInterval(3600)) : nil
-                            }))
-                            if let b = planBlock {
-                                BlockFields(block:Binding(get:{b},set:{editPlan(); block = $0}))
-                            }
+                            WorkControls(block:Binding(get:{ planBlock },set:{ editPlan(); block = $0 }),due:due)
+                            Divider()
                             TextField("Prerequisites, one title per line",text:$prerequisites,axis:.vertical)
                             if !unmatched.isEmpty {
                                 Text("No open task matches " + unmatched.map { "“\($0)”" }.joined(separator:", ") + ".")
@@ -281,8 +291,11 @@ struct CaptureSheet: View {
         suggestionId = preset.id
         customAlerts = parsed.alerts.isEmpty ? (preset.alerts.isEmpty ? nil : preset.alerts) : parsed.alerts
         manualPlan = true
-        block = planBlock ?? parsed.block ?? preset.block
         rule = parsed.repeatRule ?? preset.repeatRule
+        block = planBlock ?? parsed.block ?? preset.block
+        if block == nil, rule == nil, let minutes = preset.durationMin {
+            block = model.suggestWork(before:due ?? preset.deadline,minutes:minutes)
+        }
         prerequisites = preset.prerequisites.joined(separator:"\n")
         manual = due ?? preset.deadline
         ignoreDate = true
@@ -378,6 +391,7 @@ struct FolderEditor: View {
 }
 struct EditItemSheet: View {
     @Environment(Planner.self) var model
+    @Environment(\.dismiss) var dismiss
     var item: Item
     @State private var title = ""
     @State private var notes = ""
@@ -385,29 +399,54 @@ struct EditItemSheet: View {
     @State private var tags = ""
     @State private var priority = "none"
     @State private var due: Due?
+    @State private var work: WorkBlock?
+    @State private var firstWork: WorkBlock?
+    @State private var scope = false
     var body: some View {
-        EditorForm(title:"Edit task",enabled:!title.clean.isEmpty,save:save,changed:changed,isPrivate:!model.state.isPublic([item.id])) {
+        EditorForm(title:"Edit task",enabled:!title.clean.isEmpty && work?.durationMin != 0,save:save,changed:changed,isPrivate:!model.state.isPublic([item.id])) {
             TextField("Title",text:$title,axis:.vertical)
             PriorityPicker(value:$priority)
-            if model.state.repeatingParent(item.id) == nil { Section { DeadlineControls(due:$due) } }
+            if model.state.repeatingParent(item.id) == nil {
+                Section { DeadlineControls(due:$due) }
+                Section { WorkControls(block:$work,due:due) } footer: {
+                    if item.blocks.count > 1 { Text("This task has \(item.blocks.count) work blocks. Open it to change the others.") }
+                }
+            }
             Section("Tags") { TextField("Separate with commas",text:$tags) }
             Section("Notes") { TextField("Add notes",text:$notes,axis:.vertical).lineLimit(3...10) }
             Section("Links") { TextField("One link per line",text:$links,axis:.vertical).textInputAutocapitalization(.never).autocorrectionDisabled() }
         }.onAppear {
             title = item.title; tags = item.tags.joined(separator:", "); links = item.links.joined(separator:"\n")
             notes = item.notes; priority = item.priority; due = item.deadline
+            firstWork = item.work(at:model.now); work = firstWork
         }
+        .confirmationDialog("Change repeating task",isPresented:$scope,titleVisibility:.visible) {
+            Button("This one") { if commit("one") { dismiss() } }
+            Button("This and future") { if commit("future") { dismiss() } }
+            Button("All") { if commit("all") { dismiss() } }
+            Button("Cancel",role:.cancel) {}
+        } message: { Text("Which occurrences should the new work time apply to?") }
     }
     private var changed: Bool {
-        title != item.title || notes != item.notes || priority != item.priority || due != item.deadline ||
+        title != item.title || notes != item.notes || priority != item.priority || due != item.deadline || work != firstWork ||
             tags != item.tags.joined(separator:", ") || links != item.links.joined(separator:"\n")
     }
     func save() -> Bool {
+        if work != firstWork && firstWork != nil && item.nextOccurrenceId != nil { scope = true; return false }
+        return commit("all")
+    }
+    func commit(_ scope:String) -> Bool {
         var args:[String:Any] = ["id":item.id,"title":title.clean,"notes":notes,"priority":priority,"tags":tags.wordsByComma,"links":links.nonemptyLines]
         if due != item.deadline {
             args["clearDeadline"] = due == nil
             args["deadline"] = due?.fields
         }
-        return model.send("editTask",args)
+        guard model.send("editTask",args) else { return false }
+        guard work != firstWork else { return true }
+        guard let old = firstWork else { return work.map { model.send("scheduleBlocks",["ids":[item.id],"block":$0.payload],toast:"Work scheduled") } ?? true }
+        var change:[String:Any] = ["id":item.id,"scope":scope]
+        change["occurrenceId"] = item.nextOccurrenceId
+        if let work { change["block"] = work.payload } else { change["blockId"] = old.id }
+        return model.send(work == nil ? "deleteBlock" : "editBlock",change,toast:work == nil ? "Block removed" : "Block updated")
     }
 }

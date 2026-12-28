@@ -117,7 +117,91 @@ extension PlanEvent {
         return Dates.clock(from,format) + "–" + Dates.clock(from.addingTimeInterval(Double(minutes)*60),format)
     }
 }
+/// What Today shows above the timeline: work on now, the closest thing after it, and work whose time has passed.
+struct TodayFocus: Decodable {
+    var current, next: PlanEvent?
+    var missed = [PlanEvent]()
+    /// What Today's Unscheduled tray lists: a task already shown under Missed work is left out. Plan lists them all.
+    func tray(_ unscheduled:[String]) -> [String] {
+        let shown = Set(missed.map(\.taskId))
+        return unscheduled.filter { !shown.contains($0) }
+    }
+}
+extension PlanEvent {
+    /// Minutes from the clock on screen to a moment, so "10:05" and "25 min left" always agree.
+    private func minutes(from now:Date, to moment:Date) -> Int {
+        max(0,Int((moment.timeIntervalSince1970/60).rounded(.down) - (now.timeIntervalSince1970/60).rounded(.down)))
+    }
+    /// "until 10:30 AM · 25 min left"
+    func remaining(_ now:Date, _ format:String) -> String {
+        guard let end = blockEnd else { return timeRange(format) }
+        return "until \(Dates.clock(end,format)) · \(minutes(from:now,to:end).timeSpan) left"
+    }
+    /// "3 PM · in 2 h", "Due 6 PM", or the day as well when it is not today.
+    func upcoming(_ now:Date, _ format:String, calendar:Calendar = .current) -> String {
+        let at = start.localDate, clock = Dates.clock(at,format)
+        let today = calendar.isDate(at,inSameDayAs:now)
+        if kind == "deadline" { return today ? "Due " + clock : "Due tomorrow " + clock }
+        return today ? "\(clock) · in \(minutes(from:now,to:at).timeSpan)" : "Tomorrow " + clock
+    }
+}
+extension WorkBlock {
+    /// When the work is over: its last minute, or the end of its last day.
+    var end: Date {
+        time == nil ? Calendar.current.startOfDay(for:start.localDate).daysLater(days) : start.localDate.addingTimeInterval(Double(durationMin)*60)
+    }
+}
+extension Due {
+    /// Where the clock starts when a time is added: 5 PM, or the next full hour once that has passed. Never the current time.
+    static func firstTime(on day:Date, now:Date, calendar:Calendar = .current) -> Date {
+        let evening = calendar.date(bySettingHour:17,minute:0,second:0,of:day) ?? day
+        guard calendar.isDate(day,inSameDayAs:now), evening <= now else { return evening }
+        let hour = calendar.component(.hour,from:now) + 1
+        return calendar.date(bySettingHour:min(hour,23),minute:hour > 23 ? 59 : 0,second:0,of:day) ?? evening
+    }
+    /// The moment a deadline passes: its time, or the end of its day.
+    var closes: Date { time == nil ? Calendar.current.startOfDay(for:localDate).daysLater(1) : localDate }
+}
+/// Asked before a project ends the repeating steps inside it.
+struct FinishQuestion: Equatable {
+    let ids, names: [String]
+    var message: String {
+        let list = names.quotedList
+        return names.count == 1 ? "\(list) repeats. Finishing ends it. You can undo this." : "\(list) repeat. Finishing ends them. You can undo this."
+    }
+}
+extension [TaskReminder] {
+    /// Ties reminders to what a new task has: its work, else its deadline, else each time it repeats.
+    func anchored(work:Bool, deadline:Bool, repeats:Bool) -> [TaskReminder] {
+        let anchor = work ? "block" : deadline ? "deadline" : repeats ? "occurrence" : nil
+        return compactMap { alert in
+            if alert.anchor == "none" { return alert }
+            guard let anchor else { return nil }
+            var copy = alert
+            copy.anchor = anchor
+            copy.blockId = nil
+            return copy
+        }
+    }
+}
+extension Item {
+    /// The work an edit form changes: the next block that isn't over, else the last one.
+    func work(at now:Date) -> WorkBlock? { blocks.first { $0.end > now } ?? blocks.last }
+}
+extension [String] {
+    /// “A”, “B”, “C” and 2 more
+    var quotedList: String {
+        var names = prefix(3).map { "“\($0)”" }
+        if count > 3 { names.append("\(count - 3) more") }
+        return names.count < 2 ? names.joined() : names.dropLast().joined(separator:", ") + " and " + names[names.count-1]
+    }
+}
 extension Int {
+    /// Spelled for reading at a glance: "25 min", "2 h", "1 h 30 min".
+    var timeSpan: String {
+        if self < 60 { return "\(self) min" }
+        return "\(self/60) h" + (self%60 == 0 ? "" : " \(self%60) min")
+    }
     var durationLabel: String {
         if self < 60 { return "\(self)m" }
         return "\(self/60)h" + (self%60 == 0 ? "" : " \(self%60)m")
@@ -167,20 +251,45 @@ struct BlockedAction: Identifiable {
     let ids: [String]
     let occurrence: String?
     var waitingOn = [String]()
+    /// The question came from finishing a project, so the answer has to finish it as well.
+    var finishing = false
+    /// The first task in the way that can be opened. A locked Private one can't.
+    func blocker(_ state:LibraryState) -> Item? {
+        let branch = Set(state.branch(ids).map(\.id))
+        let open = state.branch(ids).flatMap(\.blockedBy).filter { !branch.contains($0) }.compactMap { state.item($0) }.filter { !$0.done }
+        return waitingOn.lazy.compactMap { name in open.first { $0.title == name } }.first ?? open.first
+    }
     func reason(_ state:LibraryState) -> String {
         guard !waitingOn.isEmpty else {
             let task = ids.compactMap { state.item($0) }.first(where:{!$0.blockedBy.isEmpty})
             let blocker = task?.blockedBy.first(where:{!ids.contains($0)}).flatMap { state.item($0)?.title } ?? "A prerequisite"
             return "“\(blocker)” is still open. \(task?.title ?? "This task") depends on it."
         }
-        var names = waitingOn.prefix(3).map { "“\($0)”" }
-        if waitingOn.count > 3 { names.append("\(waitingOn.count - 3) more") }
-        let list = names.count == 1 ? names[0] : names.dropLast().joined(separator:", ") + " and " + names[names.count-1]
+        let list = waitingOn.quotedList
         let subject = ids.count == 1 ? (state.item(ids[0])?.title ?? "This task") + " depends" : "These tasks depend"
         return waitingOn.count == 1 ? "\(list) is still open. \(subject) on it." : "\(list) are still open. \(subject) on them."
     }
 }
 extension LibraryState {
+    /// These tasks and every step inside them.
+    func branch(_ ids:[String]) -> [Item] {
+        var seen = Set<String>(), next = ids, found = [Item]()
+        while let id = next.popLast() {
+            guard seen.insert(id).inserted, let task = item(id) else { continue }
+            found.append(task)
+            next += children(id).map(\.id)
+        }
+        return found
+    }
+    /// Unfinished repeating steps below these tasks, in list order. A ticked task that repeats itself only completes its date.
+    func repeatingSteps(in ids:[String]) -> [Item] {
+        let below = Set(branch(ids.flatMap { children($0).map(\.id) }).map(\.id))
+        return tasks.filter { below.contains($0.id) && $0.repeatRule != nil && !$0.done }
+    }
+    /// The rows an outline draws: every step except those inside a closed task.
+    func rows(_ items:[Item], closed:Set<String>) -> [Item] {
+        items.flatMap { [$0] + (closed.contains($0.id) ? [] : rows(children($0.id).openFirst,closed:closed)) }
+    }
     /// The nearest parent that repeats. It owns the dates of its steps, so they can't have their own.
     func repeatingParent(_ id:String) -> Item? {
         var next = item(id)?.parentId

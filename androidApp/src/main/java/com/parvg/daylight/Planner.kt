@@ -2,8 +2,10 @@ package com.parvg.daylight
 
 import android.app.Application
 import android.app.KeyguardManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.view.accessibility.AccessibilityManager
 import androidx.compose.runtime.*
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -12,6 +14,7 @@ import com.parvg.daylight.surfaces.SurfaceServices
 import daylight.store.androidSnapshot
 import daylight.store.androidPlan
 import daylight.store.androidChanges
+import daylight.store.androidFocus
 import daylight.core.*
 import daylight.store.openStore
 import java.time.*
@@ -41,7 +44,12 @@ class Planner @JvmOverloads constructor(val app:Application, val store:daylight.
     var secure by mutableStateOf(app.getSystemService(KeyguardManager::class.java).isDeviceSecure)
     var modal by mutableStateOf<String?>(null)
     var selection by mutableStateOf(setOf<String>())
-    var notice by mutableStateOf<String?>(null)
+    /** The message at the bottom of the screen. Its Undo reverses only the change it reports. */
+    var message by mutableStateOf<Notice?>(null)
+        private set
+    var notice:String?
+        get()=message?.text
+        set(value) { if(value==null){noticeJob?.cancel();message=null} else toast(value) }
     var error by mutableStateOf<String?>(null)
     var confirmation by mutableStateOf<Confirmation?>(null)
     // The activity owns the BiometricPrompt (built in onCreate). The action waiting on it lives here so it survives recreation.
@@ -64,6 +72,9 @@ class Planner @JvmOverloads constructor(val app:Application, val store:daylight.
     var noticeJob:Job?=null
     var nextId:String?=null
     var lastId:String?=null
+    // What Plan › Day and Lists have open, so a new task that is not in sight can offer "View".
+    internal var openDay:(()->Plan)?=null
+    internal var openList:String?=null
     val lists get()=state.lists.filter { it.deletedAt==null && !it.archived }
     val visible get()=activeLists.let { active->state.tasks.filter { it.deletedAt==null && (it.listId==null || it.listId in active) } }
     private val activeLists get()=lists.map { it.id }.toSet()
@@ -117,13 +128,20 @@ class Planner @JvmOverloads constructor(val app:Application, val store:daylight.
         if (modal == "assistant") assistant.clear()
         modal=null;sharedTitle="";sharedLink="";dictated=null;selectedTime=null
     }
-    fun toast(message:String) {
+    /** Shows [text], with Undo for [change] and View for the task [view] when they are given. */
+    fun toast(text:String,change:Long?=null,view:String?=null) {
         noticeJob?.cancel()
-        notice=message
-        noticeJob=viewModelScope.launch { delay(5000);notice=null }
+        message=Notice(text,change,view)
+        noticeJob=viewModelScope.launch { delay(noticeMillis(app));message=null }
     }
-    fun ask(title:String,message:String,button:String,action:()->Unit) {
-        confirmation=Confirmation(title,message,button,action)
+    /** Reverses exactly the change a message reported. */
+    fun undo(change:Long) {
+        val reply=codec.parseToJsonElement(store.undoChange(change)).jsonObject
+        if(reply.ok) saved()
+        toast(if(reply.ok)"Undone" else reply.problem)
+    }
+    fun ask(title:String,message:String,button:String,other:Pair<String,()->Unit>?=null,action:()->Unit) {
+        confirmation=Confirmation(title,message,button,other,action)
     }
     fun unlock(then:()->Unit={}) {
         if(!secure) {error=app.getString(R.string.no_lock);return}
@@ -185,6 +203,8 @@ class Planner @JvmOverloads constructor(val app:Application, val store:daylight.
             "addStep" -> typed || taskIsPrivate(id)
             "editList" -> typed || folder(id)?.isPrivate!=false
             "trackEdit" -> typed || trackerIsPrivate(id)
+            // Lists only what the locked snapshot returns: Private rows drop out of the open sheet.
+            "catchUp" -> false
             "schedule","deadline","repeat","postpone","alerts","edit" -> if(id=="bulk")selected else taskIsPrivate(id)
             "move","tags" -> selected
             "trackLog","trackEntry","trackDay","trackCycle","trackExcuse" -> trackerIsPrivate(id)
@@ -192,16 +212,26 @@ class Planner @JvmOverloads constructor(val app:Application, val store:daylight.
             else -> true
         }
     }
+    private val JsonObject.ok get()=this["ok"]?.jsonPrimitive?.boolean==true
+    private val JsonObject.problem get()=this["error"]?.jsonPrimitive?.contentOrNull ?: "Unable to save this change."
+    /** Every surface follows a saved change. */
+    private fun saved(command:Command?=null) {
+        refresh()
+        DaylightAlerts.refresh(app)
+        SurfaceServices.afterCommit(app,command,lastId)
+    }
+    private fun report(reply:JsonObject,text:String?,view:String?=null) {
+        // A change that left dependents with no open prerequisite says so instead of the plain message.
+        val shown=readyNotice(reply)?:text
+        if(shown==null)notice=null else toast(shown,reply["change"]?.jsonPrimitive?.longOrNull,view)
+    }
     fun send(command:Command,message:String?=null):Boolean {
         val reply=codec.parseToJsonElement(store.execute(codec.encodeToString<Command>(command))).jsonObject
-        if(reply["ok"]?.jsonPrimitive?.boolean!=true) {
-            val reason=reply["error"]?.jsonPrimitive?.contentOrNull ?: "Unable to save this change."
+        if(!reply.ok) {
+            val reason=reply.problem
             when {
-                reason=="Complete anyway?" && command is CompleteTasks -> ask("Complete anyway?",waitingOn(reply).ifEmpty{command.ids.flatMap{item(it)?.blockedBy.orEmpty()}.distinct()
-                    .map{item(it)?.title?:"Private task"}}.joinToString(", ").let { names->
-                        if(names.isBlank())"The unfinished prerequisites will stay open." else "Still open · "+names
-                    },"Complete anyway") {
-                    send(command.copy(overrideBlocked=true),"Task completed")
+                reason==WAITING && command is CompleteTasks -> askAnyway(reply,command.ids) {
+                    if(send(command.copy(overrideBlocked=true),"Task completed"))selection=emptySet()
                 }
                 reason=="Confirm replacement" && command is SavePreset -> ask("Replace preset?","This replaces the existing preset.","Replace") { send(command.copy(confirmed=true),"Preset updated") }
                 else -> error=reason
@@ -209,19 +239,74 @@ class Planner @JvmOverloads constructor(val app:Application, val store:daylight.
             return false
         }
         lastId=reply["id"]?.jsonPrimitive?.contentOrNull
-        refresh()
-        DaylightAlerts.refresh(app)
-        SurfaceServices.afterCommit(app,command,lastId)
-        // A command that left dependents with no open prerequisite says so instead of the plain message.
-        val ready=readyNotice(reply)
-        if(ready!=null) toast(ready) else if(message!=null) toast(message) else notice=null
+        saved(command)
+        report(reply,message,lastId.takeIf{command is CreateTask && item(it)?.let(::inSight)==false})
         return true
     }
+    /** Whether the screen behind the message shows [task]. */
+    private fun inSight(task:Task):Boolean {
+        fun Plan.holds()=task.id in unscheduled || (overdue+days.flatMap{it.events}).any{it.taskId==task.id}
+        val id=route.substringAfter('/',"")
+        return when(route.substringBefore('/')) {
+            "today" -> schedule(today).holds()
+            "plan" -> openDay?.invoke()?.holds()==true
+            "inbox" -> task.listId==null
+            "list" -> task.listId==id
+            "lists" -> task.listId!=null && task.listId==openList
+            "task" -> task.parentId==id
+            else -> false
+        }
+    }
+    private fun askAnyway(reply:JsonObject,ids:List<String>,action:()->Unit) {
+        val inside=branch(ids)
+        val waiting=inside.flatMap{it.blockedBy}.distinct().filter{id->inside.none{it.id==id}}
+        val names=waitingOn(reply).ifEmpty{waiting.map{item(it)?.title?:"Private task"}}
+        // The store names the tasks; the first one it names opens when it is one we can see.
+        val first=waiting.firstOrNull{item(it)?.title==names.firstOrNull()}
+        ask(WAITING,if(names.isEmpty())"The unfinished prerequisites will stay open." else "Still open · "+names.joinToString(", "),
+            "Complete anyway",first?.let{"View" to {open("task/"+it)}},action)
+    }
+    /** These tasks and every step below them. */
+    private fun branch(ids:List<String>):List<Task> {
+        val all=state.tasks.filter{it.deletedAt==null}
+        val steps=all.groupBy{it.parentId}
+        val found=LinkedHashMap<String,Task>()
+        val next=ArrayDeque(all.filter{it.id in ids})
+        while(next.isNotEmpty()){val task=next.removeFirst();if(found.put(task.id,task)==null)next.addAll(steps[task.id].orEmpty())}
+        return found.values.toList()
+    }
     fun toggle(ids:List<String>,done:Boolean,occurrence:String?=null) {
+        val date=kotlinx.datetime.LocalDate.parse(today.toString())
+        // Repeating steps below a ticked task that would keep coming back.
+        val repeating=if(!done)emptyList() else branch(state.tasks.filter{it.parentId in ids}.map{it.id})
+            .filter{step->step.repeatRule?.let{!step.done && (step.nextOccurrenceId!=null || it.pausedOn(date))}==true}
         val perform={ if(send(CompleteTasks(ids,done,occurrenceId=occurrence),if(done)"Task completed" else "Task reopened")) selection=emptySet() }
-        if(done && ids.any { id->children(id).any{ !it.done } }) ask("Complete all unfinished steps?","You can undo this action.","Complete all",perform)
+        if(repeating.isNotEmpty()) ask("Finish this project?",endsNotice(repeating.map{it.title}),"Finish"){finish(ids)}
+        else if(done && ids.any { id->children(id).any{ !it.done } }) ask("Complete all unfinished steps?","You can undo this action.","Complete all",action=perform)
         else perform()
     }
+    private fun finish(ids:List<String>,anyway:Boolean=false) {
+        val reply=codec.parseToJsonElement(store.finish(ids,anyway)).jsonObject
+        when {
+            reply.ok -> {saved();report(reply,if(ids.size==1)"Project finished" else "Tasks completed");selection=emptySet()}
+            reply.problem==WAITING -> askAnyway(reply,ids){finish(ids,true)}
+            else -> error=reply.problem
+        }
+    }
+    /** Moves everything in [items] to [date] as one change. */
+    fun catchUp(items:List<CatchUpItem>,date:LocalDate,time:String?=null):Boolean {
+        val request=codec.encodeToString(CatchUp(items,date.toString(),time))
+        val reply=codec.parseToJsonElement(store.catchUp(request)).jsonObject
+        if(!reply.ok){error=reply.problem;return false}
+        fun count(name:String)=reply[name]?.jsonPrimitive?.intOrNull?:0
+        saved()
+        report(reply,caughtUp(count("moved"),count("late"),count("left")))
+        return true
+    }
+    /** A start for [minutes] of work that leaves room before [deadline]. */
+    fun suggestWork(deadline:Deadline?,minutes:Int):Deadline = codec.decodeFromString(
+        store.suggestWork(deadline?.let{codec.encodeToString(Deadline.serializer(),it)},minutes))
+    fun focus():TodayFocus=store.androidFocus()
     fun history()=buildList<Pair<String,()->Unit>> {
         if(state.canUndo)add("Undo" to {send(Undo);Unit})
         if(state.canRedo)add("Redo" to {send(Redo);Unit})
@@ -300,4 +385,22 @@ internal fun waitingOn(reply:JsonObject):List<String> = (reply["waitingOn"] as? 
     .mapNotNull{(it as? JsonPrimitive)?.takeIf{name->name.isString && name.content.isNotBlank()}?.content}
 /** An open form: whether closing it would lose changes, and whether it is about something Private. */
 class FormDraft(val changed:()->Boolean,val isPrivate:()->Boolean)
-data class Confirmation(val title:String,val message:String,val positive:String,val action:()->Unit)
+/** A question with its answer and, when [other] is given, one more way out. */
+data class Confirmation(val title:String,val message:String,val positive:String,val other:Pair<String,()->Unit>?,val action:()->Unit)
+/** A message: [change] is what its Undo reverses, [view] the task its View opens. */
+data class Notice(val text:String,val change:Long?=null,val view:String?=null)
+private const val WAITING="Complete anyway?"
+/** 8 seconds, or as long as the user's accessibility settings ask for, and at least 30 with a screen reader. */
+internal fun noticeMillis(context:Context):Long {
+    val manager=context.getSystemService(AccessibilityManager::class.java)?:return 8000
+    val wanted=manager.getRecommendedTimeoutMillis(8000,AccessibilityManager.FLAG_CONTENT_TEXT or AccessibilityManager.FLAG_CONTENT_CONTROLS)
+    return maxOf(wanted,if(manager.isTouchExplorationEnabled)30000 else 0).toLong()
+}
+internal fun caughtUp(moved:Int,late:Int,left:Int)=if(moved==0)"Nothing to move" else listOfNotNull("$moved moved",
+    when(late){0->null;1->"1 now ends after its deadline";else->"$late now end after their deadlines"},
+    if(left>0)"older misses remain" else null).joinToString(" · ")
+internal fun endsNotice(titles:List<String>)=when(titles.size) {
+    1->"“${titles[0]}” repeats. Finishing ends it."
+    2->"“${titles[0]}” and “${titles[1]}” repeat. Finishing ends them."
+    else->"${titles.size} steps repeat. Finishing ends them."
+}+" You can undo this."

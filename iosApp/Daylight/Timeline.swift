@@ -11,8 +11,7 @@ struct DayContent: View {
         // Locked Private items have no title, so they appear only as timeline segments and the "N private tasks" row.
         let strip = Self.allDay(day)
         // While locked, only Private work blocks are drawn (untitled); locked deadlines count only in Month density (DESIGN).
-        let timed = day.events.filter { $0.start.time != nil && !($0.locked && $0.kind == "deadline") }
-            .filter { !(today && !$0.done && $0.kind == "deadline" && $0.start.overdue(at:model.now)) }
+        let timed = Self.timed(day,today:today,now:model.now)
         let wide = today && sizeClass == .regular
         let rows = wide ? overdue.filter { !$0.locked } + strip : strip
         if wide && !rows.isEmpty {
@@ -50,6 +49,11 @@ struct DayContent: View {
 extension DayContent {
     /// The "All day" strip: date-only deadlines, all-day blocks and all-day repeating occurrences.
     static func allDay(_ day:PlanDay) -> [PlanEvent] { day.events.filter { $0.start.time == nil && !$0.locked } }
+    /// What the timeline draws. On Today, deadlines that have passed are in Overdue instead.
+    static func timed(_ day:PlanDay, today:Bool, now:Date) -> [PlanEvent] {
+        day.events.filter { $0.start.time != nil && !($0.locked && $0.kind == "deadline") }
+            .filter { !(today && !$0.done && $0.kind == "deadline" && $0.start.overdue(at:now)) }
+    }
 }
 
 /// A locked Private task (DESIGN Locked private tasks row): untitled, never opens task detail;
@@ -215,16 +219,28 @@ struct Timeline: View {
     private let railX:CGFloat = 52
     /// Minute of this day where the event's card starts: a block's own segment for this day when the
     /// shared plan gives one (a block from the previous evening starts at 00:00 here).
-    func startMinute(_ event:PlanEvent) -> Int {
+    static func startMinute(_ event:PlanEvent, on day:String) -> Int {
         let date = event.segmentStart.map { Date(timeIntervalSince1970:Double($0)/1000) } ?? event.start.localDate
-        guard Dates.day(date) == day.date else { return 0 }
+        guard Dates.day(date) == day else { return 0 }
         return Calendar.current.component(.hour,from:date)*60 + Calendar.current.component(.minute,from:date)
     }
+    func startMinute(_ event:PlanEvent) -> Int { Self.startMinute(event,on:day.date) }
+    /// First and last hour drawn: 8 AM to 6 PM, wider when the day needs it.
+    static func hours(_ events:[PlanEvent], on day:String) -> (start:Int, end:Int) {
+        (min(8,events.map { startMinute($0,on:day)/60 }.min() ?? 8),
+         min(24,max(18,events.map { (startMinute($0,on:day)+max(45,$0.minutes)+59)/60 }.max() ?? 18)))
+    }
+    /// Minute of the day where the current-time line goes; nil when this timeline doesn't draw one.
+    static func nowLine(_ events:[PlanEvent], on day:String, now:Date) -> Int? {
+        let (start,end) = hours(events,on:day)
+        let clock = Calendar.current.dateComponents([.hour,.minute],from:now)
+        let minute = (clock.hour ?? 0)*60 + (clock.minute ?? 0)
+        return day == Dates.day(now) && minute >= start*60 && minute < end*60 ? minute : nil
+    }
+    /// Scroll target of "Jump to now".
+    static let nowAnchor = "Timeline.now"
     var body: some View {
-        let start = min(8,events.map { startMinute($0)/60 }.min() ?? 8)
-        let end = min(24,max(18,events.map { (startMinute($0)+max(45,$0.minutes)+59)/60 }.max() ?? 18))
-        let now = Calendar.current.dateComponents([.hour,.minute],from:model.now)
-        let minute = (now.hour ?? 0)*60 + (now.minute ?? 0)
+        let (start,end) = Self.hours(events,on:day.date)
         let items = layout(start:start)
         let railHeight = CGFloat(end-start)*scale
         ZStack(alignment:.topLeading) {
@@ -251,8 +267,11 @@ struct Timeline: View {
                         .offset(x:gutter+CGFloat(item.column)*column,y:item.top)
                 }
             }
-            if day.date == Dates.day(model.now) && minute >= start*60 && minute < end*60 {
+            if let minute = Self.nowLine(events,on:day.date,now:model.now) {
                 let y = CGFloat(minute-start*60)*scale/60
+                // Padding, not an offset: scrolling goes to where a view is laid out.
+                Color.clear.frame(width:1,height:1).id(Self.nowAnchor).padding(.top,y)
+                    .allowsHitTesting(false).accessibilityHidden(true)
                 Text(Dates.clock(model.now,model.state.settings.timeFormat)).font(.bodyText(10,bold:true)).monospacedDigit()
                     .foregroundStyle(Color.blueInk).padding(.trailing,3).background(Color.paper)
                     .frame(width:49,alignment:.leading).offset(y:y-7).allowsHitTesting(false).accessibilityHidden(true)

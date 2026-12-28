@@ -55,7 +55,7 @@ struct SurfaceBridgeTests {
         }
     }
 
-    @Test func widgetCompletesBlockedGroupAndUndoRestoresSteps() async throws {
+    @Test func widgetOpensATaskThatWaitsAndCompletesItOnceNothingIsInTheWay() async throws {
         try await withStore { model in
             try #require(model.send("createTask", ["title": "Collect documents"]))
             let prerequisite = try #require(model.state.visible.first)
@@ -64,11 +64,30 @@ struct SurfaceBridgeTests {
             let group = try #require(model.state.visible.first { $0.title == "Submit claim" })
             try #require(model.send("addDependency", ["from": prerequisite.id, "to": group.id]))
             let item = try #require(SurfaceBridge.today(at: model.now).items.first)
+            #expect(item.waiting)
+            var opened: URL?
+            let previous = SurfaceBridge.open
+            SurfaceBridge.open = { opened = $0 }
+            defer { SurfaceBridge.open = previous }
             _ = try await CompleteWidgetItem(item: item).perform()
+            #expect(opened?.absoluteString == "daylight://task/" + group.id)
+            #expect(model.state.item(group.id)?.done == false)
+            let shortcut = CompleteDaylightTask()
+            shortcut.task = DaylightTaskEntity(id: group.id, name: group.title)
+            do {
+                _ = try await shortcut.perform()
+                Issue.record("A shortcut completed a task that waits on another.")
+            } catch let error as SurfaceError {
+                #expect(error.errorDescription == "“Submit claim” still waits on “Collect documents”.")
+            }
+            #expect(model.state.item(group.id)?.done == false)
+
+            try await SurfaceBridge.complete(id: prerequisite.id)
+            let ready = try #require(SurfaceBridge.today(at: model.now).items.first)
+            #expect(!ready.waiting)
+            _ = try await CompleteWidgetItem(item: ready).perform()
             #expect(model.state.item(group.id)?.done == true)
-            #expect(model.state.item(group.id)?.history.last?.overrideBlocked == true)
             #expect(model.state.children(group.id).allSatisfy { $0.done })
-            #expect(model.state.item(prerequisite.id)?.done == false)
             let progress = try SurfaceBridge.today(at: model.now)
             #expect(progress.completed == 1 && progress.remaining == 0)
             try #require(model.send("undo"))

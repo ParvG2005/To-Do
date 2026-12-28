@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.glance.appwidget.testing.unit.GlanceAppWidgetUnitTest
+import androidx.glance.appwidget.testing.unit.hasRunCallbackClickAction
 import androidx.glance.appwidget.testing.unit.runGlanceAppWidgetUnitTest
 import androidx.glance.testing.unit.hasContentDescription
 import androidx.glance.testing.unit.hasTextEqualTo
@@ -33,6 +34,16 @@ class WidgetLayoutTest {
         onNode(hasTextEqualTo("Task 4")).assertDoesNotExist()
         onNode(hasTextEqualTo("Capture")).assertExists()
         assertFalse(widgetDark("light", true))
+    }
+
+    @Test fun aWaitingTaskOpensInsteadOfCompleting() = widgetTest {
+        setContext(context)
+        setAppWidgetSize(DpSize(300.dp, 154.dp))
+        val waiting = WidgetDay(listOf(WidgetTask("a", null, "Bake", "3 PM", waiting = true)))
+        provideComposable { WidgetContent(context, WidgetKind.TODAY, WidgetData("light", waiting), 12) }
+        onNode(hasContentDescription("Open Bake, waiting on another task")).assertExists()
+        onNode(hasRunCallbackClickAction<CompleteWidgetTask>()).assertDoesNotExist()
+        onNode(hasContentDescription("Complete Bake")).assertDoesNotExist()
     }
 
     @Test fun largeTodayUsesSixRowsAndForcedDark() = widgetTest {

@@ -96,7 +96,11 @@ class SurfaceContractTest {
         val data = projectDay(snapshot, plan, ZoneOffset.UTC, true, Locale.US)
         assertEquals(1, data.hidden)
         assertEquals("3 PM", data.tasks.single().time)
-        assertEquals(CompleteTasks(listOf("a"), true, true, event.occurrenceId), data.tasks.single().complete())
+        // A task that waits on others opens in the app, and the widget never overrides that.
+        assertTrue(data.tasks.single().waiting)
+        assertEquals(CompleteTasks(listOf("a"), true, occurrenceId = event.occurrenceId), data.tasks.single().complete())
+        assertFalse(projectDay(snapshot, plan.copy(overdue = listOf(event.copy(blockedBy = emptyList()))), ZoneOffset.UTC, true, Locale.US)
+            .tasks.single().waiting)
         assertFalse(data.toString().contains("Secret"))
         val military = projectDay(snapshot.copy(settings = Preferences(timeFormat = "24")), plan,
             ZoneOffset.UTC, false, Locale.US)

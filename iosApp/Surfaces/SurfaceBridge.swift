@@ -5,12 +5,15 @@ import class DaylightShared.FactoryKt
 
 enum SurfaceError: LocalizedError {
     case unavailable, missing, invalid, saveFailed
+    case waiting(task: String, on: [String])
     var errorDescription: String? {
         switch self {
         case .unavailable: "Open Daylight to finish setting up this device."
         case .missing: "That item is no longer available."
         case .invalid: "Check the task title or tracker value and try again."
         case .saveFailed: "Daylight couldn’t save that change."
+        case let .waiting(task, others):
+            "“\(task)” still waits on " + (others.count == 1 ? "“\(others[0])”." : others.isEmpty ? "another task." : "“\(others[0])” and \(others.count - 1) more.")
         }
     }
 }
@@ -39,6 +42,8 @@ struct TodayItem: Identifiable, Sendable {
     let taskID, title, time: String
     let occurrenceID: String?
     let minutes: Int
+    /// An open task has to be done first, so ticking this one opens it instead.
+    var waiting = false
     var id: String { occurrenceID ?? taskID }
 }
 struct SurfaceDay: Sendable {
@@ -116,6 +121,7 @@ private struct SurfacePlan: Decodable {
         let done: Bool
         let start: Start
         let minutes: Int
+        let blockedBy: [String]
     }
     let days: [Day]
     let overdue: [Event]
@@ -201,13 +207,14 @@ enum SurfaceBridge {
                     .replacingOccurrences(of: ":00\u{202F}", with: " ")
             } ?? event.start.time ?? "All day"
             items.append(TodayItem(taskID: event.taskId, title: title, time: time,
-                                   occurrenceID: event.occurrenceId, minutes: event.minutes))
+                                   occurrenceID: event.occurrenceId, minutes: event.minutes,
+                                   waiting: !event.blockedBy.isEmpty))
         }
         return SurfaceDay(appearance: data.settings.appearance, items: Array(items.prefix(3)), completed: done,
                           total: seen.count, privateCount: today.privateCount)
     }
 
-    private struct Response: Decodable { let ok: Bool; let id: String? }
+    private struct Response: Decodable { let ok: Bool; let id, error: String?; let waitingOn: [String]? }
     @discardableResult
     private static func commit(_ operation: String, _ fields: [String: Any]) async throws -> String? {
         var body = fields
@@ -216,6 +223,11 @@ enum SurfaceBridge {
         let encoded = try JSONSerialization.data(withJSONObject: body)
         let result = db.execute(command: String(decoding: encoded, as: UTF8.self))
         let response = try JSONDecoder().decode(Response.self, from: Data(result.utf8))
+        if response.error == "Complete anyway?" {
+            let id = (fields["ids"] as? [String])?.first
+            let title = try snapshot().publicTasks.first { $0.id == id }?.title
+            throw SurfaceError.waiting(task: title ?? "This task", on: (response.waitingOn ?? []).filter { !$0.isEmpty })
+        }
         guard response.ok else { throw SurfaceError.saveFailed }
         WidgetCenter.shared.reloadAllTimelines()
         if let didMutate { await didMutate() }
@@ -248,9 +260,13 @@ enum SurfaceBridge {
     }
     static func complete(id: String, occurrenceID: String? = nil) async throws {
         guard try snapshot().publicTasks.contains(where: { $0.id == id }) else { throw SurfaceError.missing }
-        var fields: [String: Any] = ["ids": [id], "done": true, "overrideBlocked": true]
+        var fields: [String: Any] = ["ids": [id], "done": true]
         fields["occurrenceId"] = occurrenceID
-        try await commit("completeTasks", fields)
+        do { try await commit("completeTasks", fields) } catch let error as SurfaceError {
+            // The widget drew this task before it had to wait. Show it as it is now.
+            if case .waiting = error { WidgetCenter.shared.reloadAllTimelines() }
+            throw error
+        }
     }
     static func log(id: String, amount: Int = 1) async throws {
         guard let tracker = try trackers().first(where: { $0.id == id }), let key = tracker.quickField else {

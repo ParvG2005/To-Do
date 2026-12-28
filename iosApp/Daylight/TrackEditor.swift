@@ -4,46 +4,33 @@ struct TrackStart: View {
     @Environment(Planner.self) var model
     @Environment(\.dismiss) var dismiss
     @State private var selection = "water"
+    /// The one open group; nil until a header is tapped, then "" when all are closed.
+    @State private var group:String?
     @State private var next = false
+    @State private var firstType = TrackField.types[0]
+    /// Three tiles in a row, fewer with large text, so no name breaks inside a word.
+    @ScaledMetric(relativeTo:.subheadline) private var tileWidth:CGFloat = 94
     var body: some View {
+        let data = model.state.tracking
+        let open = group ?? data.starterGroups.first?.name
         NavigationStack {
             ScrollView {
                 VStack(alignment:.leading,spacing:18) {
-                    Text("Start from a template").font(.head(25))
-                    Text("You can change every field later.").foregroundStyle(Color.muted)
-                    Text("Templates").sectionLabel()
-                    LazyVGrid(columns:[GridItem(.adaptive(minimum:94),spacing:10)],spacing:10) {
-                        ForEach(model.state.tracking.starters,id:\.starterKind) { t in
-                            let active = selection == (t.starterKind ?? "")
-                            Button { selection = t.starterKind ?? "" } label: {
-                                VStack(spacing:7) {
-                                    Image(systemName:t.icon).font(.title3)
-                                    Text(t.name).font(.bodyText(15,bold:true))
-                                    Text(t.isPrivate ? "Private" : t.fields.first.map { $0.unit.isEmpty ? $0.name : $0.unit } ?? "Your fields")
-                                        .font(.bodyText(12)).lineLimit(1).foregroundStyle(Color.muted)
-                                }.frame(maxWidth:.infinity,minHeight:98)
-                                    .background(active ? Color.wash : Color.sheet,in:RoundedRectangle(cornerRadius:12))
-                                    .overlay(RoundedRectangle(cornerRadius:12).stroke(active ? Color.blueInk : Color.line))
-                                    .foregroundStyle(active ? Color.blueInk : Color.ink)
-                            }.accessibilityAddTraits(active ? .isSelected : [])
-                        }
+                    VStack(alignment:.leading,spacing:6) {
+                        Text("Start from a template").font(.head(25))
+                        Text("You can change every field later.").foregroundStyle(Color.muted)
                     }
-                    Text("Build your own").sectionLabel()
                     VStack(spacing:0) {
-                        ForEach(TrackField.labels.indices,id:\.self) { index in
-                            Button {
-                                selection = ""
-                                firstType = TrackField.types[index]
-                                next = true
-                            } label: {
-                                HStack { Text(TrackField.labels[index]); Spacer(); Image(systemName:"plus") }.padding(14)
-                            }
-                            if index < TrackField.labels.count - 1 { Divider() }
+                        ForEach(data.starterGroups) { group in
+                            if group.id != data.starterGroups.first?.id { Divider() }
+                            section(group,data.templates(group),open:open == group.name)
                         }
                     }.surface()
+                    if data.starters.contains(where:{ $0.starterKind == nil }) { custom }
+                    if let t = data.starters.first(where:{ $0.starterKind == selection }) { preview(prepared(t)) }
                 }.padding(20)
             }.background(Color.paper)
-                .safeAreaInset(edge:.bottom) { Button { firstType = nil; next = true } label: { Text("Continue").fullButton() }.padding().background(Color.paper) }
+                .safeAreaInset(edge:.bottom) { Button { next = true } label: { Text("Continue").fullButton() }.padding().background(Color.paper) }
                 .navigationTitle("New tracker").navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement:.cancellationAction) { Button("Cancel") { dismiss() } } }
                 .navigationDestination(isPresented:$next) {
@@ -54,12 +41,81 @@ struct TrackStart: View {
                 .onChange(of:next) { if !next { model.drafts = [:] } }
         }.interactiveDismissDisabled(!model.drafts.isEmpty)
     }
-    @State private var firstType:String?
+    private func section(_ group:StarterGroup, _ templates:[Tracker], open:Bool) -> some View {
+        VStack(spacing:0) {
+            Button { self.group = open ? "" : group.name } label: {
+                HStack(spacing:12) {
+                    Image(systemName:group.icon).foregroundStyle(Color.blueInk).frame(width:28).accessibilityHidden(true)
+                    VStack(alignment:.leading,spacing:2) {
+                        Text(group.name).font(.type(.titleMd)).foregroundStyle(Color.ink)
+                        if !open {
+                            Text(templates.prefix(3).map(\.name).joined(separator:", ") + (templates.count > 3 ? "…" : ""))
+                                .font(.bodyText(13)).foregroundStyle(Color.muted)
+                        }
+                    }.multilineTextAlignment(.leading)
+                    Spacer(minLength:8)
+                    Image(systemName:open ? "chevron.up" : "chevron.down").font(.type(.labelLg)).foregroundStyle(Color.muted).accessibilityHidden(true)
+                }.padding(.horizontal,14).padding(.vertical,8).frame(minHeight:56).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityValue(open ? "Expanded" : "Collapsed")
+            if open {
+                LazyVGrid(columns:[GridItem(.adaptive(minimum:tileWidth),spacing:10)],spacing:10) {
+                    ForEach(templates,id:\.starterKind) { tile($0) }
+                }.padding([.horizontal,.bottom],12)
+            }
+        }
+    }
+    private func tile(_ t:Tracker) -> some View {
+        let active = selection == t.starterKind
+        return Button { selection = t.starterKind ?? "" } label: {
+            VStack(spacing:7) {
+                Image(systemName:t.icon).font(.title3)
+                Text(t.name).font(.bodyText(15,bold:true))
+                Text(t.isPrivate ? "Private" : t.fields.first.map { $0.unit.isEmpty ? $0.name : $0.unit } ?? "Your fields")
+                    .font(.bodyText(12)).lineLimit(1).foregroundStyle(Color.muted)
+            }.frame(maxWidth:.infinity,minHeight:98)
+                .background(active ? Color.wash : Color.sheet,in:RoundedRectangle(cornerRadius:12))
+                .overlay(RoundedRectangle(cornerRadius:12).stroke(active ? Color.blueInk : Color.line))
+                .foregroundStyle(active ? Color.blueInk : Color.ink)
+        }.accessibilityAddTraits(active ? .isSelected : [])
+    }
+    /// A tracker without a template starts from one field.
+    @ViewBuilder private var custom: some View {
+        let active = selection.isEmpty
+        VStack(spacing:0) {
+            Button { selection = "" } label: {
+                HStack(spacing:12) {
+                    Image(systemName:"slider.horizontal.3").foregroundStyle(Color.blueInk).frame(width:28).accessibilityHidden(true)
+                    Text("Build your own").font(.type(.titleMd)).foregroundStyle(active ? Color.blueInk : Color.ink)
+                    Spacer(minLength:8)
+                    if active { Image(systemName:"checkmark").foregroundStyle(Color.blueInk).accessibilityHidden(true) }
+                }.padding(.horizontal,14).frame(minHeight:56).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : [])
+            if active {
+                Divider()
+                HStack {
+                    Text("First field")
+                    Spacer(minLength:8)
+                    Picker("First field",selection:$firstType) {
+                        ForEach(TrackField.types.indices,id:\.self) { Text(TrackField.labels[$0]).tag(TrackField.types[$0]) }
+                    }.labelsHidden()
+                }.padding(.horizontal,14).frame(minHeight:52)
+            }
+        }.background(active ? Color.wash : Color.clear).clipShape(RoundedRectangle(cornerRadius:12)).surface()
+    }
+    private func preview(_ t:Tracker) -> some View {
+        VStack(alignment:.leading,spacing:6) {
+            // Named, because its group may be closed.
+            Label(model.state.tracking.starters.first { $0.starterKind == t.starterKind }?.name ?? t.name,systemImage:t.icon)
+                .font(.type(.titleMd)).foregroundStyle(Color.ink)
+            Text(t.fields.filter { !$0.hidden }.map { $0.unit.isEmpty ? $0.name : "\($0.name) (\($0.unit))" }.joined(separator:", "))
+            if let goal = t.goalSummary { Text("Goal: " + goal) }
+        }.font(.bodyText(14)).foregroundStyle(Color.muted).frame(maxWidth:.infinity,alignment:.leading)
+    }
     func prepared(_ initial:Tracker) -> Tracker {
         var t = initial
         if t.starterKind == nil {
             t.name = ""
-            if let firstType { t.fields = [.fresh(firstType)] }
+            t.fields = [.fresh(firstType)]
         }
         if t.starterKind == "medication" {
             t.name = ""
