@@ -174,6 +174,8 @@ private fun Modifier.touch(key: Any, open: () -> Unit) = pointerInput(key) { det
 internal class DonePart(val name: String, val short: String, val now: Boolean, val planned: Int, val done: Int)
 @Composable internal fun DoneBars(parts: List<DonePart>, unit: String) {
     val top = parts.maxOf { it.planned }.coerceAtLeast(1)
+    // A date is wider than a bar, so of many days or of weeks only the ends are named.
+    val each = unit == "day" && parts.size <= 14
     val outline = colors.secondary
     val fill = colors.tertiary
     val said = "Planned and done each $unit. " + if (parts.size <= 14) parts.joinToString(". ") { "${it.name} ${it.done} of ${it.planned}" } + "."
@@ -191,11 +193,11 @@ internal class DonePart(val name: String, val short: String, val now: Boolean, v
                         if (part.planned > 0) drawRoundRect(outline, Offset(x, size.height - part.planned * scale), Size(wide, part.planned * scale), r, Stroke(1.dp.toPx()))
                     }
                     HorizontalDivider(color = colors.outlineVariant)
-                    if (parts.size <= 14) Under(part.short, part.now)
+                    if (each) Under(part.short, part.now)
                 }
             }
         }
-        if (parts.size > 14) Row(Modifier.padding(top = 6.dp)) {
+        if (!each) Row(Modifier.padding(top = 6.dp)) {
             Text(parts.first().short, Modifier.weight(1f), style = type.labelSmall, color = colors.secondary)
             Text(parts.last().short, style = type.labelSmall, color = colors.secondary)
         }
