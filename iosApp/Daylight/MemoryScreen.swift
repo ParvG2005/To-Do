@@ -234,9 +234,10 @@ struct CapacityScreen: View {
         }.accessibilityElement(children:.combine).accessibilityValue(shown ? "Expanded" : "Collapsed")
         if shown {
             VStack(alignment:.leading,spacing:4) {
-                Stepper(label: { LengthText(Self.label(minutes)).font(.type(.titleMd)).monospacedDigit() },
-                        onIncrement:(minutes ?? 0) < 1440 ? { set(i,(minutes ?? 0)+15) } : nil, onDecrement:(minutes ?? 0) > 0 ? { set(i,max(0,(minutes ?? 0)-15)) } : nil)
-                    .accessibilityLabel(name).accessibilityValue(Self.label(minutes).inWords)
+                StepRow(name:name,value:Self.label(minutes),more:(minutes ?? 0) < 1440 ? { set(i,min(1440,(minutes ?? 0)+15)) } : nil,
+                        less:(minutes ?? 0) > 0 ? { set(i,max(0,(minutes ?? 0)-15)) } : nil) {
+                    LengthText(Self.label(minutes)).font(.type(.titleMd)).monospacedDigit()
+                }
                 HStack(spacing:24) {
                     Button("Not set") { set(i,nil) }.frame(minHeight:44).disabled(minutes == nil)
                     Button("Day off") { set(i,0) }.frame(minHeight:44).disabled(minutes == 0)

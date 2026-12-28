@@ -6,6 +6,8 @@ import SwiftUI
 enum Routine {
     static let morning = "today.morning", evening = "today.evening", chosen = "today.priorities"
     static let limit = 3
+    /// Both off and nothing chosen, as on a new phone.
+    static func reset() { [morning, evening, chosen].forEach { UserDefaults.standard.removeObject(forKey: $0) } }
     /// The tasks chosen for `day`. Any other day has none.
     static func priorities(_ kept: String, on day: String) -> [String] {
         let parts = kept.split(separator: " ").map(String.init)

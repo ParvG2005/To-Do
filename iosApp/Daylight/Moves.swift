@@ -273,17 +273,29 @@ struct MoveSheet: View {
         }
     }
     private func step(_ name: String, _ value: String, _ more: @escaping () -> Void, _ less: (() -> Void)?) -> some View {
-        Stepper(label: {
+        StepRow(name: name, value: value, more: more, less: less) {
             ViewThatFits(in: .horizontal) {
                 HStack { Text(name); Spacer(minLength: 8); LengthText(value).font(.type(.titleMd)).monospacedDigit() }
                 VStack(alignment: .leading, spacing: 2) { Text(name); LengthText(value).font(.type(.titleMd)).monospacedDigit() }
             }
-        }, onIncrement: more, onDecrement: less)
-            .accessibilityLabel(name).accessibilityValue(value.inWords)
+        }
     }
     private func save() -> Bool {
         guard let move = model.previewMove(request) else { model.error = Planner.cannotMove; return false }
         return model.saveMove(event, move, scope: event.occurrenceId == nil ? "all" : scope)
+    }
+}
+
+/// A stepper beside its own words. VoiceOver hears the name once and the value as a value.
+struct StepRow<Words: View>: View {
+    let name, value: String
+    let more, less: (() -> Void)?
+    @ViewBuilder let words: () -> Words
+    var body: some View {
+        HStack {
+            words().frame(maxWidth: .infinity, alignment: .leading).accessibilityHidden(true)
+            Stepper(name, onIncrement: more, onDecrement: less).labelsHidden().accessibilityValue(value.inWords)
+        }
     }
 }
 

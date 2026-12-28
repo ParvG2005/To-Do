@@ -134,7 +134,7 @@ struct EventRow: View {
         } else if let task = model.state.item(event.taskId), pill {
             HStack(spacing:0) {
                 tick(task)
-                Button { model.path.append(.item(task.id)) } label: {
+                Button { open(task) } label: {
                     HStack(spacing:6) {
                         if event.kind == "deadline" { Image(systemName:"flag").accessibilityLabel("Due") }
                         if event.occurrenceId != nil { Image(systemName:"repeat").foregroundStyle(Color.plum).accessibilityLabel("Repeats") }
@@ -151,7 +151,7 @@ struct EventRow: View {
         } else if let task = model.state.item(event.taskId) {
             HStack(spacing:0) {
                 tick(task)
-                Button { model.path.append(.item(task.id)) } label: {
+                Button { open(task) } label: {
                     if wide {
                         HStack {
                             Text(task.title).font(.bodyText(17)).foregroundStyle(event.done ? Color.muted : Color.ink).strikethrough(event.done)
@@ -216,7 +216,7 @@ struct EventRow: View {
             .offset(x:offset)
             .background(alignment:.trailing) { if offset < -24 { Button("Skip") { skip() }.padding(.horizontal,8) } }
             .simultaneousGesture(DragGesture(minimumDistance:25).onEnded { value in
-                if event.occurrenceId != nil && abs(value.translation.width) > abs(value.translation.height) {
+                if event.occurrenceId != nil && !model.drag.holding && abs(value.translation.width) > abs(value.translation.height) {
                     withAnimation { offset = value.translation.width < -25 ? -60 : 0 }
                 }
             })
@@ -224,8 +224,9 @@ struct EventRow: View {
         }
     }
     private var options: Bool { event.occurrenceId != nil || event.block != nil || event.kind == "deadline" && !event.done }
+    private func open(_ task:Item) { if !model.drag.holding { model.path.append(.item(task.id)) } }
     private func tick(_ task:Item) -> some View {
-        Button { model.toggle([task.id],complete:!event.done,occurrence:event.occurrenceId) } label: {
+        Button { if !model.drag.holding { model.toggle([task.id],complete:!event.done,occurrence:event.occurrenceId) } } label: {
             Image(systemName:event.done ? "checkmark.circle.fill" : "circle").iconFont(20,weight:.light)
                 .foregroundStyle(event.done ? Color.moss : Color.muted).frame(width:narrow ? (textSize.isAccessibilitySize ? 38 : 30) : 40,height:44)
         }.accessibilityLabel((event.done ? "Reopen " : "Complete ") + task.title)

@@ -13,7 +13,7 @@ import SwiftUI
         let testing = ProcessInfo.processInfo.arguments.contains("-ui-testing")
         let name = testing ? (UserDefaults.standard.string(forKey:"ui-store") ?? "ui-\(UUID())") + ".sqlite" : "Daylight.sqlite"
         // Each test starts like a first launch, unless it opens a library it made before.
-        if testing && !files.fileExists(atPath:folder.appending(path:name).path) { Creation.resetLayout() }
+        if testing && !files.fileExists(atPath:folder.appending(path:name).path) { Creation.resetLayout(); Routine.reset() }
         let planner = Planner(path:folder.appending(path:name).path)
         _model = State(initialValue:planner)
         planner.reminders.connect(planner)

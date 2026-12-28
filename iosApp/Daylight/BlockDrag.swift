@@ -14,6 +14,9 @@ import SwiftUI
     @ObservationIgnored private var clock = 0
     @ObservationIgnored private var hour: CGFloat = 1
     @ObservationIgnored private var origin: CGFloat = 0
+    /// True from the hold until just after the finger lifts, when the button under it would still open or complete the task.
+    @ObservationIgnored private(set) var holding = false
+    private func letGo() { Task { try? await Task.sleep(for: .milliseconds(100)); if event == nil { holding = false } } }
     var changed: Bool { event.map { minutes != 0 || length != $0.block?.durationMin } == true }
 
     /// `clock` is the minute of `day` where its card starts, `hour` how tall an hour is, and `y` where the finger is.
@@ -22,6 +25,7 @@ import SwiftUI
         resizing = edge; origin = y; shift = 0; minutes = 0
         length = event.block?.durationMin ?? 0
         self.event = event
+        holding = true
     }
     func track(_ y: CGFloat) {
         guard let event else { return }
@@ -33,7 +37,7 @@ import SwiftUI
         else if resizing { length = max(15, quarters(CGFloat(whole) + moved)) }
         else { minutes = min(1425, max(0, quarters(CGFloat(clock) + moved))) - clock }
     }
-    func cancel() { event = nil; shift = 0 }
+    func cancel() { event = nil; shift = 0; letGo() }
     /// Work that goes on after midnight ends on another day, so only its start can be dragged here.
     static func resizes(_ event: PlanEvent, at y: CGFloat, in height: CGFloat) -> Bool {
         let whole = event.segmentEnd.map { $0 == Int64((event.blockEnd ?? .distantPast).timeIntervalSince1970 * 1000) } ?? true
@@ -128,6 +132,10 @@ struct HoldArea: UIViewRepresentable {
         }
         override func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
             recognizer !== hold || (!UIAccessibility.isVoiceOverRunning && card(hold.location(in: self)) != nil)
+        }
+        /// A button under the finger is already following it, so the hold has to be let in beside it.
+        func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+            recognizer === hold && other !== page?.panGestureRecognizer
         }
         @objc private func held() {
             guard let area else { return }
