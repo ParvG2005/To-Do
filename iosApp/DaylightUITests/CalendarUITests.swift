@@ -148,9 +148,11 @@ final class CalendarUITests: XCTestCase {
         for hold in [0.55, 0.65, 0.6] {
             from.press(forDuration: hold, thenDragTo: from.withOffset(CGVector(dx: 0, dy: last ? -150 : 80)), withVelocity: .slow, thenHoldForDuration: 0.6)
             if moved.waitForExistence(timeout: 5) { break }
-            if app.buttons["Open task"].exists { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.02)).tap() }
+            XCTAssertFalse(app.descendants(matching: .any)["MovePreview"].firstMatch.exists, "The preview goes when the finger does")
+            if app.buttons["Open task"].exists { app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.12)).tap() }
         }
         XCTAssertTrue(moved.exists, app.debugDescription)
+        XCTAssertFalse(app.descendants(matching: .any)["MovePreview"].firstMatch.exists)
         XCTAssertNotEqual(pill.frame.midY, before, accuracy: 20)
         tap(app.buttons["Undo"])
         XCTAssertTrue(app.staticTexts["Undone"].waitForExistence(timeout: 6))

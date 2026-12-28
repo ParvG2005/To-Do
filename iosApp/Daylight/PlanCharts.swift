@@ -155,7 +155,7 @@ struct LoadChart: View {
             .contextMenu { choices(event,day) }
             .onDrag {
                 model.carried = Carried(event:event,from:day.date)
-                return NSItemProvider(object:event.id as NSString)
+                return CarriedItem(event.id) { model.carried = nil; model.over = nil; target = nil }
             }
         }
     }
@@ -214,6 +214,24 @@ private struct DayDrop: DropDelegate {
 }
 /// Where each day is on screen. Not observed, because it changes with every bit of scrolling.
 @MainActor private final class Places { var top = [String:CGFloat]() }
+/// What a drag holds. The system lets go of it once the drag is over. That is the only sign of a drag that ends
+/// without a drop: the day under the finger isn't told. The system may ask for more than one, so the last one counts.
+private final class CarriedItem: NSItemProvider, @unchecked Sendable {
+    @MainActor private static var held = 0
+    private var ended: (@MainActor () -> Void)?
+    @MainActor convenience init(_ id:String, ended:@escaping @MainActor () -> Void) {
+        self.init(object:id as NSString)
+        self.ended = ended
+        Self.held += 1
+    }
+    deinit {
+        guard let ended else { return }
+        Task { @MainActor in
+            Self.held -= 1
+            if Self.held == 0 { ended() }
+        }
+    }
+}
 /// Work on its way to another day of the week.
 struct Carried { let event: PlanEvent, from: String }
 
