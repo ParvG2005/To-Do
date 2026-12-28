@@ -141,8 +141,9 @@ final class DaylightUITests: XCTestCase {
         device.orientation = .portrait
         XCTAssertTrue(title.waitForExistence(timeout: 5))
         XCTAssertEqual(title.value as? String, "Check draft")
-        device.press(.home)
-        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 6) || app.state == .runningBackgroundSuspended)
+        // Opening another app sends Daylight to the background on every device; iPhone Duo's simulator ignores Home.
+        XCUIApplication(bundleIdentifier: "com.apple.Preferences").activate()
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 15) || app.state == .runningBackgroundSuspended)
         app.activate()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 6))
         XCTAssertEqual(title.value as? String, "Check draft")
@@ -243,10 +244,11 @@ final class DaylightUITests: XCTestCase {
         XCTAssertEqual(app.switches.firstMatch.value as? String,"0")
         tap(app.buttons["Export all data"])
         let cancel = app.descendants(matching:.any)["Cancel"].firstMatch
-        XCTAssertTrue(cancel.waitForExistence(timeout:10),app.debugDescription)
+        // The system file picker can take well over ten seconds to open for the first time on a new simulator.
+        XCTAssertTrue(cancel.waitForExistence(timeout:40),app.debugDescription)
         cancel.tap()
         tap(app.buttons["Restore from file…"])
-        XCTAssertTrue(cancel.waitForExistence(timeout:10),app.debugDescription)
+        XCTAssertTrue(cancel.waitForExistence(timeout:40),app.debugDescription)
         cancel.tap()
         XCTAssertTrue(app.buttons["Export all data"].waitForExistence(timeout:6))
     }
