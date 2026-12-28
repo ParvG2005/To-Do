@@ -140,7 +140,9 @@ internal fun withDictation(title:String,spoken:String)=if(title.isBlank())spoken
     }
     LaunchedEffect(Unit){focus.requestFocus();if(kind=="dictate")model.listen?.invoke()}
     LaunchedEffect(model.dictated){model.dictated?.let{change(titleAtEnd(withDictation(title,it)));model.dictated=null}}
+    var added by remember{mutableStateOf(false)} // Enter can report twice, and Add can be tapped twice, before the sheet is gone
     fun add(){
+        if(added)return
         val raw=if(ignore)ParsedCapture(input) else codec.decodeFromString<ParsedCapture>(store.parseInList(input,list))
         val p=raw.copy(deadline=raw.deadline.takeUnless{dropDue},block=raw.block.takeUnless{dropBlock},
             alerts=raw.alerts.filterIndexed{i,_->i !in droppedAlerts})
@@ -165,7 +167,7 @@ internal fun withDictation(title:String,spoken:String)=if(title.isBlank())spoken
             tags=(tags.split(",").map{it.trim().removePrefix("#")}.filter{it.isNotBlank()}+hashtags).distinct(),
             priority=priority,deadline=due,steps=steps.lines().map{it.trim()}.filter{it.isNotEmpty()},block=work,repeatRule=rule,
             suggestionId=preset?.id,prerequisites=preset?.prerequisites.orEmpty(),alerts=alerts)
-        if(model.send(cmd,if(parent==null)"Task added" else "Step added"))model.dismiss()
+        if(model.send(cmd,if(parent==null)"Task added" else "Step added")){added=true;model.dismiss()}
     }
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
         TextButton(cancel){Text("Cancel")}

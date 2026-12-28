@@ -15,18 +15,46 @@ import kotlin.time.Duration.Companion.minutes
 private val weekdays = DayOfWeek.entries.flatMap { listOf(it.name, it.name.take(3)) }.joinToString("|")
 private val months = Month.entries.flatMap { listOf(it.name, it.name.take(3)) }.joinToString("|")
 private val weekday = Regex("(?:next\\s+)?(?:$weekdays)", RegexOption.IGNORE_CASE)
-private val dayPart = "(?:today|tonight|tomorrow|${weekday.pattern}|(?:$months)\\s+\\d{1,2}|\\d{1,2}\\s+(?:$months))"
+private const val nth = "(?:st|nd|rd|th)"
+private val dayPart = "(?:today|tonight|(?:the\\s+)?day\\s+after\\s+tomorrow|tomorrow|tmrw|tmr|${weekday.pattern}|" +
+    "(?:$months)\\s+\\d{1,2}$nth?|\\d{1,2}$nth?\\s+(?:of\\s+)?(?:$months))"
 private val timePart = "(?:noon|(?:1[0-2]|0?[1-9])(?::[0-5]\\d)?\\s*[ap]m|(?:[01]?\\d|2[0-3]):[0-5]\\d)"
 private val relative = "in\\s+\\d+\\s+(?:minutes?|min|hours?|days?|weeks?)"
 private val grammar = Regex(
-    "\\b(?:(on|by|at|due)\\s+)?(?:($relative)|($dayPart)(?:\\s+(?:at\\s+)?($timePart))?|($timePart)(?:\\s+(?:on\\s+)?($dayPart))?)(?![\\w:])",
+    "\\b(?:(on|by|at|due)\\s+)?(?:($relative)|($dayPart)(?:,?\\s+(?:at\\s+)?($timePart))?|($timePart)(?:\\s+(?:on\\s+)?($dayPart))?)(?![\\w:])",
     RegexOption.IGNORE_CASE
 )
+
+/** A day the parser does not know, right before a time it does: “5/1 5pm” must not become today at 5 PM. */
+private val unreadDay = Regex("(?:\\d{1,2}[/.-]\\d{1,2}(?:[/.-]\\d{2,4})?|\\b\\d{1,2}$nth|\\b(?:next|this|coming)\\s+(?:week|weekend|month|year))\\s*,?$", RegexOption.IGNORE_CASE)
+private val partOfDay = Regex("(?:morning|afternoon|evening|night)\\b.*", RegexOption.IGNORE_CASE)
+private val dailyWord = Regex("^(.*\\S)\\s+(?:everyday|daily)((?:\\s+(?:at\\s+)?$timePart)?(?:\\s+for\\s+\\d+\\s*(?:min|m|h|hour|hours))?)$", RegexOption.IGNORE_CASE)
+private val nthOfMonth = Regex("\\s+(?:on\\s+)?(?:the\\s+)?(\\d{1,2}$nth)\\s+of\\s+every\\s+month\\b", RegexOption.IGNORE_CASE)
+private val timeAfterEvery = Regex("^(.*\\S)(\\s+every\\s+\\S.*?),?\\s+(?:at\\s+)?($timePart(?:\\s+for\\s+\\d+\\s*(?:min|m|h|hour|hours))?)$", RegexOption.IGNORE_CASE)
 
 class DateParser(private val env: Environment) {
     fun parse(input: String): ParsedCapture = parseReminder(input, env, ::parseBase) ?: parseBase(input)
 
+    /** “every Tue 7:30am” is read as “7:30am every Tue”, “daily” as “every day”, “1st of every month” as “every month on
+     *  the 1st”. If that does not give a repeat with everything in it, the title stays as it was typed. */
     private fun parseBase(input: String): ParsedCapture {
+        val typed = input.trim()
+        var text = nthOfMonth.replace(typed) { " every month on the " + it.groupValues[1] }
+        dailyWord.find(text)?.let {
+            if (it.groupValues[1].substringAfterLast(' ').lowercase() !in listOf("the", "a", "my", "our", "your")) text = it.groupValues[1] + " every day" + it.groupValues[2]
+        }
+        val moved = timeAfterEvery.find(text)
+        if (moved != null) {
+            val day = Regex("\\s+every\\s+(?:morning|afternoon|evening|night)$", RegexOption.IGNORE_CASE).replace(moved.groupValues[2], " every day")
+            text = moved.groupValues[1] + " " + moved.groupValues[3] + day
+        }
+        if (text == typed) return parsePhrases(typed)
+        val read = parsePhrases(text)
+        val rule = read.repeatRule
+        return if (rule == null || moved != null && rule.times.isEmpty() && read.block == null) ParsedCapture(typed) else read
+    }
+
+    private fun parsePhrases(input: String): ParsedCapture {
         val text = input.trim()
         val keep = ParsedCapture(text)
         if (Regex("\\bremind me\\b", RegexOption.IGNORE_CASE).containsMatchIn(text)) return keep
@@ -44,20 +72,24 @@ class DateParser(private val env: Environment) {
         val rule = repeat?.let {
             val day = base.deadline?.date ?: env.today().toString()
             val phrase = it.groupValues[1].lowercase()
-            val weekdays = phrase.split(" and ").mapNotNull { name ->
+            val names = phrase.split(Regex("\\s*,\\s*(?:and\\s+)?|\\s+and\\s+|\\s*&\\s*"))
+            val weekdays = names.mapNotNull { name ->
                 DayOfWeek.entries.find { it.name.lowercase() == name || it.name.take(3).lowercase() == name }?.let { (it.ordinal + 1) % 7 + 1 }
             }
             val everyDays = Regex("(\\d+) days").matchEntire(phrase)
-            val monthly = Regex("month on the (\\d{1,2})(st|nd|rd|th)").matchEntire(phrase)
+            val monthly = Regex("month on (?:the )?(\\d{1,2})$nth").matchEntire(phrase)
             when {
                 phrase == "day" -> RepeatRule("daily", day)
+                phrase == "other day" -> RepeatRule("daily", day, interval = 2)
+                phrase == "other week" -> RepeatRule("weekly", day, interval = 2)
+                phrase == "weekend" -> RepeatRule("weekly", day, weekdays = listOf(1, 7))
                 phrase == "weekday" -> RepeatRule("weekly", day, weekdays = (2..6).toList())
                 phrase == "week" -> RepeatRule("weekly", day)
                 phrase == "month" -> RepeatRule("monthly", day)
                 phrase == "year" -> RepeatRule("yearly", day)
                 everyDays != null -> RepeatRule("daily", day, interval = everyDays.groupValues[1].toIntOrNull() ?: return keep)
                 monthly != null -> RepeatRule("monthly", day, monthDay = monthly.groupValues[1].toInt())
-                weekdays.isNotEmpty() && weekdays.size == phrase.split(" and ").size -> RepeatRule("weekly", day, weekdays = weekdays)
+                weekdays.isNotEmpty() && weekdays.size == names.size -> RepeatRule("weekly", day, weekdays = weekdays)
                 else -> return keep
             }.also { r -> if (runCatching { r.validate() }.isFailure) return keep }
         }
@@ -88,6 +120,8 @@ class DateParser(private val env: Environment) {
         if (rest.startsWith("for ", ignoreCase = true) || rest.startsWith(":", ignoreCase = true)) return keep
         val day = d1.ifEmpty { d2 }
         val time = t1.ifEmpty { t2 }
+        // Half a date is worse than none: the words left behind would say one day and the deadline another.
+        if (partOfDay.matches(rest) || day.isEmpty() && offset.isEmpty() && unreadDay.containsMatchIn(text.take(match.range.first).trim())) return keep
         if (weekday.matches(day) && time.isEmpty() && rest.firstOrNull()?.isUpperCase() == true) return keep
         val title = listOf(text.take(match.range.first).trim(), rest).filter(String::isNotBlank).joinToString(" ")
         if (title.isBlank()) return keep
@@ -111,7 +145,8 @@ class DateParser(private val env: Environment) {
             return Deadline(local.date.toString(), local.time.toString().take(5), zone.id, instant.toEpochMilliseconds())
         }
         var date = when {
-            day == "tomorrow" -> today.plus(1, DateTimeUnit.DAY)
+            day in listOf("tomorrow", "tmrw", "tmr") -> today.plus(1, DateTimeUnit.DAY)
+            day.endsWith("tomorrow") -> today.plus(2, DateTimeUnit.DAY)
             day in listOf("", "today", "tonight") -> today
             weekday.matches(day) -> {
                 val index = DayOfWeek.entries.first { it.name.startsWith(day.substringAfterLast(' ').uppercase()) }.ordinal
@@ -119,8 +154,8 @@ class DateParser(private val env: Environment) {
             }
             else -> {
                 val parts = day.split(Regex("\\s+"))
-                val month = Month.entries.first { it.name.startsWith(parts.first { word -> word.first().isLetter() }.uppercase()) }
-                val number = parts.first { it.first().isDigit() }.toInt()
+                val month = Month.entries.first { it.name.startsWith(parts.first { word -> word.first().isLetter() && word != "of" }.uppercase()) }
+                val number = parts.first { it.first().isDigit() }.takeWhile { it.isDigit() }.toInt()
                 (today.year..today.year + 8).mapNotNull { runCatching { LocalDate(it, month, number) }.getOrNull() }.first { it >= today }
             }
         }
