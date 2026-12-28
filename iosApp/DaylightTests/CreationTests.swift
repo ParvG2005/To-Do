@@ -271,4 +271,11 @@ struct CreationTests {
         #expect(app.deadline(late)?.overdue == true && app.deadline(late)?.dueSoon == false)
         #expect(app.deadline(far)?.endsLate == true && app.deadline(far)?.dueSoon == false)
     }
+
+    @Test func whatIsUnderASubtaskWithoutANameMovesUp() {
+        var task = NewTask()
+        task.steps = [NewStep(title: "Pack"), NewStep(), NewStep(title: "Tickets", depth: 1), NewStep(title: "Seats", depth: 2)]
+        #expect(task.tree.map { $0["title"] as? String } == ["Pack", "Tickets"])
+        #expect((task.tree.last?["steps"] as? [[String: Any]])?.map { $0["title"] as? String } == ["Seats"])
+    }
 }

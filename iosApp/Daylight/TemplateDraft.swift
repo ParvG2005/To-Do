@@ -44,11 +44,11 @@ extension [NewStep] {
 /// Names dates by counting from the first day of a template.
 struct TemplateDays: Equatable {
     let one: Date
-    /// "Day 4 6 PM"
+    /// "Day 4, 6 PM"
     func name(_ due: Due, _ format: String) -> String {
         let n = (due.date.planDate.flatMap { Calendar.current.dateComponents([.day], from: Calendar.current.startOfDay(for: one), to: $0).day } ?? 0) + 1
         let day = n > 0 ? "Day \(n)" : n == 0 ? "1 day before day 1" : "\(1 - n) days before day 1"
-        return due.time == nil ? day : day + " " + Dates.clock(due.localDate, format)
+        return due.time == nil ? day : day + ", " + Dates.clock(due.localDate, format)
     }
 }
 
@@ -320,7 +320,7 @@ struct StepLink: Decodable, Hashable { let from, to: String }
         for i in rows.indices {
             rows[i].title = [rows[i].title.clean, names[rows[i].id] ?? "", i == 0 ? name.clean : ""].first { !$0.isEmpty } ?? ""
         }
-        for i in rows.indices.reversed() where i > 0 && rows[i].title.isEmpty { rows.nest(i, by: -1); rows.remove(at: i) }
+        rows = [rows[0]] + Array(rows.dropFirst()).named
         var above = [String](), places = [String: Int]()
         let tasks = rows.map { row in
             above.removeSubrange(min(row.depth, above.count)...)

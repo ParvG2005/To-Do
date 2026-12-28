@@ -103,7 +103,7 @@ struct NewTask: Codable, Equatable {
 
     /// Steps as the shared store takes them. Blank rows are left out, and what was under them moves up.
     var tree: [[String: Any]] {
-        let rows = steps.filter { !$0.title.clean.isEmpty }
+        let rows = steps.named
         func under(_ from: Int, _ depth: Int) -> ([[String: Any]], Int) {
             var made = [[String: Any]](), i = from
             while i < rows.count, rows[i].depth >= depth {
@@ -122,6 +122,12 @@ extension [String] {
 extension [NewStep] {
     /// Where the rows under `at` end.
     func branchEnd(_ at: Int) -> Int { indices.first { $0 > at && self[$0].depth <= self[at].depth } ?? count }
+    /// Without the rows that have no name. What was under them moves up.
+    var named: [NewStep] {
+        var rows = self
+        for i in indices.reversed() where self[i].title.clean.isEmpty { rows.nest(i, by: -1); rows.remove(at: i) }
+        return rows
+    }
     /// Moves the row `at` and everything under it one level in or out.
     mutating func nest(_ at: Int, by: Int) { for i in at..<branchEnd(at) { self[i].depth += by } }
     /// The row that takes `at` in when it moves one level in: the nearest one above on the same level.

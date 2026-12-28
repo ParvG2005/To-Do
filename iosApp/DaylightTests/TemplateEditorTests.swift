@@ -197,9 +197,9 @@ struct TemplateEditorTests {
     @Test func datesCountFromTheFirstDay() async throws {
         let app = try planner(), trip = try trip(app), draft = try await edit(app, trip)
         let fields = try #require(draft.fields(of: "tickets"))
-        #expect(app.whenText(fields.blocks, fields.repeatRule, fields.deadline, draft.days) == "Day 4 6 PM · 30m · due day 6")
+        #expect(app.whenText(fields.blocks, fields.repeatRule, fields.deadline, draft.days) == "Day 4, 6 PM · 30m · due day 6")
         let form = try open(draft, "Tickets"), read = form.reading
-        #expect(read.due.map { app.label($0, draft.days) } == "Day 6 · End of day" && read.work.map { app.label($0, draft.days) } == "Day 4 6 PM · 30m")
+        #expect(read.due.map { app.label($0, draft.days) } == "Day 6 · End of day" && read.work.map { app.label($0, draft.days) } == "Day 4, 6 PM · 30m")
         #expect(read.due?.date == day(app, 5))
         #expect(draft.days.name(Due(date: day(app, -1)), "12") == "1 day before day 1" && draft.days.name(Due(date: day(app, -3)), "12") == "3 days before day 1")
         form.task.setDue(Due(date: day(app, 1)))
