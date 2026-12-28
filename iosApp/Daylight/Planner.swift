@@ -156,7 +156,7 @@ enum Page: Hashable {
     case tracker(String), trackExcuses(String)
     case notifications, healthAccess, backup, pro
     case template(String)
-    case folder(String), item(String), settings, trash, search, templates, archive, memory, capacity, tags
+    case folder(String), item(String), settings, trash, search, templates, archive, memory, capacity, tags, arrange
     case profile, goals, goal(String)
     case progress(ProgressRequest), progressTasks(String, ProgressRequest)
     /// Has a text field on the page itself, so what is below it must stay above the keyboard.
@@ -197,6 +197,8 @@ struct PlanFocus: Equatable {
     var state = LibraryState() { didSet { changes += 1 } }
     /// Counts what was read into `state`, so a screen that reads more in the background knows when to read again.
     private(set) var changes = 0
+    /// How the person arranged the app.
+    var prefs = AppPreferences()
     /// Now, next and missed work. Read with the library, never while drawing.
     private(set) var focus = TodayFocus()
     var tab: SectionTab = .today
@@ -332,6 +334,7 @@ struct PlanFocus: Equatable {
         catch { self.error = "Unable to read your lists. " + error.localizedDescription }
         readFocus()
         readPerson()
+        readPreferences()
     }
     private func readFocus() {
         focus = (try? JSONDecoder().decode(TodayFocus.self, from: Data(store.focus().utf8))) ?? TodayFocus()

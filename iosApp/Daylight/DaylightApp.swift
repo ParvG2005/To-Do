@@ -27,6 +27,8 @@ import SwiftUI
         let planner = Planner(path:folder.appending(path:name).path)
         // The question for a name is only in the way of tests that are not about it.
         planner.asksName = !testing || ProcessInfo.processInfo.arguments.contains("-ui-welcome")
+        planner.adoptOldRoutines()
+        planner.openChosenTab()
         _model = State(initialValue:planner)
         planner.reminders.connect(planner)
         planner.publishesSystemData = name == "Daylight.sqlite" && ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
@@ -84,6 +86,7 @@ struct RootScreen: View {
                     case .healthAccess: HealthAccessScreen()
                     case .memory: MemoryScreen()
                     case .capacity: CapacityScreen()
+                    case .arrange: ArrangementScreen()
                     case .trash: TrashScreen()
                     case .archive: ArchiveScreen()
                     case .tracker(let id): TrackDetail(id:id)
@@ -427,7 +430,7 @@ struct BottomBar: View {
     }
     var showTabs: Bool {
         switch model.path.last {
-        case .notifications, .healthAccess, .backup, .settings, .pro, .trash, .archive, .item, .capacity, .memory, .template,
+        case .notifications, .healthAccess, .backup, .settings, .pro, .trash, .archive, .item, .capacity, .memory, .arrange, .template,
              .profile, .goals, .goal, .progress, .progressTasks: false
         default: true
         }

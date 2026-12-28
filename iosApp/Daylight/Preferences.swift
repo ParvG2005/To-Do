@@ -2,8 +2,6 @@ import SwiftUI
 
 struct PreferencesScreen: View {
     @Environment(Planner.self) private var model
-    @AppStorage(Routine.morning) private var morning = false
-    @AppStorage(Routine.evening) private var evening = false
     private var options: DisplayOptions { model.state.settings }
     /// "Working hours 9 AM–6 PM"
     private var hours: String {
@@ -32,11 +30,22 @@ struct PreferencesScreen: View {
                          [("system", "System"), ("12", "12-hour"), ("24", "24-hour")])
                 }
                 group("Planning and privacy") {
+                    Button { model.path.append(.arrange) } label: {
+                        HStack(spacing: 8) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Preferences").font(.bodyText(16)).foregroundStyle(Color.ink)
+                                Text("Opening tab, order of Today, hours and swipes").font(.type(.bodySm)).foregroundStyle(Color.muted)
+                            }.multilineTextAlignment(.leading)
+                            Spacer(minLength: 0)
+                            Image(systemName: "chevron.right").iconFont(12, weight: .semibold).foregroundStyle(Color.muted).accessibilityHidden(true)
+                        }.padding(.horizontal, 16).padding(.vertical, 8).frame(minHeight: 48).contentShape(Rectangle())
+                    }
+                    Divider()
                     Button { model.path.append(.capacity) } label: { row("Daily capacity", hours) }
                     Divider()
-                    toggle("Morning priorities", "Choose up to three tasks for the day", $morning)
+                    routine("Morning priorities", "Choose up to three tasks for the day", \.morning)
                     Divider()
-                    toggle("Evening wrap-up", "See what is left and move what you choose", $evening)
+                    routine("Evening wrap-up", "See what is left and move what you choose", \.evening)
                     Divider()
                     Button { model.path.append(.memory) } label: { row("Memory", options.pauseLearning ? "Paused" : "") }
                     Divider()
@@ -104,6 +113,13 @@ struct PreferencesScreen: View {
         } label: {
             row(title, choices.first(where: { $0.0 == current })?.1 ?? "")
         }
+    }
+
+    /// Both kinds of day at once. Preferences has them apart.
+    private func routine(_ title: LocalizedStringKey, _ note: LocalizedStringKey, _ part: WritableKeyPath<AppPreferences.Daily, Bool>) -> some View {
+        let week = model.prefs.weekday[keyPath: part], weekend = model.prefs.weekend[keyPath: part]
+        return toggle(title, week == weekend ? note : week ? "Weekdays only" : "Weekends only",
+                      Binding(get: { week || weekend }, set: { model.setRoutine(part, $0) }))
     }
 
     private func toggle(_ title: LocalizedStringKey, _ note: LocalizedStringKey, _ on: Binding<Bool>) -> some View {

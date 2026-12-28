@@ -7,7 +7,7 @@ enum Routine {
     static let morning = "today.morning", evening = "today.evening", chosen = "today.priorities"
     static let limit = 3
     /// Both off and nothing chosen, as on a new phone.
-    static func reset() { [morning, evening, chosen].forEach { UserDefaults.standard.removeObject(forKey: $0) } }
+    static func reset() { ([morning, evening, chosen] + Planner.oldFolds.values).forEach { UserDefaults.standard.removeObject(forKey: $0) } }
     /// The tasks chosen for `day`. Any other day has none.
     static func priorities(_ kept: String, on day: String) -> [String] {
         let parts = kept.split(separator: " ").map(String.init)
@@ -21,6 +21,11 @@ struct Offer: Identifiable { let item: Item, note: String; var id: String { item
 struct Leftovers { let work, rest: [PlanEvent] }
 
 extension Planner {
+    /// Whether Today has a line or a list of a routine now.
+    var showsRoutines: Bool {
+        let kept = Routine.priorities(UserDefaults.standard.string(forKey: Routine.chosen) ?? "", on: Dates.day(now))
+        return prefs.today.morning && (!isEvening || kept.contains { state.item($0) != nil }) || prefs.today.evening && isEvening
+    }
     /// Evening starts when working hours end, or at 6 PM.
     var isEvening: Bool { now.label("HH:mm") >= state.settings.workHours?.end ?? "18:00" }
     func plannedNote(_ event: PlanEvent) -> String {
@@ -64,11 +69,10 @@ extension Planner {
 struct Routines: View {
     @Environment(Planner.self) var model
     let day: PlanDay?
-    @AppStorage(Routine.morning) private var morning = false
-    @AppStorage(Routine.evening) private var evening = false
     @AppStorage(Routine.chosen) private var kept = ""
     var body: some View {
         let tasks = Routine.priorities(kept, on: Dates.day(model.now)).compactMap { model.state.item($0) }
+        let morning = model.prefs.today.morning, evening = model.prefs.today.evening
         if morning && !tasks.isEmpty { priorities(tasks) }
         else if morning && !model.isEvening { line("Choose today’s priorities", "sunrise") { model.modal = .priorities } }
         if evening && model.isEvening { line("See what is left today", "moon.stars") { model.modal = .evening } }

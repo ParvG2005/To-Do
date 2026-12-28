@@ -6,6 +6,10 @@ struct DayContent: View {
     let day:PlanDay
     var today = false
     var overdue = [PlanEvent]()
+    /// One section of Today, or all of them.
+    var only:String?
+    private func shows(_ section:String) -> Bool { only == nil || only == section }
+    private func open(_ section:String) -> Bool { !today || model.folded(section) != true }
     var body: some View {
         // Date-only items sit in the all-day strip; timed deadlines are pins on the timeline (DESIGN Deadline pin).
         // Locked Private items have no title, so they appear only as timeline segments and the "N private tasks" row.
@@ -15,15 +19,17 @@ struct DayContent: View {
         let wide = today && sizeClass == .regular
         let checkIns = today ? model.state.tracking.checkIns : []
         if wide {
-            ForEach(Self.groups(overdue:overdue,allDay:strip),id:\.title) { group in
+            ForEach(Self.groups(overdue:overdue,allDay:strip).filter { shows($0.section) },id:\.title) { group in
                 VStack(alignment:.leading,spacing:10) {
-                    Text("\(group.title) · \(group.events.count)").sectionLabel()
-                    VStack(spacing:0) {
-                        ForEach(group.events) { event in
-                            EventRow(event:event,wide:true)
-                            if event.id != group.events.last?.id { Divider() }
-                        }
-                    }.surface()
+                    FoldHeading(section:group.section,title:"\(group.title) · \(group.events.count)")
+                    if open(group.section) {
+                        VStack(spacing:0) {
+                            ForEach(group.events) { event in
+                                EventRow(event:event,wide:true)
+                                if event.id != group.events.last?.id { Divider() }
+                            }
+                        }.surface()
+                    }
                 }
             }
         } else if !today && !strip.isEmpty {
@@ -34,11 +40,14 @@ struct DayContent: View {
                 ForEach(strip) { event in EventRow(event:event) }
             }.surface()
         }
-        if today {
+        if today && shows("allDay") {
             TodayStrip(allDay:wide ? [] : strip,checkIns:checkIns)
             // Each dose keeps its own Taken and Skipped, apart from the one-tap check-ins.
-            ForEach(checkIns.filter { !$0.locked && $0.starterKind == "medication" && model.state.tracking.stats($0.id)?.doses.isEmpty == false }) { DoseRows(t:$0) }
+            if open("allDay") { ForEach(checkIns.filter { !$0.locked && $0.starterKind == "medication" && model.state.tracking.stats($0.id)?.doses.isEmpty == false }) { DoseRows(t:$0) } }
         }
+        if shows("timeline") { schedule(timed,wide:wide) }
+    }
+    @ViewBuilder private func schedule(_ timed:[PlanEvent],wide:Bool) -> some View {
         if day.privateCount > 0 {
             Button { Task { await model.unlock() } } label: {
                 Label(day.privateCount == 1 ? "1 private task" : "\(day.privateCount) private tasks",systemImage:"lock")
@@ -47,16 +56,18 @@ struct DayContent: View {
         }
         DayWarnings(day:day)
         if Self.showsTimeline(day,today:today,behind:!overdue.isEmpty) {
-            if wide { Text("Schedule").sectionLabel() }
-            Timeline(day:day,events:timed)
+            // Only once it was folded, so that a day that never was looks as it did.
+            if today, model.folded("timeline") != nil { FoldHeading(section:"timeline",title:"Timeline") }
+            else if wide { Text("Schedule").sectionLabel() }
+            if open("timeline") { Timeline(day:day,events:timed) }
         }
     }
 }
 
 extension DayContent {
     /// The groups above the schedule when Today has room for full rows. An empty one is left out.
-    static func groups(overdue:[PlanEvent], allDay:[PlanEvent]) -> [(title:String, events:[PlanEvent])] {
-        [("Overdue",overdue.filter { !$0.locked }),("All day",allDay)].filter { !$0.1.isEmpty }
+    static func groups(overdue:[PlanEvent], allDay:[PlanEvent]) -> [(section:String, title:String, events:[PlanEvent])] {
+        [("overdue","Overdue",overdue.filter { !$0.locked }),("allDay","All day",allDay)].filter { !$0.2.isEmpty }
     }
     /// The "All day" strip: date-only deadlines, all-day blocks and all-day repeating occurrences.
     static func allDay(_ day:PlanDay) -> [PlanEvent] { day.events.filter { $0.start.time == nil && !$0.locked } }
@@ -71,6 +82,7 @@ extension DayContent {
 
 /// Today's all-day items and check-ins in one strip that scrolls sideways.
 struct TodayStrip: View {
+    @Environment(Planner.self) private var model
     let allDay: [PlanEvent]
     let checkIns: [Tracker]
     /// The count says that more may wait past the edge of the strip.
@@ -80,13 +92,13 @@ struct TodayStrip: View {
     var body: some View {
         if !allDay.isEmpty || !checkIns.isEmpty {
             VStack(alignment:.leading,spacing:6) {
-                Text(Self.title(allDay:allDay.count,checkIns:checkIns.count)).sectionLabel()
-                ScrollView(.horizontal) {
+                FoldHeading(section:"allDay",title:Self.title(allDay:allDay.count,checkIns:checkIns.count))
+                if model.folded("allDay") != true { ScrollView(.horizontal) {
                     HStack(spacing:8) {
                         ForEach(allDay) { EventRow(event:$0,pill:true) }
                         ForEach(checkIns) { CheckInPill(t:$0) }
                     }.padding(.horizontal,1)
-                }.scrollIndicators(.hidden)
+                }.scrollIndicators(.hidden) }
             }
         }
     }
@@ -223,7 +235,7 @@ struct EventRow: View {
                 }.buttonStyle(CardPress(held:menu != nil && model.drag.event != nil))
                     .accessibilityActions { moves; if narrow { actions } }
                 if options && !narrow { optionsButton(task) }
-            }.padding(.vertical,compact ? 0 : 5).padding(.trailing,6)
+            }.padding(.vertical,compact || model.compact ? 0 : 5).padding(.trailing,6)
             .modifier(RowMenu(title:task.title,open:menu) { actions })
             .offset(x:offset)
             .background(alignment:.trailing) { if offset < -24 { Button("Skip") { skip() }.padding(.horizontal,8) } }
@@ -366,13 +378,19 @@ struct Timeline: View {
     }
     func startMinute(_ event:PlanEvent) -> Int { Self.startMinute(event,on:day.date) }
     /// First and last hour drawn: 8 AM to 6 PM, wider when the day needs it.
-    static func hours(_ events:[PlanEvent], on day:String) -> (start:Int, end:Int) {
-        (min(8,events.map { startMinute($0,on:day)/60 }.min() ?? 8),
-         min(24,max(18,events.map { (startMinute($0,on:day)+max(45,$0.minutes)+59)/60 }.max() ?? 18)))
+    /// With sleeping hours it covers the hours up instead, and the hour it is now on a late or an early day.
+    static func hours(_ events:[PlanEvent], on day:String, now:Date, awake:(start:Int,end:Int)? = nil) -> (start:Int, end:Int) {
+        var (up,bed) = awake ?? (8,18)
+        if awake != nil, day == Dates.day(now) {
+            let hour = Calendar.current.component(.hour,from:now)
+            up = min(up,hour); bed = max(bed,hour+1)
+        }
+        return (min(up,events.map { startMinute($0,on:day)/60 }.min() ?? up),
+                min(24,max(bed,events.map { (startMinute($0,on:day)+max(45,$0.minutes)+59)/60 }.max() ?? bed)))
     }
     /// Minute of the day where the current-time line goes; nil when this timeline doesn't draw one.
-    static func nowLine(_ events:[PlanEvent], on day:String, now:Date) -> Int? {
-        let (start,end) = hours(events,on:day)
+    static func nowLine(_ events:[PlanEvent], on day:String, now:Date, awake:(start:Int,end:Int)? = nil) -> Int? {
+        let (start,end) = hours(events,on:day,now:now,awake:awake)
         let clock = Calendar.current.dateComponents([.hour,.minute],from:now)
         let minute = (clock.hour ?? 0)*60 + (clock.minute ?? 0)
         return day == Dates.day(now) && minute >= start*60 && minute < end*60 ? minute : nil
@@ -380,7 +398,7 @@ struct Timeline: View {
     /// Scroll target of "Jump to now".
     static let nowAnchor = "Timeline.now"
     var body: some View {
-        let (start,end) = Self.hours(events,on:day.date)
+        let (start,end) = Self.hours(events,on:day.date,now:model.now,awake:model.prefs.awake)
         let items = layout(start:start)
         let railHeight = CGFloat(end-start)*scale
         let drag = model.drag
@@ -438,13 +456,13 @@ struct Timeline: View {
                         .frame(width:gutter-3,alignment:.trailing).offset(y:CGFloat(minute-start*60)*scale/60-10).zIndex(2).accessibilityHidden(true)
                 }
             }
-            if let minute = Self.nowLine(events,on:day.date,now:model.now) {
+            if let minute = Self.nowLine(events,on:day.date,now:model.now,awake:model.prefs.awake) {
                 let y = CGFloat(minute-start*60)*scale/60
                 // Padding, not an offset: scrolling goes to where a view is laid out.
                 Color.clear.frame(width:1,height:1).id(Self.nowAnchor).padding(.top,y)
                     .allowsHitTesting(false).accessibilityHidden(true)
                 Text(Dates.clock(model.now,model.state.settings.timeFormat)).font(.bodyText(10,bold:true)).monospacedDigit()
-                    .foregroundStyle(Color.blueInk).padding(.trailing,3).background(Color.paper)
+                    .lineLimit(1).minimumScaleFactor(0.6).foregroundStyle(Color.blueInk).padding(.trailing,3).background(Color.paper)
                     .frame(width:49,alignment:.leading).offset(y:y-7).allowsHitTesting(false).accessibilityHidden(true)
                 Capsule().fill(Color.blueInk).frame(width:16,height:3).offset(x:railX-5,y:y-1.5)
                     .allowsHitTesting(false).accessibilityHidden(true)

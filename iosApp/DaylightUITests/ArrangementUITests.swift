@@ -1,0 +1,176 @@
+import XCTest
+
+/// Settings › Preferences and what each choice does, through the real app.
+final class ArrangementUITests: XCTestCase {
+    @MainActor
+    private func start(_ more: [String] = []) -> XCUIApplication {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing", "-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-AppleInterfaceStyle", "Light"] + more
+        app.launch()
+        XCTAssertTrue(app.buttons["Today"].waitForExistence(timeout: 40))
+        return app
+    }
+    @MainActor
+    private func tap(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(element.waitForExistence(timeout: 8), "Couldn't find \(element)", file: file, line: line)
+        element.tap()
+    }
+    @MainActor
+    private func button(_ part: String, in app: XCUIApplication) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label CONTAINS %@", part)).firstMatch
+    }
+    @MainActor
+    private func seen(_ part: String, in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        let found = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", part)).firstMatch
+        XCTAssertTrue(found.waitForExistence(timeout: 10), "Couldn't read “\(part)”", file: file, line: line)
+    }
+    @MainActor
+    private func reach(_ element: XCUIElement, in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        for _ in 0..<12 {
+            // The page itself: Today also has a small strip that scrolls sideways.
+            guard let page = app.scrollViews.allElementsBoundByIndex.max(by: { $0.frame.height < $1.frame.height }) else { break }
+            if element.waitForExistence(timeout: 1), element.isHittable, element.frame.maxY < page.frame.maxY - 120 { return }
+            page.swipeUp(velocity: 400)
+        }
+        XCTFail("Couldn't reach \(element)", file: file, line: line)
+    }
+    @MainActor
+    private func preferences(_ app: XCUIApplication) {
+        tap(app.buttons["Settings"])
+        tap(button("Opening tab, order of Today", in: app))
+        XCTAssertTrue(app.staticTexts["Opening and rows"].waitForExistence(timeout: 8))
+    }
+    /// A menu row, and the choice in the menu that opens over it.
+    @MainActor
+    private func choose(_ title: String, _ value: String, in app: XCUIApplication) {
+        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
+        reach(row, in: app)
+        row.tap()
+        // The row says the current choice too, so the last one with this name is the one in the menu.
+        let choice = app.buttons.matching(NSPredicate(format: "label == %@", value))
+        XCTAssertTrue(choice.firstMatch.waitForExistence(timeout: 6))
+        choice.element(boundBy: choice.count - 1).tap()
+    }
+    @MainActor
+    private func capture(_ title: String, in app: XCUIApplication) {
+        tap(app.buttons["Capture"].firstMatch)
+        let field = app.descendants(matching: .any)["TaskTitle"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        field.tap(); field.typeText(title)
+        // The row above the keyboard moves with it. A tap on its way misses.
+        let add = app.buttons["Add"].firstMatch
+        var last = CGRect.null
+        for _ in 0..<20 where add.frame != last || !app.keyboards.firstMatch.exists {
+            last = add.frame
+            RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        }
+        tap(add)
+        XCTAssertTrue(field.waitForNonExistence(timeout: 8))
+    }
+
+    @MainActor
+    func testTheChosenTabOpensFirst() {
+        let store = "arrange-" + UUID().uuidString
+        let app = start(["-ui-store", store])
+        preferences(app)
+        choose("Open Daylight on", "Plan", in: app)
+        seen("Opening tab saved", in: app)
+        app.terminate()
+        let again = start(["-ui-store", store])
+        XCTAssertTrue(again.buttons["Plan"].isSelected, again.debugDescription)
+    }
+
+    @MainActor
+    func testSectionsMoveWithButtonsAndAFingerAndFold() {
+        let app = start(["-ui-sample"])
+        preferences(app)
+        XCTAssertFalse(app.buttons["Move Now and next up"].isEnabled)
+        XCTAssertFalse(app.buttons["Usual order"].exists)
+        reach(app.buttons["Move Unscheduled up"], in: app)
+        for name in ["Move Unscheduled up", "Move Timeline down"] {
+            XCTAssertGreaterThanOrEqual(app.buttons[name].frame.width, 44); XCTAssertGreaterThanOrEqual(app.buttons[name].frame.height, 44)
+        }
+        func y(_ name: String) -> CGFloat { app.buttons["Move \(name) up"].frame.minY }
+        tap(app.buttons["Move Unscheduled up"])
+        seen("Order of Today saved", in: app)
+        XCTAssertLessThan(y("Unscheduled"), y("Timeline"))
+        // By its grip, up over All day.
+        let grip = app.descendants(matching: .any)["Drag Unscheduled"].firstMatch, over = app.descendants(matching: .any)["Drag All day"].firstMatch
+        grip.press(forDuration: 1, thenDragTo: over, withVelocity: 200, thenHoldForDuration: 0.6)
+        wait(for: [expectation(for: NSPredicate { _, _ in MainActor.assumeIsolated { y("Unscheduled") < y("All day") } }, evaluatedWith: nil)], timeout: 8)
+        tap(app.buttons["Usual order"])
+        XCTAssertLessThan(y("Timeline"), y("Unscheduled"))
+        // Folded here, folded on Today, where the heading opens it again.
+        choose("Timeline", "Collapsed", in: app)
+        tap(app.buttons["Settings"].firstMatch)
+        tap(app.buttons["Today"].firstMatch)
+        let heading = app.buttons["Timeline"]
+        reach(heading, in: app)
+        XCTAssertEqual(heading.value as? String, "Collapsed")
+        XCTAssertFalse(app.buttons["Jump to now"].exists)
+        heading.tap()
+        wait(for: [expectation(for: NSPredicate(format: "value == 'Expanded'"), evaluatedWith: heading)], timeout: 6)
+    }
+
+    @MainActor
+    func testSwipesFollowTheChoiceAndDeleteCanBeUndone() {
+        let app = start()
+        capture("Essay", in: app)
+        preferences(app)
+        choose("Swipe right", "Delete", in: app)
+        seen("Moves the task to Recently Deleted. You can undo it.", in: app)
+        choose("Swipe left", "Complete", in: app)
+        seen("Swipe left saved", in: app)
+        tap(app.buttons["Settings"].firstMatch)
+        tap(app.buttons["Today"].firstMatch)
+        tap(app.buttons["Inbox"])
+        seen("Swipe right to delete · Left to complete", in: app)
+        let row = app.buttons["Essay"]
+        XCTAssertTrue(row.waitForExistence(timeout: 8))
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5)).press(forDuration: 0.05, thenDragTo: row.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)))
+        XCTAssertTrue(row.waitForNonExistence(timeout: 8))
+        tap(app.buttons["Undo"])
+        XCTAssertTrue(row.waitForExistence(timeout: 8))
+        // Everything a swipe does is in the menu too.
+        row.press(forDuration: 1.2)
+        for name in ["Complete", "File or nest", "Work on it", "Delete"] { XCTAssertTrue(app.buttons[name].waitForExistence(timeout: 6), name) }
+    }
+
+    @MainActor
+    func testCompactRowsAreTighterAndStillFullTargets() {
+        let app = start()
+        for n in 1...2 { capture("Task \(n)", in: app) }
+        func pitch() -> CGFloat {
+            tap(app.buttons["Inbox"])
+            XCTAssertTrue(app.buttons["Complete Task 2"].waitForExistence(timeout: 8))
+            return abs(app.buttons["Complete Task 1"].frame.midY - app.buttons["Complete Task 2"].frame.midY)
+        }
+        let roomy = pitch()
+        tap(app.buttons["Today"])
+        preferences(app)
+        choose("Rows", "Compact", in: app)
+        seen("Rows are compact", in: app)
+        tap(app.buttons["Settings"].firstMatch)
+        tap(app.buttons["Today"].firstMatch)
+        let tight = pitch()
+        XCTAssertLessThan(tight, roomy - 8)
+        for name in ["Complete Task 1", "Task 1"] { XCTAssertGreaterThanOrEqual(app.buttons[name].frame.height, 43.9, name) }
+    }
+
+    @MainActor
+    func testHoursOpenTheirTimesAndCanBeUndone() {
+        let app = start()
+        preferences(app)
+        let sleep = app.switches.matching(NSPredicate(format: "label BEGINSWITH 'Sleeping hours'")).firstMatch
+        reach(sleep, in: app)
+        XCTAssertEqual(sleep.value as? String, "0")
+        XCTAssertFalse(app.staticTexts["Go to sleep"].exists)
+        sleep.switches.firstMatch.tap()
+        seen("Sleeping hours saved", in: app)
+        XCTAssertTrue(app.staticTexts["Go to sleep"].waitForExistence(timeout: 6) && app.staticTexts["Get up"].exists)
+        tap(app.buttons["Undo"])
+        wait(for: [expectation(for: NSPredicate(format: "value == '0'"), evaluatedWith: sleep)], timeout: 8)
+    }
+}
