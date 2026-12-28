@@ -26,6 +26,7 @@ import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.util.Locale
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DetailScreen(model: Planner, id: String) {
     val task = model.item(id)
@@ -107,6 +108,7 @@ fun DetailScreen(model: Planner, id: String) {
             }
         }
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
+            if (!readOnly) WayBack(model, model.parents(task))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = {
                     if (save()) model.toggle(listOf(id), !completed, occurrence?.id)
@@ -140,6 +142,13 @@ fun DetailScreen(model: Planner, id: String) {
             }
             if (task.reopenedPrerequisite) Text("A prerequisite was reopened.", color = colors.secondary)
             if (task.warning) Text("Scheduled before a prerequisite finishes.", color = colors.secondary)
+            if (!completed) {
+                val running = model.session?.takeIf { it.taskId == id }
+                Panel { Line(if (running == null) "Start focus" else "Focus is running", icon = Icons.Rounded.Timer) {
+                    // A step of a repeating task has no date of its own.
+                    if (save()) model.focusOn(FocusStart(id, occurrence?.id?.takeIf { !parentSeries && rule != null }, minutes = task.estimateMin))
+                } }
+            }
             if (!parentSeries) {
                 Section("Schedule")
                 Panel {
@@ -176,6 +185,7 @@ fun DetailScreen(model: Planner, id: String) {
                             style = type.bodySmall, color = colors.secondary)
                         TextButton(::addWork) { Text("+ Add more work time") }
                     }
+                    Line("Length", task.estimateMin?.let(::duration) ?: "Not set", Icons.Rounded.HourglassEmpty) { if (save()) dialog = "length" }
                 }
             }
             DetailAlerts(model, task) { sheet("alerts/$id") }
@@ -211,7 +221,10 @@ fun DetailScreen(model: Planner, id: String) {
                             done = step.id in occurrence.completedSteps, nextOccurrenceId = occurrence.id))
                     }
                 }
-                TextButton({ sheet("addStep/$id") }) { Text("+ Add step") }
+                FlowRow {
+                    TextButton({ sheet("addStep/$id") }) { Text("+ Add step") }
+                    if (children.isNotEmpty()) TextButton({ if (save()) model.open("project/$id") }) { Text("Open project") }
+                }
             }
             Dependencies(model, task, onAdd = { if (save()) dialog = it })
             TrackLinkEditor(model, id)
@@ -256,6 +269,7 @@ fun DetailScreen(model: Planner, id: String) {
         "template" -> Prompt("Save as template", title.trim(), close = dismiss) {
             model.taskToTemplate(id, it)
         }
+        "length" -> LengthDialog(model, task, dismiss)
         "from", "to" -> DependencyPicker(model, task, dialog == "from", dismiss)
         "remove" -> if (occurrence != null && rule != null) {
             AlertDialog(onDismissRequest = dismiss, title = { Text("Delete recurring task?") },

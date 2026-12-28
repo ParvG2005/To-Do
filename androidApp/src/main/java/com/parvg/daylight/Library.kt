@@ -15,10 +15,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -28,14 +28,11 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import daylight.core.*
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.time.Instant
-import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -98,22 +95,25 @@ fun TaskRow(model: Planner, task: Task, includeChildren: Boolean = true,
     }
 }
 
+/** [value] with every place that [query] has a word for. */
 @Composable
 private fun highlight(value: String, query: String): AnnotatedString {
-    val at = if (query.isEmpty()) -1 else value.indexOf(query, ignoreCase = true)
     val tint = colors.primaryContainer
     val ink = colors.primary
     return buildAnnotatedString {
         append(value)
-        if (at >= 0) addStyle(SpanStyle(color = ink, background = tint), at, at + query.length)
+        for (at in marks(value, words(query))) addStyle(SpanStyle(color = ink, background = tint), at.first, at.last + 1)
     }
 }
 
+/** One task in a list. [open] replaces the page it opens; [end] stands after it. With [places] its menu can move it, and
+ * screen readers do the same from their own menu; [addStep] and [branch] belong to a page that shows its steps. */
 @Composable
-private fun TaskLine(
+internal fun TaskLine(
     model: Planner, row: BranchRow, folded: Boolean = false, toggle: (() -> Unit)? = null,
     readOnly: Boolean = false, query: String = "", reorder: Modifier? = null, isTarget: Boolean = false,
-    inbox: Boolean = false
+    inbox: Boolean = false, open: (() -> Unit)? = null, end: (@Composable () -> Unit)? = null,
+    places: (() -> List<Pair<String, () -> Unit>>)? = null, addStep: (() -> Unit)? = null, branch: (() -> Unit)? = null
 ) {
     val task = row.task
     var menu by remember { mutableStateOf(false) }
@@ -186,22 +186,29 @@ private fun TaskLine(
             }
             Column(Modifier.weight(1f).heightIn(min = 48.dp)
                 .combinedClickable(enabled = !archived,
-                    onClick = { if (selecting) model.select(task.id) else model.open("task/" + task.id) },
-                    onLongClick = { menu = true })
-                .semantics { stateDescription = "Level ${row.depth + 1}, ${task.completed} of ${task.total} complete" }
+                    onClick = { if (selecting) model.select(task.id) else if (open != null) open() else model.open("task/" + task.id) },
+                    onLongClickLabel = "Show options", onLongClick = { menu = true })
+                .semantics {
+                    stateDescription = "Level ${row.depth + 1}, ${task.completed} of ${task.total} complete"
+                    if (places != null && !archived) customActions = (listOfNotNull(addStep?.let { "Add step" to it }, branch?.let { "Show only this branch" to it }) + places())
+                        .map { (name, run) -> CustomAccessibilityAction(name) { run(); true } }
+                }
                 .padding(vertical = 10.dp, horizontal = 2.dp), verticalArrangement = Arrangement.Center) {
                 Text(highlight(task.title, query), style = type.bodyLarge,
                     color = if (blocked || task.done) colors.secondary else colors.onSurface,
                     textDecoration = if (task.done) TextDecoration.LineThrough else null)
-                if (query.isNotEmpty() && task.notes.contains(query, true))
-                    Text(highlight(task.notes, query), style = type.bodySmall, color = colors.secondary,
-                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                val words = words(query)
+                // The part of its notes or links that was found.
+                if (words.any { it !in folded(task.title) }) (listOf(task.notes) + task.links).firstNotNullOfOrNull { excerpt(it, words) }?.let {
+                    Text(highlight(it, query), style = type.bodySmall, color = colors.secondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
                 val blockedBy = if (blocked) "Blocked by " + (model.item(task.blockedBy.first())?.title ?: "Private task") else null
                 val due = task.deadline?.let { model.dueLabel(it, task.dueSoon) }
                 val rest = listOfNotNull(
                     if (row.expandable || task.total > 1) "${task.completed} of ${task.total}" else null,
-                    task.tags.firstOrNull()?.let { "#$it" },
-                    if (task.priority != "none") task.priority.replaceFirstChar { it.uppercase() } else null
+                    (task.tags.firstOrNull { tag -> words.any { it in folded(tag) } } ?: task.tags.firstOrNull())?.let { "#$it" },
+                    if (task.priority != "none") task.priority.replaceFirstChar { it.uppercase() } else null,
+                    task.estimateMin?.let(::duration)
                 )
                 // Only the deadline changes colour, and only a late one is red.
                 val dueColor = if (model.overdue(task)) colors.error else if (task.dueSoon) colors.onSurface else colors.secondary
@@ -217,13 +224,16 @@ private fun TaskLine(
                         if (task.repeatRule != null) Icon(Icons.Rounded.Repeat, "Repeats", Modifier.iconSize(16.dp), tint = plum)
                         if (task.alerts.isNotEmpty()) Icon(Icons.Rounded.Notifications, "Reminder", Modifier.iconSize(16.dp), tint = colors.secondary)
                         if (due != null) Icon(Icons.Rounded.Flag, null, Modifier.iconSize(16.dp), tint = dueColor)
-                        Text(details, style = type.bodySmall, color = colors.secondary)
+                        Text(details, Modifier.spoken(details.text), style = type.bodySmall, color = colors.secondary)
                     }
                 }
                 DropdownMenu(menu, { menu = false }, containerColor = colors.surface) {
                     fun run(action: () -> Unit) { menu = false; action() }
                     DropdownMenuItem({ Text(if (chosen) "Deselect" else "Select") }, { run { model.select(task.id) } })
-                    DropdownMenuItem({ Text("Add step") }, { run { newStep = true } })
+                    DropdownMenuItem({ Text("Add step") }, { run { if (addStep != null) addStep() else newStep = true } })
+                    if (branch != null) DropdownMenuItem({ Text("Show only this branch") }, { run(branch) })
+                    if (menu) places?.invoke()?.forEach { (name, move) -> DropdownMenuItem({ Text(name) }, { run(move) }) }
+                    if (!task.done) DropdownMenuItem({ Text("Start focus") }, { run { model.focusOn(task) } })
                     DropdownMenuItem({ Text("File or nest") }, { run { model.file(task.id) } })
                     DropdownMenuItem({ Text("Deadline") }, { run { model.sheet("deadline/" + task.id) } })
                     DropdownMenuItem({ Text(WORK_ON_IT) }, { run { model.selectedDate = model.today; model.sheet("schedule/" + task.id) } })
@@ -237,11 +247,13 @@ private fun TaskLine(
                     })
                 }
             }
-            if (row.expandable && toggle != null)
-                Action(if (folded) Icons.Rounded.ExpandMore else Icons.Rounded.ExpandLess,
-                    if (folded) "Show steps" else "Hide steps", toggle)
+            if (row.expandable && toggle != null) IconButton(toggle, Modifier.semantics { stateDescription = if (folded) "Collapsed" else "Expanded" }) {
+                Icon(if (folded) Icons.Rounded.ExpandMore else Icons.Rounded.ExpandLess,
+                    (if (folded) "Show steps" else "Hide steps") + if (branch != null) " of ${task.title}" else "", Modifier.iconSize(), tint = colors.secondary)
+            }
+            end?.invoke()
             if (reorder != null && !archived)
-                Box(reorder.size(48.dp), contentAlignment = Alignment.Center) {
+                Box(reorder.size(48.dp).testTag("grip-" + task.id), contentAlignment = Alignment.Center) {
                     Grip("Drag to reorder or nest")
                 }
         }
@@ -273,10 +285,12 @@ fun LibraryScreen(model: Planner, id: String?) {
         if (!ready) libraryRows(tasks, collapsed.toSet()) else
             tasks.filter { !it.done && it.blockedBy.isEmpty() }.map { BranchRow(it, 0, false) }
     }
+    // Siblings as they are shown, for the moves in the menu of each.
+    val beside = remember(rows) { rows.map { it.task }.groupBy { it.parentId to it.done } }
     val scroll = rememberLazyListState()
     var drop by remember { mutableStateOf<String?>(null) }
     var nesting by remember { mutableStateOf(false) }
-    val indent = with(LocalDensity.current) { 36.dp.toPx() }
+    val indent = with(LocalDensity.current) { NEST.toPx() }
     fun archive() {
         if (id != null && model.send(EditList(id, archived = !archived), if (archived) "List restored" else "List archived")) model.back()
     }
@@ -381,14 +395,16 @@ fun LibraryScreen(model: Planner, id: String?) {
                 if (drop == task.id && nesting) Text("Nest here", color = colors.primary, style = type.labelMedium)
                 TaskLine(model, row, folded = task.id in collapsed, readOnly = archived, toggle = {
                     collapsed = ArrayList(if (task.id in collapsed) collapsed - task.id else collapsed + task.id)
-                }, reorder = handle, isTarget = drop == task.id, inbox = id == null)
+                }, reorder = handle, isTarget = drop == task.id, inbox = id == null,
+                    places = if (handle == null) null else ({ model.places(task, beside[task.parentId to task.done].orEmpty()) }),
+                    branch = if (id != null && row.expandable && !archived) ({ model.open("project/" + task.id) }) else null)
             }
         }
     }
 }
 
 @Composable
-private fun SelectionHeading(model: Planner, visibleIds: List<String>) {
+internal fun SelectionHeading(model: Planner, visibleIds: List<String>) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween) {
         TextButton({ model.selection = visibleIds.toSet() }, enabled = visibleIds.isNotEmpty()) { Text("Select all") }
@@ -402,8 +418,9 @@ fun BulkBar(model: Planner) {
     val ids = model.selection.toList()
     if (ids.isEmpty()) return
     val options = listOf(Icons.Rounded.DriveFileMove to "File", Icons.Rounded.Flag to "Deadline", Icons.Rounded.Schedule to WORK_ON_IT,
-        Icons.Rounded.CheckCircleOutline to "Complete", Icons.Rounded.LocalOffer to "Tag", Icons.Rounded.DeleteOutline to "Delete")
-    Panel(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+        Icons.Rounded.CheckCircleOutline to "Complete", Icons.Rounded.LocalOffer to "Tag", Icons.Rounded.PriorityHigh to "Priority", Icons.Rounded.DeleteOutline to "Delete")
+    var priorities by remember { mutableStateOf(false) }
+    Panel(Modifier.padding(horizontal = 12.dp, vertical = 6.dp).testTag("bulk-bar")) {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
             options.forEachIndexed { i, (icon, name) ->
                 Column(Modifier.widthIn(min = 66.dp).clickable {
@@ -413,6 +430,7 @@ fun BulkBar(model: Planner) {
                         2 -> { model.selectedDate = model.today; model.sheet("schedule/bulk") }
                         3 -> model.toggle(ids, true)
                         4 -> model.sheet("tags")
+                        5 -> priorities = true
                         else -> model.ask(if (ids.size == 1) "Delete 1 task?" else "Delete ${ids.size} tasks?",
                             "Tasks and their steps stay in Recently Deleted for 30 days.", "Delete") {
                             if (model.send(DeleteTasks(ids), if (ids.size == 1) "Task deleted" else "${ids.size} tasks deleted"))
@@ -422,13 +440,19 @@ fun BulkBar(model: Planner) {
                 }.padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(icon, null, tint = if (name == "Delete") colors.error else colors.onSurface)
                     Text(name, style = type.labelSmall, color = if (name == "Delete") colors.error else colors.onSurface)
+                    if (name == "Priority") DropdownMenu(priorities, { priorities = false }, containerColor = colors.surface) {
+                        for (value in listOf("high", "medium", "low", "none")) DropdownMenuItem({ Text(value.replaceFirstChar { it.uppercase() }) }, {
+                            priorities = false
+                            if (model.setPriority(ids, value)) model.selection = emptySet()
+                        })
+                    }
                 }
             }
         }
     }
 }
 @Composable
-fun ListsScreen(model: Planner) {
+fun ListsScreen(model: Planner, smart: List<SmartListView>? = null) {
     var filter by rememberSaveable { mutableStateOf("") }
     var expanded by rememberSaveable { mutableStateOf<String?>(null) }
     OnRelock(model) { filter = "" }
@@ -479,6 +503,7 @@ fun ListsScreen(model: Planner) {
                 }
                 Panel(Modifier.padding(top = 8.dp)) { Line("Inbox", "${matches.count { it.listId == null && it.parentId == null && !it.done }} open",
                     Icons.Rounded.Inbox) { model.open("inbox") } }
+                if (filter.isEmpty()) SmartLists(model, smart)
                 Section("Lists", lists.size.toString())
                 if (lists.isEmpty()) {
                     if (filter.isEmpty()) Empty("Create a list", "Group tasks and steps for a project.", "New list") { model.sheet("newList") }
@@ -542,116 +567,6 @@ fun ListsScreen(model: Planner) {
     }
 }
 
-@Composable
-private fun FilterChoice(label: String, selected: String?, options: List<Pair<String, String>>, update: (String?) -> Unit) {
-    var shown by remember { mutableStateOf(false) }
-    Box {
-        val name = options.find { it.first == selected }?.second
-        Chip(if (name != null) "$label: $name ×" else "$label ▾", name != null) {
-            if (name != null) update(null) else shown = true
-        }
-        DropdownMenu(shown, { shown = false }, containerColor = colors.surface) {
-            if (options.isEmpty()) DropdownMenuItem({ Text("None yet") }, {}, enabled = false)
-            options.forEach { (id, title) ->
-                DropdownMenuItem({ Text(title) }, { update(id); shown = false })
-            }
-        }
-    }
-}
-
-@Composable
-fun SearchScreen(model: Planner) {
-    var text by rememberSaveable { mutableStateOf("") }
-    var list by rememberSaveable { mutableStateOf<String?>(null) }
-    var status by rememberSaveable { mutableStateOf<String?>(null) }
-    var tag by rememberSaveable { mutableStateOf<String?>(null) }
-    var priority by rememberSaveable { mutableStateOf<String?>(null) }
-    var from by rememberSaveable { mutableStateOf<String?>(null) }
-    var through by rememberSaveable { mutableStateOf<String?>(null) }
-    var dates by rememberSaveable { mutableStateOf(false) }
-    OnRelock(model) { text = ""; tag = null }
-    // Opening Search puts the cursor (and keyboard) in the field once; coming back from a result does not.
-    val field = remember { androidx.compose.ui.focus.FocusRequester() }
-    var focused by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(Unit) { if (!focused) { focused = true; runCatching { field.requestFocus() } } }
-    val tasks = model.visible
-    val publicLists = model.lists.filter { !it.isPrivate || model.state.unlocked }
-    val query = text.trim()
-    val filtered = tasks.filter { task ->
-        val test = when (status) {
-            "open" -> !task.done
-            "done" -> task.done
-            "blocked" -> !task.done && task.blockedBy.isNotEmpty()
-            "ready" -> !task.done && task.blockedBy.isEmpty()
-            "overdue" -> model.overdue(task)
-            "unplanned" -> !task.done && task.blocks.isEmpty() && task.deadline == null
-            else -> true
-        }
-        fun within(deadline: Deadline): Boolean {
-            val day = deadline.epochMillis?.let { Instant.ofEpochMilli(it).atZone(model.now.zone).toLocalDate().toString() } ?: deadline.date
-            return day >= from.orEmpty() && day <= (through ?: "9999-12-31")
-        }
-        test && (query.isBlank() || task.title.contains(query, true) || task.notes.contains(query, true)) &&
-            (list == null || list == (task.listId ?: "inbox")) && (tag == null || tag in task.tags) &&
-            (priority == null || priority == task.priority) &&
-            (from == null || task.deadline?.let(::within) == true || task.blocks.any { within(it.start()) })
-    }
-    Column(Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(text, { text = it }, singleLine = true, shape = CircleShape,
-                modifier = Modifier.weight(1f).focusRequester(field),
-                placeholder = { Text("Search tasks and notes", maxLines = 1) },
-                leadingIcon = { Icon(Icons.Rounded.Search, null) },
-                trailingIcon = { if (text.isNotEmpty()) Action(Icons.Rounded.Close, "Clear search") { text = "" } })
-            TextButton(model::back) { Text("Cancel") }
-        }
-        Strip {
-            FilterChoice("Status", status, listOf("open", "done", "blocked", "ready", "overdue", "unplanned").map {
-                it to it.replaceFirstChar { c -> c.uppercase() }
-            }) { status = it }
-            FilterChoice("List", list, listOf("inbox" to "Inbox") + publicLists.map { it.id to it.name }) { list = it }
-            FilterChoice("Tag", tag, tasks.flatMap { it.tags }.distinct().sorted().map { it to "#$it" }) { tag = it }
-            Chip(if (from == null) "Date" else "$from – $through ×", from != null) {
-                if (from == null) dates = true else { from = null; through = null }
-            }
-            FilterChoice("Priority", priority, listOf("high", "medium", "low", "none").map {
-                it to it.replaceFirstChar { c -> c.uppercase() }
-            }) { priority = it }
-        }
-        if (model.selection.isNotEmpty()) SelectionHeading(model, filtered.map { it.id })
-        val groups = filtered.groupBy { it.listId }
-        LazyColumn(Modifier.fillMaxSize()) {
-            item { Text("${filtered.size} ${if (filtered.size == 1) "result" else "results"} in ${groups.size} ${if (groups.size == 1) "list" else "lists"}", Modifier.padding(vertical = 8.dp),
-                style = type.bodySmall, color = colors.secondary) }
-            groups.forEach { (key, matches) ->
-                item { Section(model.folder(key)?.name ?: "Inbox") }
-                items(matches, key = { it.id }) { TaskLine(model, BranchRow(it, 0, false), query = query) }
-            }
-            if (publicLists.size < model.lists.size) item {
-                Line("${model.lists.size - publicLists.size} private lists hidden", "Unlock", Icons.Rounded.Lock) { model.unlock() }
-            }
-        }
-    }
-    if (dates) {
-        val picker = rememberDateRangePickerState()
-        Dialog(onDismissRequest = { dates = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-            Surface(Modifier.fillMaxSize(), color = colors.background) {
-                Column(Modifier.safeDrawingPadding()) {
-                    Header("Filter dates", { dates = false }) {
-                        TextButton({
-                            fun date(millis: Long) = Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate().toString()
-                            picker.selectedStartDateMillis?.let {
-                                from = date(it); through = date(picker.selectedEndDateMillis ?: it)
-                            }
-                            dates = false
-                        }, enabled = picker.selectedStartDateMillis != null) { Text("Apply") }
-                    }
-                    DateRangePicker(picker, Modifier.weight(1f), title = null, headline = null)
-                }
-            }
-        }
-    }
-}
 /** Parses DaylightStore.suggestLists: [{"id","name"}], best first. */
 internal fun suggestedLists(json: String): List<Pair<String, String>> =
     codec.parseToJsonElement(json).jsonArray.map { item ->

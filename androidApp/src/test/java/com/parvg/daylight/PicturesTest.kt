@@ -32,6 +32,7 @@ class PicturesTest(private val shape: String, private val size: String, private 
         RuntimeEnvironment.setFontScale(scale)
         val app = RuntimeEnvironment.getApplication() as Application
         val library = SampleLibrary(app)
+        library.deep()
         val model = library.planner(app)
         var route by mutableStateOf("")
         ui.setContent {
@@ -39,9 +40,10 @@ class PicturesTest(private val shape: String, private val size: String, private 
                 DaylightTheme(theme) {
                     androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = colors.background) {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-                            Column(Modifier.widthIn(max = 600.dp).fillMaxSize()) { key(route) { if (route == "welcome") WelcomeScreen(model) else if (route.isNotEmpty()) Route(model, route) } }
+                            Column(Modifier.widthIn(max = 600.dp).fillMaxSize()) { key(route) { if (route == "welcome") WelcomeScreen(model) else if (route == "shell") AppShell(model) else if (route.isNotEmpty()) Route(model, route) } }
                         }
                     }
+                    if (route != "shell") Dialogs(model)
                 }
             }
         }
@@ -49,8 +51,19 @@ class PicturesTest(private val shape: String, private val size: String, private 
         for (page in System.getenv("DAYLIGHT_PICTURE_ROUTES").split(';')) {
             val name = page.substringBefore('=').substringBefore('/')
             model.route = page.substringAfter('=')
-            route = model.route.replace("GOAL", library.goals.first())
+            // "TASK:Aptitude" stands for the id of that task, "SMART" for the first Smart List.
+            model.route = Regex("TASK:([^/;,]+)").replace(model.route) { library.tasks.getValue(it.groupValues[1]) }
+                .replace("SMART", model.store.smartListViews().first().id).replace("GOAL", library.goals.first())
+            route = model.route
+            if (name.startsWith("search-")) {
+                repeat(3) { ui.waitForIdle(); Thread.sleep(100) }
+                ui.onAllNodes(hasSetTextAction()).onFirst().performTextInput(name.substringAfter('-'))
+            }
+            // "focus-paused=focus": a session on the task of [SampleLibrary.focusing], as it stands then.
+            if (name.startsWith("focus-")) ui.runOnIdle { library.session(name.substringAfter('-')); model.refresh() }
+            model.starting = if (name == "focus-start") FocusStart(library.tasks.getValue("Practice set A"), minutes = 30) else null
             repeat(4) { ui.waitForIdle(); Thread.sleep(250) }
+            if (model.starting != null) { captureScreenRoboImage(File("$folder/$name-$shape.png"), RoborazziOptions(taskType = RoborazziTaskType.Record)); continue }
             for (at in 0..2) {
                 val list = ui.onAllNodes(hasScrollAction() and SemanticsMatcher("tall") { it.size.height > 200 })
                 if (at > 0) {

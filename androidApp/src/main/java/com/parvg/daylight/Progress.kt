@@ -60,7 +60,7 @@ private fun Planner.title(ask: ProgressRequest): String = days(ask).let { (start
     else -> spanLabel(start, end)
 } }
 
-private fun ProgressView.change(what: String) = changes.find { it.what == what }
+private fun ProgressView.change(what: String) = if (what == "focus") focus else changes.find { it.what == what }
 private fun Planner.before(view: ProgressView) = view.earlier.let { called(view.period, it.start, it.end) }
 
 /** "2 more than this time last week". Null while there is too little to compare, or nothing on the other side. */
@@ -74,9 +74,10 @@ private fun Planner.changeText(view: ProgressView, what: String): String? {
     if (c.difference == 0) return "Same as $point"
     val n = abs(c.difference)
     if (percent) return "${if (c.difference > 0) "Up" else "Down"} ${counted(n, "point")} on $point"
-    val text = if (what == "minutes") "${duration(n)} ${if (c.difference > 0) "more" else "less"} than $point" else "$n ${if (c.difference > 0) "more" else "fewer"} than $point"
+    val length = what == "minutes" || what == "focus"
+    val text = if (length) "${duration(n)} ${if (c.difference > 0) "more" else "less"} than $point" else "$n ${if (c.difference > 0) "more" else "fewer"} than $point"
     // Two periods of another length are only fair by the day.
-    fun rate(value: Double) = if (what == "minutes") duration(Math.round(value).toInt()) else value.short(1)
+    fun rate(value: Double) = if (length) duration(Math.round(value).toInt()) else value.short(1)
     return if (view.sameLength) text else "$text. ${rate(c.nowPerDay)} a day, ${rate(c.beforePerDay)} before"
 }
 
@@ -275,6 +276,8 @@ private fun LazyListScope.page(model: Planner, view: ProgressView, narrowed: Boo
 
     item("time label") { SectionLabel("Planned time", Modifier.padding(top = 10.dp)) }
     item("time") { TimePanel(model, view, narrowed, open, move) }
+    // Measured, so it stands apart from the plan.
+    if (p.focusMinutes > 0 || p.focused.isNotEmpty()) item("focus") { Rows(listOf { NumberRow("Focus time", duration(p.focusMinutes), model.changeText(view, "focus")) { open("focus") } }) }
 
     if (view.period != "day") {
         item("trend label") { SectionLabel("Planned and done", Modifier.padding(top = 10.dp)) }
@@ -406,7 +409,7 @@ private fun LazyListScope.page(model: Planner, view: ProgressView, narrowed: Boo
     val title = when (what.substringBefore(':')) {
         "planned" -> "Planned"; "ahead" -> "Planned ahead"; "remaining" -> "Remaining"; "overdue" -> "Overdue"; "coming" -> "Coming deadlines"
         "yesterday" -> "Left from yesterday"; "conflicts" -> "Conflicts"; "repeated" -> "Repeated conflicts"; "finished" -> "Finished"; "onTime" -> "On time"; "late" -> "Late"
-        "postponed" -> "Postponed"; "carriedOver" -> "Carried over"; "missed" -> "Missed repeats"; "skipped" -> "Skipped"; "added" -> "Added on the day"
+        "postponed" -> "Postponed"; "carriedOver" -> "Carried over"; "missed" -> "Missed repeats"; "skipped" -> "Skipped"; "added" -> "Added on the day"; "focus" -> "Focus time"
         "overloaded" -> "Overloaded days"; "busiest" -> "Busiest days"; "days" -> "Each day"; "day" -> key.day().label("EEEE d MMM")
         "list" -> if (key.isEmpty()) "Inbox" else model.folder(key)?.name ?: "Deleted list"
         else -> priorityName(key)
@@ -454,6 +457,7 @@ private fun LazyListScope.page(model: Planner, view: ProgressView, narrowed: Boo
                 "carriedOver" -> list("Not done on their day", p.carriedOver, true, "Nothing here.")
                 "missed" -> list("Not done on their date", p.missed, none = "Nothing here.")
                 "skipped" -> list("Skipped", p.skipped, none = "Nothing here.")
+                "focus" -> list("Measured on", p.focused, true, "Nothing here.")
                 "added" -> list("Given a day after it began", p.added, true, "Nothing here.")
                 "overloaded" -> dates(p.days.filter { it.date in p.overloaded })
                 "busiest" -> dates(p.busiest.mapNotNull { date -> p.days.find { it.date == date } })
@@ -463,6 +467,7 @@ private fun LazyListScope.page(model: Planner, view: ProgressView, narrowed: Boo
                     halves(d.planned, d.done)
                     list("Added on the day", d.added.filter { it !in d.finished }, true)
                     list("Finished without a plan", d.finished.filter { it !in d.planned })
+                    if (d.focusMinutes > 0) list("Focus time · ${duration(d.focusMinutes)}", p.focused)
                     if (d.privateCount > 0) item { Panel { NumberRow(counted(d.privateCount, "private task"), duration(d.privateMinutes)) { model.unlock() } } }
                     item { Panel { PageLink("Open in Plan", icon = Icons.Rounded.CalendarMonth) { model.selectedDate = d.date.day(); model.planMode = 0; model.open("plan") } } }
                 }
