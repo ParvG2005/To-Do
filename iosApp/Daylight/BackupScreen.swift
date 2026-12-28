@@ -182,7 +182,7 @@ struct BackupScreen: View {
         defer { self.pending = nil; receipt = nil }
         do {
             _ = try BackupReceipt.read(model.store.restoreBackup(data:pending,confirmed:true))
-            model.toast = nil
+            model.message = nil
             model.deselect()
             model.lock.lock()
             model.reload()

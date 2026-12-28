@@ -127,6 +127,21 @@ struct Tracker: Codable, Identifiable, Equatable {
         let required = fields.filter { !$0.hidden && $0.required && $0.type != "derived" }
         return required.count == 1 && ["yesNo","count"].contains(required[0].type)
     }
+    /// What a one-tap log added: "Water · 1 glass added". A Private tracker never names itself or its value.
+    var quickMessage: String {
+        let required = fields.filter { !$0.hidden && $0.required && $0.type != "derived" }
+        guard !isPrivate, required.count == 1, let field = required.first else { return "Entry logged" }
+        guard field.type == "count" else { return name + " logged" }
+        var amount = field.formatted(1)
+        if amount.hasPrefix("1 "), amount.hasSuffix("s"), !amount.hasSuffix("ss") { amount.removeLast() }
+        return name + " · " + amount + " added"
+    }
+    /// "At least 8 glasses a day"
+    var goalSummary: String? {
+        guard let goal else { return nil }
+        let amount = goal.fieldId == nil ? (goal.target == 1 ? "1 entry" : goal.target.formatted() + " entries") : amount(goal.target)
+        return (goal.atMost ? "At most " : "At least ") + amount + (goal.period == "custom" ? "" : " a " + goal.period)
+    }
     var targetField: TrackField? { fields.first { $0.id == goal?.fieldId } }
     /// One-tap "+1" only makes sense for small counts (glasses of water, yes/no).
     /// Large daily goals such as 8,000 steps open the log sheet instead.
@@ -205,9 +220,17 @@ struct TrackExcuse: Decodable, Identifiable {
     let id,start,end,note:String
     let trackerId:String?
 }
+struct StarterGroup: Decodable, Identifiable {
+    let name, icon:String
+    let kinds:[String]
+    var id:String { name }
+}
 struct TrackData: Decodable {
     var trackers = [Tracker](), entries = [TrackEntry](), progress = [TrackProgress]()
     var links = [TrackLink](), excuses = [TrackExcuse](), starters = [Tracker]()
+    var starterGroups = [StarterGroup]()
+    /// The templates of a group, in its order.
+    func templates(_ group:StarterGroup) -> [Tracker] { group.kinds.compactMap { kind in starters.first { $0.starterKind == kind } } }
     var active:[Tracker] { trackers.filter(\.active) }
     func item(_ id:String) -> Tracker? { trackers.first { $0.id == id } }
     func stats(_ id:String) -> TrackProgress? { progress.first { $0.trackerId == id } }
@@ -262,7 +285,7 @@ extension Planner {
             if state.tracking.item(ownerId)?.locked == true, !(await unlock()) { return }
             guard let t = state.tracking.item(ownerId), t.active, !t.locked else { return }
             if quick && t.quick && !t.isPrivate {
-                send("logEntry",["trackerId":ownerId,"occurrenceId":occurrenceId,"alertId":alertId,"quick":true],toast:"Entry logged")
+                send("logEntry",["trackerId":ownerId,"occurrenceId":occurrenceId,"alertId":alertId,"quick":true],toast:t.quickMessage)
             } else {
                 let sheet = Modal.trackLog(LogContext(tracker:t,occurrenceId:occurrenceId,alertId:alertId))
                 leaveDraft(for:sheet) { self.modal = sheet }
@@ -271,7 +294,7 @@ extension Planner {
     }
     func trackLog(_ t:Tracker, quick:Bool = false) {
         if t.locked { Task { if await unlock(), let item = state.tracking.item(t.id) { trackLog(item) } } }
-        else if quick && t.quickIncrement { send("logEntry",["trackerId":t.id,"quick":true],toast:"Entry logged") }
+        else if quick && t.quickIncrement { send("logEntry",["trackerId":t.id,"quick":true],toast:t.quickMessage) }
         else { modal = .trackLog(LogContext(tracker:t)) }
     }
 }

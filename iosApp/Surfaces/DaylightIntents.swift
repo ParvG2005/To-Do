@@ -155,7 +155,8 @@ struct CompleteWidgetItem: AppIntent {
         occurrenceID = item.occurrenceID
     }
     func perform() async throws -> some IntentResult {
-        try await SurfaceBridge.complete(id: taskID, occurrenceID: occurrenceID)
+        do { try await SurfaceBridge.complete(id: taskID, occurrenceID: occurrenceID) }
+        catch SurfaceError.waiting { await SurfaceBridge.route("task/" + taskID) }
         return .result()
     }
 }

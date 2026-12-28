@@ -398,3 +398,296 @@ struct PlannerIntegrationTests {
         #expect(undone && app.error == nil && app.state.lists.isEmpty)
     }
 }
+
+/// Release 1 of the core improvements: Undo on messages, Now & Next, Catch up, Deadline and Work on it, small fixes.
+@MainActor
+struct FirstSetTests {
+    private func planner() throws -> Planner {
+        let folder = FileManager.default.temporaryDirectory.appending(path:UUID().uuidString)
+        try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
+        return Planner(path:folder.appending(path:"Daylight.sqlite").path)
+    }
+    private func add(_ app:Planner, _ title:String, _ fields:[String:Any] = [:]) throws -> String {
+        try #require(app.send("createTask",fields.merging(["title":title]) { a,_ in a }))
+        return try #require(app.state.tasks.last { $0.title == title }?.id)
+    }
+    private func deadline(_ day:Date) -> [String:Any] { ["date":Dates.day(day)] }
+    private func event(_ kind:String, _ start:Due, minutes:Int = 0, missed:Int = 0) -> PlanEvent {
+        PlanEvent(taskId:"t",kind:kind,block:kind == "block" ? WorkBlock(id:"b",date:start.date,time:start.time,durationMin:minutes) : nil,
+                  start:start,minutes:minutes,missed:missed,overlap:false,done:false,blockedBy:[],status:"open")
+    }
+
+    // MARK: Today
+
+    @Test func missedWorkIsListedOnceOnTodayAndStaysUnscheduledInPlan() throws {
+        let app = try planner()
+        let missed = try add(app,"Fix login page bug",["block":WorkBlock.new(app.now.daysLater(-1)).payload])
+        let loose = try add(app,"Buy notebooks")
+        #expect(app.focus.missed.map(\.taskId) == [missed])
+        let today = app.report(app.now,app.now)
+        #expect(Set(today.unscheduled) == [missed,loose])
+        #expect(app.focus.tray(today.unscheduled) == [loose])
+        let week = app.report(app.now,app.now.daysLater(6))
+        #expect(Set(week.unscheduled) == [missed,loose])
+    }
+
+    // MARK: Undo
+
+    @Test func undoOnAMessageReversesOnlyItsOwnSave() async throws {
+        let app = try planner()
+        try #require(app.send("createTask",["title":"Submit lab report"],toast:"Task added"))
+        let added = try #require(app.message)
+        #expect(added.change != nil)
+        try #require(app.send("createTask",["title":"Pay hostel mess bill"],toast:"Task added"))
+        await app.undoMessage()
+        #expect(app.message == Planner.Message(text:"Undone"))
+        #expect(app.state.visible.map(\.title) == ["Submit lab report"])
+    }
+    @Test func undoRefusedAfterALaterChangeSaysWhyAndChangesNothing() async throws {
+        let app = try planner()
+        let id = try add(app,"Draft slides")
+        try #require(app.send("editTask",["id":id,"title":"Draft review slides"],toast:"Task updated"))
+        let first = app.message
+        try #require(app.send("editTask",["id":id,"title":"Draft final slides"]))
+        app.message = first
+        await app.undoMessage()
+        #expect(app.message == Planner.Message(text:"Something changed after that. Use Undo in the menu."))
+        #expect(app.error == nil)
+        #expect(app.state.item(id)?.title == "Draft final slides")
+    }
+    @Test func aMessageWithoutAChangeStillShowsAndHasNoUndo() throws {
+        let app = try planner()
+        let id = try add(app,"Call the bank",["tags":["money"]])
+        try #require(app.send("tagTasks",["ids":[id],"tags":["money"]],toast:"Tags added"))
+        #expect(app.message?.text == "Tags added")
+        #expect(app.message?.change == nil)
+    }
+    @Test func messagesStayLongerWithVoiceOver() {
+        #expect(Planner.messageTime(voiceOver:false) == .seconds(8))
+        #expect(Planner.messageTime(voiceOver:true) == .seconds(30))
+    }
+    @Test func shakingOnlyAsks() throws {
+        let app = try planner()
+        app.shake()
+        #expect(!app.askingUndo)
+        let id = try add(app,"Return library books")
+        app.shake()
+        #expect(app.askingUndo)
+        #expect(app.state.item(id) != nil)
+    }
+    @Test func assistantMessageUndoesTheAppliedChange() async throws {
+        let app = try planner()
+        _ = try add(app,"Book cab")
+        app.didApplyAssistantChanges()
+        #expect(app.message?.text == "Changes applied")
+        #expect(app.message?.change != nil)
+        await app.undoMessage()
+        #expect(app.state.visible.isEmpty)
+    }
+
+    // MARK: Selecting and deleting
+
+    @Test func rowsLeaveOutStepsOfClosedTasks() throws {
+        let app = try planner()
+        let project = try add(app,"Semester project",["steps":["Survey","Report"]])
+        let single = try add(app,"Print handouts")
+        let roots = app.state.roots(nil)
+        #expect(app.state.rows(roots,closed:[]).count == 4)
+        #expect(app.state.rows(roots,closed:[project]).map(\.id) == roots.map(\.id))
+        #expect(Set(roots.map(\.id)) == [project,single])
+    }
+    @Test func bulkDeleteWords() {
+        #expect(BatchBar.question(1) == "Delete 1 task?")
+        #expect(BatchBar.question(12) == "Delete 12 tasks?")
+        #expect(BatchBar.deleted(1) == "Task deleted")
+        #expect(BatchBar.deleted(12) == "12 tasks deleted")
+    }
+
+    // MARK: Now & Next
+
+    @Test func nowAndNextLines() throws {
+        let format = Dates.format("yyyy-MM-dd HH:mm")
+        let now = try #require(format.date(from:"2026-12-15 10:05")).addingTimeInterval(40)
+        #expect(event("block",Due(date:"2026-12-15",time:"09:30"),minutes:60).remaining(now,"12") == "until 10:30 AM · 25 min left")
+        #expect(event("block",Due(date:"2026-12-15",time:"15:05"),minutes:60).upcoming(now,"12") == "3:05 PM · in 5 h")
+        #expect(event("block",Due(date:"2026-12-15",time:"11:35"),minutes:60).upcoming(now,"24") == "11:35 · in 1 h 30 min")
+        #expect(event("deadline",Due(date:"2026-12-15",time:"18:00")).upcoming(now,"12") == "Due 6 PM")
+        #expect(event("block",Due(date:"2026-12-16",time:"07:00"),minutes:30).upcoming(now,"12") == "Tomorrow 7 AM")
+    }
+    @Test func focusFollowsEachSave() throws {
+        let app = try planner()
+        #expect(app.focus.current == nil && app.focus.missed.isEmpty)
+        let id = try add(app,"Revise chapter 4",["block":WorkBlock.new(app.now.addingTimeInterval(-600)).payload])
+        #expect(app.focus.current?.taskId == id)
+        app.toggle([id],complete:true)
+        #expect(app.focus.current == nil)
+        let old = try add(app,"Standup notes",["block":WorkBlock.new(app.now.daysLater(-1)).payload])
+        #expect(app.focus.missed.map(\.taskId) == [old])
+    }
+    @Test func timelineHasANowLineOnlyInsideItsHours() throws {
+        let format = Dates.format("yyyy-MM-dd HH:mm")
+        func line(_ time:String) throws -> Int? { Timeline.nowLine([],on:"2026-12-15",now:try #require(format.date(from:"2026-12-15 " + time))) }
+        #expect(try line("09:30") == 570)
+        #expect(try line("07:59") == nil)
+        #expect(try line("18:00") == nil)
+        #expect(Timeline.nowLine([],on:"2026-12-16",now:try #require(format.date(from:"2026-12-15 10:00"))) == nil)
+    }
+    @Test func tappingTheOpenTabGoesToItsTop() throws {
+        let app = try planner()
+        app.select(.plan)
+        #expect(app.restarts.isEmpty)
+        app.path = [.settings]
+        app.select(.plan)
+        #expect(app.restarts.isEmpty && app.path.isEmpty)
+        app.select(.plan)
+        #expect(app.restarts[.plan] == 1)
+    }
+
+    // MARK: Catch up
+
+    @Test func catchUpMovesEverythingInOneChange() async throws {
+        let app = try planner()
+        let past = app.now.daysLater(-2)
+        let form = try add(app,"Send exam form",["deadline":deadline(past)])
+        let shift = try add(app,"Prepare client demo",["block":WorkBlock.new(past).payload])
+        let late = app.report(app.now,app.now).overdue
+        #expect(late.map(\.taskId) == [form] && app.focus.missed.map(\.taskId) == [shift])
+        #expect(app.catchUp(late + app.focus.missed,to:app.now.daysLater(1)))
+        #expect(app.message?.text == "2 moved")
+        let tomorrow = Dates.day(app.now.daysLater(1))
+        #expect(app.state.item(form)?.deadline?.date == tomorrow)
+        #expect(app.state.item(shift)?.blocks.first?.date == tomorrow)
+        await app.undoMessage()
+        #expect(app.message?.text == "Undone")
+        #expect(app.state.item(form)?.deadline?.date == Dates.day(past))
+        #expect(app.state.item(shift)?.blocks.first?.date == Dates.day(past))
+    }
+    @Test func catchUpWords() {
+        #expect(Planner.caughtUp(moved:12,late:0,left:0) == "12 moved")
+        #expect(Planner.caughtUp(moved:12,late:1,left:2) == "12 moved · 1 now ends after its deadline · older misses remain")
+        #expect(Planner.caughtUp(moved:3,late:2,left:0) == "3 moved · 2 now end after their deadlines")
+        let now = Date()
+        #expect(CatchUpSheet.detail(event("occurrence",Due(date:Dates.day(now)),missed:5),now,"12") == "Today · Latest of 5 missed")
+        #expect(CatchUpSheet.detail(event("occurrence",Due(date:Dates.day(now)),missed:1),now,"12") == "Today")
+    }
+
+    // MARK: Deadline and Work on it
+
+    @Test func suggestedWorkEndsBeforeTheDeadline() throws {
+        let app = try planner()
+        let due = Due(date:Dates.day(app.now.daysLater(3)),time:"17:00",zone:TimeZone.current.identifier)
+        let work = app.suggestWork(before:due,minutes:90)
+        #expect(work.durationMin == 90)
+        #expect(work.end <= due.closes)
+        let id = try add(app,"Finish essay",["deadline":due.fields,"block":work.payload])
+        #expect(app.state.item(id)?.deadline?.time == "17:00")
+        #expect(app.state.item(id)?.blocks.count == 1)
+    }
+    @Test func aDeadlineWithoutATimeClosesWithItsDay() {
+        let due = Due(date:"2026-12-18")
+        #expect(WorkBlock(date:"2026-12-18",time:"23:00",durationMin:60).end == due.closes)
+        #expect(WorkBlock(date:"2026-12-18",time:"23:30",durationMin:60).end > due.closes)
+        #expect(WorkBlock(date:"2026-12-18").end == due.closes)
+    }
+    @Test func anAddedTimeIsNeverTheCurrentTime() throws {
+        let format = Dates.format("yyyy-MM-dd HH:mm")
+        func first(_ day:String, _ now:String) throws -> String {
+            format.string(from:Due.firstTime(on:try #require(format.date(from:day + " 00:00")),now:try #require(format.date(from:now))))
+        }
+        #expect(try first("2026-12-15","2026-12-15 10:07") == "2026-12-15 17:00")
+        #expect(try first("2026-12-15","2026-12-15 19:20") == "2026-12-15 20:00")
+        #expect(try first("2026-12-15","2026-12-15 23:20") == "2026-12-15 23:59")
+        #expect(try first("2026-12-18","2026-12-15 23:20") == "2026-12-18 17:00")
+    }
+    @Test func aReminderOnARepeatWithoutDatesFollowsEachTime() throws {
+        let chosen = [TaskReminder(id:"",anchor:"deadline",offsetMin:-10)]
+        #expect(chosen.anchored(work:true,deadline:true,repeats:true).map(\.anchor) == ["block"])
+        #expect(chosen.anchored(work:false,deadline:true,repeats:true).map(\.anchor) == ["deadline"])
+        let kept = chosen.anchored(work:false,deadline:false,repeats:true)
+        #expect(kept.map(\.anchor) == ["occurrence"])
+        #expect(chosen.anchored(work:false,deadline:false,repeats:false).isEmpty)
+        let app = try planner()
+        let rule = RepeatRule(startDate:Dates.day(app.now),times:["21:00"])
+        let id = try add(app,"Take vitamins",["repeatRule":rule.payload,"alerts":kept.map(\.payload)])
+        #expect(app.state.item(id)?.alerts.map(\.anchor) == ["occurrence"])
+        #expect(app.state.item(id)?.alerts.first?.offsetMin == -10)
+    }
+
+    // MARK: Fixes
+
+    @Test func finishingAProjectAsksAboutItsRepeatingStep() async throws {
+        let app = try planner()
+        let project = try add(app,"Guitar recital")
+        let rule = RepeatRule(startDate:Dates.day(app.now)).payload
+        let step = try add(app,"Practice",["parentId":project,"repeatRule":rule])
+        app.toggle([project],complete:true)
+        #expect(app.finishing?.message == "“Practice” repeats. Finishing ends it. You can undo this.")
+        #expect(app.toConfirm.isEmpty)
+        app.finish([project])
+        #expect(app.state.item(project)?.done == true)
+        #expect(app.focus.missed.isEmpty)
+        await app.undoMessage()
+        #expect(app.state.item(project)?.done == false)
+        app.finishing = nil
+        let next = app.state.item(step)?.nextOccurrenceId
+        app.toggle([step],complete:true,occurrence:next)
+        #expect(app.finishing == nil)
+    }
+    @Test func finishingAProjectThatWaitsStillAsks() throws {
+        let app = try planner()
+        let first = try add(app,"Get lab approval")
+        let project = try add(app,"Thesis")
+        _ = try add(app,"Weekly review",["parentId":project,"repeatRule":RepeatRule(startDate:Dates.day(app.now)).payload])
+        try #require(app.send("addDependency",["from":first,"to":project]))
+        app.finish([project])
+        let action = try #require(app.blockedAction)
+        #expect(action.finishing && action.waitingOn == ["Get lab approval"])
+        #expect(action.blocker(app.state)?.id == first)
+        app.view(first)
+        #expect(app.blockedAction == nil && app.path == [.item(first)])
+        app.finish([project],overrideBlocked:true)
+        #expect(app.state.item(project)?.done == true)
+    }
+    @Test func aNewTaskOffersViewOnlyWhenItIsOutOfSight() throws {
+        let app = try planner()
+        try #require(app.send("createTask",["title":"Renew bus pass","deadline":deadline(app.now)],toast:"Task added"))
+        #expect(app.message?.task == nil)
+        try #require(app.send("createTask",["title":"Register for elective","deadline":deadline(app.now.daysLater(9))],toast:"Task added"))
+        let far = try #require(app.message?.task)
+        #expect(app.state.item(far)?.title == "Register for elective")
+        app.select(.inbox)
+        try #require(app.send("createTask",["title":"Buy notebooks","deadline":deadline(app.now.daysLater(9))],toast:"Task added"))
+        #expect(app.message?.task == nil)
+        app.select(.track)
+        try #require(app.send("createTask",["title":"Fix the fan"],toast:"Task added"))
+        let hidden = try #require(app.message?.task)
+        app.view(hidden)
+        #expect(app.path == [.item(hidden)] && app.message == nil)
+    }
+
+    // MARK: Trackers
+
+    @Test func quickLogSaysWhatItAdded() throws {
+        let app = try planner()
+        var water = try #require(app.state.tracking.starters.first { $0.starterKind == "water" })
+        #expect(water.quickMessage == "Water · 1 glass added")
+        water.isPrivate = true
+        #expect(water.quickMessage == "Entry logged")
+        let push = TrackField(name:"Push-ups",type:"count",unit:"sets",displayUnit:"sets")
+        water.isPrivate = false; water.name = "Push-ups"; water.fields = [push]
+        #expect(water.quickMessage == "Push-ups · 1 set added")
+        water.name = "Floss"; water.fields = [TrackField(name:"Done",type:"yesNo")]
+        #expect(water.quickMessage == "Floss logged")
+    }
+    @Test func starterGroupsHoldEveryTemplateOnce() throws {
+        let data = try planner().state.tracking
+        #expect(data.starterGroups.count == 4)
+        #expect(data.starterGroups.first?.kinds.first == "water")
+        let grouped = data.starterGroups.flatMap { data.templates($0) }.compactMap(\.starterKind)
+        #expect(Set(grouped).count == grouped.count)
+        #expect(Set(grouped) == Set(data.starters.compactMap(\.starterKind)))
+        #expect(data.starters.filter { $0.starterKind == nil }.count == 1)
+        let water = try #require(data.starters.first { $0.starterKind == "water" })
+        #expect(water.goalSummary == "At least 8 glasses a day")
+    }
+}

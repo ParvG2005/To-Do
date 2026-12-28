@@ -98,7 +98,8 @@ final class DaylightUITests: XCTestCase {
         XCTAssertTrue(item.firstMatch.waitForExistence(timeout: 6))
         XCTAssertEqual(item.count, 1)
         tap(app.buttons["More"])
-        tap(app.buttons["Undo"])
+        // The menu's own Undo: the message above the capture bar has one too.
+        tap(app.collectionViews.buttons["Undo"])
         XCTAssertTrue(app.staticTexts["Inbox zero"].waitForExistence(timeout: 6))
         XCTAssertEqual(item.count, 0)
     }
@@ -151,7 +152,8 @@ final class DaylightUITests: XCTestCase {
         tap(app.buttons["Today"])
         XCTAssertTrue(complete.waitForExistence(timeout: 5))
         tap(app.buttons["More"])
-        tap(app.buttons["Undo"])
+        // The menu's own Undo: the message above the capture bar has one too.
+        tap(app.collectionViews.buttons["Undo"])
         XCTAssertTrue(pending.waitForExistence(timeout: 5))
         tap(app.buttons["More"])
         tap(app.buttons["Redo"])
@@ -348,6 +350,70 @@ final class DaylightUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Clear Status filter, Blocked"].waitForExistence(timeout: 6), app.debugDescription)
         XCTAssertTrue(app.buttons["Complete Paint wall"].waitForExistence(timeout: 6))
         XCTAssertFalse(app.buttons["Complete Buy paint"].exists, "Blocked shows only tasks with open prerequisites")
+    }
+
+    // MARK: First set of core improvements
+
+    @MainActor
+    func testTabsKeepTheirPlaceAndTheOpenTabGoesToItsTop() {
+        let app = start()
+        // A late item makes the day's timeline longer than the screen.
+        capture(app, "Lock the lab today 11pm")
+        tap(app.buttons["Plan"])
+        let period = app.segmentedControls.firstMatch
+        XCTAssertTrue(period.waitForExistence(timeout: 6))
+        let top = period.frame.minY
+        app.swipeUp(velocity: .slow)
+        RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+        let scrolled = period.frame.minY
+        XCTAssertLessThan(scrolled, top - 40)
+        tap(app.buttons["Inbox"])
+        XCTAssertTrue(app.buttons["Complete Lock the lab"].waitForExistence(timeout: 6))
+        XCTAssertFalse(period.exists, "A tab behind the open one must not be reachable")
+        tap(app.buttons["Plan"])
+        XCTAssertTrue(period.waitForExistence(timeout: 6))
+        XCTAssertEqual(period.frame.minY, scrolled, accuracy: 2)
+        tap(app.buttons["Plan"])
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        XCTAssertEqual(period.frame.minY, top, accuracy: 2)
+    }
+
+    @MainActor
+    func testBulkDeleteAsksWithTheCountAndUndoBringsBothBack() {
+        let app = start()
+        capture(app, "Print handouts")
+        capture(app, "Buy notebooks")
+        tap(app.buttons["Inbox"])
+        tap(app.buttons["Select"])
+        tap(app.buttons["Select all"])
+        tap(app.buttons["Delete"])
+        XCTAssertTrue(app.staticTexts["Delete 2 tasks?"].waitForExistence(timeout: 6), app.debugDescription)
+        XCTAssertTrue(app.buttons["Select Buy notebooks"].exists, "Nothing goes before the answer")
+        tap(app.sheets.buttons["Delete"].exists ? app.sheets.buttons["Delete"] : app.buttons.matching(identifier: "Delete").element(boundBy: app.buttons.matching(identifier: "Delete").count - 1))
+        XCTAssertTrue(app.staticTexts["2 tasks deleted"].waitForExistence(timeout: 6), app.debugDescription)
+        tap(app.buttons["Undo"])
+        XCTAssertTrue(app.buttons["Complete Print handouts"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["Complete Buy notebooks"].exists)
+        XCTAssertTrue(app.staticTexts["Undone"].exists)
+    }
+
+    @MainActor
+    func testTrackerTemplatesOpenOneGroupAtATime() {
+        let app = start()
+        tap(app.buttons["Track"])
+        tap(app.buttons["New tracker"])
+        let water = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Water,")).firstMatch
+        XCTAssertTrue(water.waitForExistence(timeout: 6), app.debugDescription)
+        XCTAssertTrue(water.isSelected)
+        let money = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Money")).firstMatch
+        XCTAssertEqual(money.value as? String, "Collapsed")
+        tap(money)
+        XCTAssertEqual(money.value as? String, "Expanded")
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Spending,")).firstMatch.waitForExistence(timeout: 6))
+        XCTAssertFalse(water.exists)
+        tap(app.buttons["Build your own"])
+        tap(app.buttons["Continue"])
+        XCTAssertTrue(app.textFields["Tracker name"].waitForExistence(timeout: 6))
     }
 }
 

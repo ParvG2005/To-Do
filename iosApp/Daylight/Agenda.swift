@@ -5,13 +5,20 @@ struct TodayScreen: View {
     @Environment(Planner.self) var model
     /// 0 = never chosen, 1 = expanded, 2 = collapsed. Until the person chooses, a long pile starts collapsed.
     @AppStorage("today.overdue.expanded") private var overdueChoice = 0
+    @AppStorage("today.missed.expanded") private var missedChoice = 0
     var body: some View {
         let report = model.report(model.now,model.now)
         let late = report.overdue
         let day = report.days.first
-        let expanded = overdueChoice == 0 ? late.count <= Self.overdueAutoCollapse : overdueChoice == 1
+        let missed = model.focus.missed
+        let listed = sizeClass != .regular && !late.isEmpty
+        let scrolls = day.map { day in
+            let timed = DayContent.timed(day,today:true,now:model.now)
+            return !timed.isEmpty && Timeline.nowLine(timed,on:day.date,now:model.now) != nil
+        } ?? false
         // The shared plan's definition (also used by Android): every deadline plus date-only occurrences.
         let due = report.due ?? day?.due ?? report.deadlines
+        ScrollViewReader { proxy in
         ScrollView {
             VStack(alignment:.leading,spacing:22) {
                 HStack(alignment:.top) {
@@ -34,17 +41,32 @@ struct TodayScreen: View {
                     Menu { HistoryButtons() } label: { Image(systemName:"ellipsis").frame(width:44,height:44) }.accessibilityLabel("More")
                     Button { model.path.append(.settings) } label: { Image(systemName:"gearshape").font(.title3).frame(width:44,height:44) }.accessibilityLabel("Settings")
                 }.foregroundStyle(Color.ink)
-                if sizeClass != .regular && !late.isEmpty {
-                    Button { overdueChoice = expanded ? 2 : 1 } label: {
-                        HStack { Text("Overdue · \(late.count)"); Spacer(); Image(systemName:expanded ? "chevron.up":"chevron.down") }
-                            .font(.bodyText(13,bold:true)).textCase(.uppercase).foregroundStyle(Color.signal)
-                            .frame(minHeight:44).contentShape(Rectangle())
-                    }.accessibilityValue(expanded ? "Expanded" : "Collapsed")
-                    if expanded { ForEach(late) { EventRow(event:$0).surface() } }
+                let behind = (late + missed).contains { !$0.locked }
+                if model.focus.current != nil || model.focus.next != nil || scrolls || behind {
+                    VStack(alignment:.leading,spacing:8) {
+                        FocusCard(focus:model.focus)
+                        if scrolls || behind {
+                            // Both on one line above the piles, so neither moves when a pile opens.
+                            let jump = Button { withAnimation { proxy.scrollTo(Timeline.nowAnchor,anchor:.center) } } label: {
+                                Label("Jump to now",systemImage:"arrow.down").font(.type(.labelLg)).foregroundStyle(Color.blueInk)
+                                    .frame(minHeight:44).contentShape(Rectangle())
+                            }
+                            ViewThatFits(in:.horizontal) {
+                                HStack { if scrolls { jump }; Spacer(minLength:12); if behind { catchUp } }
+                                VStack(alignment:.leading,spacing:4) { if scrolls { jump }; if behind { catchUp } }
+                            }
+                        }
+                    }
+                }
+                if listed || !missed.isEmpty {
+                    VStack(alignment:.leading,spacing:8) {
+                        if listed { pile("Overdue",late,.signal,$overdueChoice) }
+                        if !missed.isEmpty { pile("Missed work",missed,.ink,$missedChoice) }
+                    }
                 }
                 if let day { DayContent(day:day,today:true,overdue:late) }
-                UnscheduledTray(ids:report.unscheduled)
-                if day?.events.isEmpty != false && late.isEmpty && (day?.privateCount ?? 0) == 0 && report.unscheduled.isEmpty && !model.state.tracking.progress.contains(where:{ $0.due }) {
+                UnscheduledTray(ids:model.focus.tray(report.unscheduled))
+                if day?.events.isEmpty != false && late.isEmpty && (day?.privateCount ?? 0) == 0 && report.unscheduled.isEmpty && missed.isEmpty && !model.state.tracking.progress.contains(where:{ $0.due }) {
                     VStack(spacing:16) {
                         Image(systemName:"sunrise").font(.system(size:32)).foregroundStyle(Color.blueInk).frame(width:64,height:64).background(Color.wash,in:Circle())
                         Text("A clear day").font(.head(24))
@@ -64,6 +86,180 @@ struct TodayScreen: View {
                 OrbClearance()
             }.padding(20)
         }.background(Color.paper)
+        }
+    }
+    private var catchUp: some View {
+        Button { model.modal = .catchUp } label: {
+            Label("Catch up",systemImage:"arrow.uturn.forward").font(.type(.labelLg)).foregroundStyle(Color.blueInk)
+                .padding(.horizontal,16).frame(minHeight:44).background(Color.wash,in:Capsule())
+        }
+    }
+    /// Work that fell behind: a heading that opens and closes its rows.
+    @ViewBuilder private func pile(_ title:String, _ events:[PlanEvent], _ tint:Color, _ choice:Binding<Int>) -> some View {
+        let expanded = choice.wrappedValue == 0 ? events.count <= Self.overdueAutoCollapse : choice.wrappedValue == 1
+        Button { choice.wrappedValue = expanded ? 2 : 1 } label: {
+            HStack { Text("\(title) · \(events.count)"); Spacer(); Image(systemName:expanded ? "chevron.up":"chevron.down") }
+                .font(.bodyText(13,bold:true)).textCase(.uppercase).foregroundStyle(tint)
+                .frame(minHeight:44).contentShape(Rectangle())
+        }.accessibilityValue(expanded ? "Expanded" : "Collapsed")
+        if expanded { ForEach(events) { EventRow(event:$0).surface() } }
+    }
+}
+
+/// Now & Next: what to work on, and what comes after it.
+struct FocusCard: View {
+    let focus: TodayFocus
+    var body: some View {
+        if focus.current != nil || focus.next != nil {
+            VStack(spacing:0) {
+                if let event = focus.current { FocusRow(event:event,now:true) }
+                if focus.current != nil && focus.next != nil { Divider() }
+                if let event = focus.next { FocusRow(event:event,now:false) }
+            }.surface()
+        }
+    }
+}
+private struct FocusRow: View {
+    @Environment(Planner.self) var model
+    @Environment(\.dynamicTypeSize) private var textSize
+    @ScaledMetric(relativeTo:.callout) private var column: CGFloat = 42
+    let event: PlanEvent
+    let now: Bool
+    var body: some View {
+        let title = event.locked ? "Private" : model.state.item(event.taskId)?.title
+        if let title {
+            let stacked = textSize.isAccessibilitySize
+            let layout = stacked ? AnyLayout(VStackLayout(alignment:.leading,spacing:2)) : AnyLayout(HStackLayout(alignment:.firstTextBaseline,spacing:8))
+            let format = model.state.settings.timeFormat
+            HStack(spacing:0) {
+                Button {
+                    if event.locked { Task { await model.unlock() } } else { model.path.append(.item(event.taskId)) }
+                } label: {
+                    layout {
+                        Text(now ? "Now" : "Next").font(.type(.labelLg)).foregroundStyle(now ? Color.blueInk : Color.muted)
+                            .frame(width:stacked ? nil : column,alignment:.leading)
+                        VStack(alignment:.leading,spacing:3) {
+                            HStack(spacing:6) {
+                                Text(title).font(.bodyText(16,bold:now)).foregroundStyle(event.locked ? Color.muted : Color.ink)
+                                    .lineLimit(stacked ? nil : 2).multilineTextAlignment(.leading)
+                                if event.locked { Image(systemName:"lock").imageScale(.small).foregroundStyle(Color.muted).accessibilityHidden(true) }
+                                if !event.blockedBy.isEmpty {
+                                    Image(systemName:"link").imageScale(.small).foregroundStyle(Color.muted)
+                                        .accessibilityLabel("Blocked by \(event.blockedBy.count)")
+                                }
+                            }
+                            Text(now ? event.remaining(model.now,format) : event.upcoming(model.now,format))
+                                .font(.bodyText(14)).monospacedDigit().foregroundStyle(Color.muted).multilineTextAlignment(.leading)
+                        }
+                    }.padding(.vertical,11).padding(.leading,14).frame(maxWidth:.infinity,minHeight:56,alignment:.leading).contentShape(Rectangle())
+                }.accessibilityHint(event.locked ? "Unlocks Private" : "")
+                if now && !event.locked {
+                    Button { model.toggle([event.taskId],complete:true,occurrence:event.occurrenceId) } label: {
+                        Image(systemName:"circle").font(.system(size:24,weight:.light)).foregroundStyle(Color.blueInk).frame(width:52,height:56)
+                    }.accessibilityLabel("Complete \(title)")
+                }
+            }.buttonStyle(.borderless)
+        }
+    }
+}
+
+/// Moves overdue items and missed work to a new date in one change.
+struct CatchUpSheet: View {
+    @Environment(Planner.self) var model
+    @Environment(\.dismiss) var dismiss
+    @Environment(\.dynamicTypeSize) private var textSize
+    @State private var overdue = [PlanEvent]()
+    @State private var missed = [PlanEvent]()
+    @State private var left = Set<String>()
+    @State var choosing = false
+    @State private var date = Date()
+    @State private var time: Date?
+    /// In the order shown, so work moved to today keeps it.
+    private var chosen: [PlanEvent] { (overdue + missed).filter { !left.contains($0.id) } }
+    var body: some View {
+        let large = textSize.isAccessibilitySize
+        NavigationStack {
+            ScrollView {
+                VStack(alignment:.leading,spacing:18) {
+                    Text("Work moves to the new date. A deadline changes only if it has passed.").font(.bodyText(14)).foregroundStyle(Color.muted)
+                    group("Overdue",overdue)
+                    group("Missed work",missed)
+                    if large { actions }
+                }.padding(20)
+            }.background(Color.paper)
+                .safeAreaInset(edge:.bottom,spacing:0) {
+                    if !large { actions.padding(.horizontal,20).padding(.vertical,12).background(Color.paper).overlay(alignment:.top) { Divider() } }
+                }
+                .navigationTitle("Catch up").navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement:.cancellationAction) { Button("Cancel") { dismiss() } } }
+        }.onAppear {
+            date = model.now.daysLater(1)
+            load()
+        }.onChange(of:model.state.unlocked) { load() }
+    }
+    private func load() {
+        overdue = model.report(model.now,model.now).overdue.filter { !$0.locked }
+        missed = model.focus.missed.filter { !$0.locked }
+    }
+    @ViewBuilder private func group(_ title:String, _ events:[PlanEvent]) -> some View {
+        if !events.isEmpty {
+            VStack(alignment:.leading,spacing:10) {
+                Text("\(title) · \(events.count)").sectionLabel()
+                VStack(spacing:0) {
+                    ForEach(events) { event in
+                        if event.id != events.first?.id { Divider().padding(.leading,48) }
+                        row(event)
+                    }
+                }.surface()
+            }
+        }
+    }
+    @ViewBuilder private func row(_ event:PlanEvent) -> some View {
+        if let task = model.state.item(event.taskId) {
+            let on = !left.contains(event.id)
+            Button { if on { left.insert(event.id) } else { left.remove(event.id) } } label: {
+                HStack(spacing:4) {
+                    Image(systemName:on ? "checkmark.circle.fill" : "circle").font(.system(size:22,weight:.light))
+                        .foregroundStyle(on ? Color.blueInk : Color.muted).frame(width:44,height:44)
+                    VStack(alignment:.leading,spacing:3) {
+                        Text(task.title).foregroundStyle(Color.ink)
+                        Text(Self.detail(event,model.now,model.state.settings.timeFormat)).font(.bodyText(13)).foregroundStyle(Color.muted)
+                    }.multilineTextAlignment(.leading)
+                }.padding(.vertical,8).padding(.trailing,12).frame(maxWidth:.infinity,minHeight:56,alignment:.leading).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
+        }
+    }
+    static func detail(_ event:PlanEvent, _ now:Date, _ format:String) -> String {
+        var parts = [event.start.label(now,format)]
+        if event.minutes > 0 { parts.append(event.minutes.durationLabel) }
+        if event.missed > 1 { parts.append("Latest of \(event.missed) missed") }
+        return parts.joined(separator:" · ")
+    }
+    private var actions: some View {
+        let count = chosen.count
+        return VStack(spacing:10) {
+            Text(count == 1 ? "1 selected" : "\(count) selected").font(.type(.labelLg)).foregroundStyle(Color.muted)
+            if choosing {
+                DatePicker("Date",selection:$date,in:model.now...,displayedComponents:.date)
+                Toggle("Set a time",isOn:Binding(get:{ time != nil },set:{ time = $0 ? Due.firstTime(on:date,now:model.now) : nil }))
+                if let chosenTime = time {
+                    DatePicker("Time",selection:Binding(get:{ chosenTime },set:{ time = $0 }),displayedComponents:.hourAndMinute)
+                        .clockFormat(model.state.settings.timeFormat)
+                }
+                Button { move(date,time:time.map { $0.label("HH:mm") }) } label: { Text("Move to \(date.label("EEE d MMM"))").fullButton() }
+                Button("Back") { choosing = false }.font(.type(.titleMd)).foregroundStyle(Color.blueInk).frame(minHeight:44)
+            } else {
+                let pair = Group {
+                    Button { move(model.now) } label: { Text("Later today").fullButton() }
+                    Button { move(model.now.daysLater(1)) } label: { Text("Tomorrow").fullButton() }
+                }
+                if textSize.isAccessibilitySize { pair } else { HStack(spacing:10) { pair } }
+                Button("Choose date") { choosing = true }.font(.type(.titleMd)).foregroundStyle(Color.blueInk).frame(minHeight:44)
+            }
+        }.disabled(count == 0).opacity(count == 0 ? 0.5 : 1)
+    }
+    private func move(_ day:Date, time:String? = nil) {
+        if model.catchUp(chosen,to:day,time:time) { dismiss() }
     }
 }
 
@@ -178,7 +374,10 @@ struct TaskLine: View {
                 if !model.isArchived && !model.selecting {
                     Button("Add step", systemImage:"plus") { model.modal = .capture(item.listId,item.id,false) }
                     Button("File or nest",systemImage:"folder") { model.modal = .move([item.id]) }
-                    Button("Schedule",systemImage:"calendar") { model.modal = .schedule([item.id]) }
+                    if model.state.repeatingParent(item.id) == nil {
+                        Button("Deadline",systemImage:"flag") { model.modal = .deadline([item.id]) }
+                        Button("Work on it",systemImage:"clock") { model.modal = .schedule([item.id]) }
+                    }
                     Button("Save as template",systemImage:"doc.on.doc") { model.send("saveTemplate",["id":item.id],toast:"Template saved") }
                     Button("Delete",systemImage:"trash",role:.destructive) { model.send("deleteTasks",["ids":[item.id]],toast:"Task deleted") }
                 }
@@ -239,18 +438,37 @@ struct SelectionHeader: View {
 }
 struct BatchBar: View {
     @Environment(Planner.self) var model
+    @State private var deleting = false
+    static func question(_ count:Int) -> String { count == 1 ? "Delete 1 task?" : "Delete \(count) tasks?" }
+    static func deleted(_ count:Int) -> String { count == 1 ? "Task deleted" : "\(count) tasks deleted" }
     var body: some View {
         let ids = model.state.tasks.map(\.id).filter(model.selected.contains)
-        HStack {
-            action("File","folder") { model.modal = .move(ids) }
-            action("Schedule","calendar") { model.modal = .schedule(ids) }
-            action("Complete","checkmark.circle") { model.toggle(ids,complete:true) }
-            action("Tag","tag") { model.modal = .tags(ids) }
-            action("Delete","trash") { model.send("deleteTasks",["ids":ids],toast:"\(ids.count) tasks deleted") }
-        }.disabled(ids.isEmpty).opacity(ids.isEmpty ? 0.5:1).padding(.vertical,6).surface().padding(10)
+        ViewThatFits(in:.horizontal) {
+            HStack(spacing:4) { first(ids); second(ids) }
+            // Large text: two rows, so no label is cut.
+            VStack(spacing:8) {
+                HStack(spacing:4) { first(ids) }
+                HStack(spacing:4) { second(ids) }
+            }
+            VStack(spacing:4) { first(ids); second(ids) }
+        }.disabled(ids.isEmpty).opacity(ids.isEmpty ? 0.5:1).padding(.vertical,6).padding(.horizontal,4).surface().padding(10)
+            .confirmationDialog(Self.question(ids.count),isPresented:$deleting,titleVisibility:.visible) {
+                Button("Delete",role:.destructive) { model.send("deleteTasks",["ids":ids],toast:Self.deleted(ids.count)) }
+                Button("Cancel",role:.cancel) {}
+            }
+    }
+    @ViewBuilder private func first(_ ids:[String]) -> some View {
+        action("File","folder") { model.modal = .move(ids) }
+        action("Deadline","flag") { model.modal = .deadline(ids) }
+        action("Work on it","clock") { model.modal = .schedule(ids) }
+    }
+    @ViewBuilder private func second(_ ids:[String]) -> some View {
+        action("Complete","checkmark.circle") { model.toggle(ids,complete:true) }
+        action("Tag","tag") { model.modal = .tags(ids) }
+        action("Delete","trash") { deleting = true }
     }
     func action(_ label:String,_ icon:String,_ perform:@escaping () -> Void) -> some View {
-        Button(action:perform) { VStack { Image(systemName:icon); Text(label).font(.bodyText(11,bold:true)).minimumScaleFactor(0.75) }
+        Button(action:perform) { VStack { Image(systemName:icon); Text(label).font(.bodyText(11,bold:true)).lineLimit(1) }
             .frame(maxWidth:.infinity,minHeight:44).foregroundStyle(label == "Delete" ? Color.signal : Color.ink) }
     }
 }

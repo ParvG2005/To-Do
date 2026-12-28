@@ -20,7 +20,7 @@ final class DaylightSnapshots: XCTestCase {
         planner.deselect()
         planner.path = []
         planner.tab = .today
-        planner.toast = nil
+        planner.message = nil
         if [.track,.newTracker,.editTracker,.fitness,.logSleep,.sleep,.cycle,.excuses,.health,.planDay,.planWeek,.planMonth,.planCustom,.memory].contains(scene) {
             planner.reload()
             planner.tab = scene == .memory ? .today : [.planDay,.planWeek,.planMonth,.planCustom].contains(scene) ? .plan : .track
@@ -73,7 +73,7 @@ final class DaylightSnapshots: XCTestCase {
         case .bulk:
             planner.selecting = true
             planner.selected = ["ticket", "fruit"]
-        case .undo: planner.toast = "Task deleted"
+        case .undo: planner.message = Planner.Message(text: "Task deleted", change: 1)
         case .folder: planner.path = [.folder("work")]
         case .detail: planner.path = [.item("deck")]
         case .privateLock: planner.path = [.folder("private")]

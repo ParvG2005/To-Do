@@ -55,6 +55,7 @@ struct RootScreen: View {
                 case .lists: FoldersScreen()
                 }
             }
+            .background { KeepsPlace(tab:model.tab,restart:model.restarts[model.tab] ?? 0,model:model).id(model.tab) }
             .toolbar(.hidden,for:.navigationBar)
             .navigationDestination(for:Page.self) { route in
                 Group {
@@ -101,6 +102,7 @@ struct RootScreen: View {
                 case .postpone(let event): PostponeEditor(event:event)
                 case .memory(let setup): MemoryEditor(setup:setup)
                 case .trackStart: TrackStart()
+                case .catchUp: CatchUpSheet()
                 case .trackEdit(let t): TrackEdit(original:t)
                 case .trackLog(let config): TrackLog(context:config)
                 default: ActionSheetContent(modal:modal)
@@ -117,7 +119,15 @@ struct RootScreen: View {
             Button("Complete all") { model.toggle(ids,complete:true,confirmed:true,occurrence:model.confirmationOccurrence) }
             Button("Cancel",role:.cancel) {}
         } message: { _ in Text("Every unfinished step will be marked done. You can undo this.") }
-        .overlay { if let action = model.blockedAction { BlockedDialog(action:action) } }
+        .confirmationDialog("Finish this project?",isPresented:Binding(get:{ model.finishing != nil },set:{ if !$0 { model.finishing = nil } }),titleVisibility:.visible,presenting:model.finishing) { question in
+            Button("Finish") { model.finish(question.ids) }
+            Button("Cancel",role:.cancel) {}
+        } message: { Text($0.message) }
+        .alert("Undo the last change?",isPresented:$model.askingUndo) {
+            Button("Undo") { model.undo() }
+            Button("Cancel",role:.cancel) {}
+        }
+        .overlay { if let action = model.blockedAction { BlockedDialog(action:action).font(.bodyText()).foregroundStyle(Color.ink).tint(.blueInk) } }
         .onChange(of:model.path) { model.deselect() }
         .onChange(of:model.lock.isUnlocked) { model.syncPrivacy() }
         .onChange(of:phase,initial:true) {
@@ -127,7 +137,7 @@ struct RootScreen: View {
         .modifier(SystemActions())
         .privacyShield(phase)
         .onReceive(NotificationCenter.default.publisher(for:.daylightShake)) { _ in
-            if model.state.canUndo && model.modal == nil { model.undo() }
+            model.shake()
         }
         .onReceive(NotificationCenter.default.publisher(for:UIApplication.significantTimeChangeNotification)) { _ in model.reload(); model.reminders.requestRefresh() }
         .onReceive(NotificationCenter.default.publisher(for:.NSSystemTimeZoneDidChange)) { _ in model.reminders.requestRefresh() }
@@ -143,6 +153,89 @@ struct RootScreen: View {
             do { try await Task.sleep(for:.seconds(30)) } catch { break }
             if phase == .active { model.reload(); model.pro.refresh() }
         }}
+    }
+}
+/// Remembers how far each tab was scrolled and returns to it when the tab opens again.
+/// UIKit, because iOS 17 can only restore a SwiftUI scroll view to a row, not to a distance, and Inbox is a List.
+private struct KeepsPlace: UIViewRepresentable {
+    let tab: SectionTab
+    let restart: Int
+    let model: Planner
+    func makeUIView(context: Context) -> Keeper {
+        let view = Keeper()
+        view.isUserInteractionEnabled = false
+        view.restart = restart
+        view.place = model.places[tab] ?? 0
+        view.moved = { [weak model, tab] in model?.places[tab] = $0 }
+        return view
+    }
+    func updateUIView(_ view: Keeper, context: Context) {
+        guard view.restart != restart else { return }
+        view.restart = restart
+        view.goToTop()
+    }
+
+    final class Keeper: UIView {
+        var restart = 0
+        var place: CGFloat = 0
+        var moved: (CGFloat) -> Void = { _ in }
+        private weak var scroll: UIScrollView?
+        private var watching = [NSKeyValueObservation]()
+        private var returned = false
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            attachSoon()
+        }
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            attachSoon()
+        }
+        /// One turn later: while tabs change, the screen being left is still here and would be found instead.
+        private func attachSoon() {
+            guard window != nil, scroll?.window == nil else { return }
+            DispatchQueue.main.async { [weak self] in self?.attach() }
+        }
+        func goToTop() {
+            guard let scroll else { return }
+            scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: -scroll.adjustedContentInset.top), animated: true)
+        }
+        private func attach() {
+            guard window != nil, scroll?.window == nil, let found = nearest() else { return }
+            scroll = found
+            watching = [
+                found.observe(\.contentSize) { [weak self] _, _ in MainActor.assumeIsolated { self?.giveBack() } },
+                found.observe(\.contentOffset) { [weak self] _, _ in MainActor.assumeIsolated { self?.remember() } }
+            ]
+            giveBack()
+        }
+        /// The screen's own scroll view: the outermost one next to this view.
+        private func nearest() -> UIScrollView? {
+            var parent = superview
+            while let current = parent {
+                var level = current.subviews
+                while !level.isEmpty {
+                    if let found = level.lazy.compactMap({ $0 as? UIScrollView }).first { return found }
+                    level = level.flatMap(\.subviews)
+                }
+                parent = current is UIWindow ? nil : current.superview
+            }
+            return nil
+        }
+        /// Waits until the rows are laid out far enough to scroll there.
+        private func giveBack() {
+            guard !returned, let scroll, scroll.contentSize.height > 0, scroll.bounds.height > 0 else { return }
+            let inset = scroll.adjustedContentInset
+            let farthest = max(0, scroll.contentSize.height + inset.top + inset.bottom - scroll.bounds.height)
+            let y = min(place, farthest)
+            if place > 0 { scroll.contentOffset.y = y - inset.top }
+            returned = y == place
+        }
+        private func remember() {
+            guard let scroll, scroll.window != nil else { return }
+            // A person who scrolls first wins over a place that no longer exists.
+            if scroll.isTracking { returned = true }
+            if returned { moved(max(0, scroll.contentOffset.y + scroll.adjustedContentInset.top)) }
+        }
     }
 }
 extension View {
@@ -169,6 +262,38 @@ private struct Docking: ViewModifier {
     }
 }
 
+/// What a save did, with Undo for that save and View for a task that isn't on screen.
+private struct MessageBar: View {
+    @Environment(Planner.self) var model
+    @Environment(\.dynamicTypeSize) private var textSize
+    let message: Planner.Message
+    var body: some View {
+        let buttons = message.change != nil || message.task != nil
+        let layout = textSize.isAccessibilitySize && buttons
+            ? AnyLayout(VStackLayout(alignment:.leading,spacing:4)) : AnyLayout(HStackLayout(spacing:8))
+        layout {
+            Text(message.text).font(.type(.bodyMd)).foregroundStyle(Color.toastText)
+                .padding(.vertical,8).frame(maxWidth:.infinity,alignment:.leading)
+            if buttons {
+                HStack(spacing:4) {
+                    if let task = message.task {
+                        Button { model.view(task) } label: { Text("View").foregroundStyle(Color.toastText).padding(.horizontal,12).frame(minHeight:44).contentShape(Rectangle()) }
+                    }
+                    if message.change != nil {
+                        Button { Task { await model.undoMessage() } } label: {
+                            Text("Undo").foregroundStyle(.white).padding(.horizontal,14).frame(minHeight:38).background(Color.action,in:Capsule())
+                                .frame(minHeight:44).contentShape(Rectangle())
+                        }
+                    }
+                }.font(.type(.labelLg)).fixedSize()
+            }
+        }.padding(.leading,18).padding(.trailing,buttons ? 6 : 18).padding(.vertical,3)
+            .background(Color.toast,in:RoundedRectangle(cornerRadius:25))
+            .overlay(RoundedRectangle(cornerRadius:25).stroke(Color.toastOutline,lineWidth:1).allowsHitTesting(false))
+            .padding(.horizontal,20).padding(.bottom,6)
+    }
+}
+
 struct BottomBar: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(Planner.self) var model
@@ -186,14 +311,7 @@ struct BottomBar: View {
     }
     var body: some View {
         VStack(spacing:0) {
-            if let toast = model.toast, model.state.canUndo {
-                HStack { Text(toast).font(.type(.bodyMd)).foregroundStyle(Color.toastText).lineLimit(1); Spacer()
-                    Button("Undo") { model.undo() }.font(.type(.labelLg)).foregroundStyle(.white).padding(.horizontal,14).frame(minHeight:38).background(Color.action,in:Capsule())
-                }.padding(.leading,18).padding(.trailing,6).padding(.vertical,6)
-                    .background(Color.toast,in:Capsule())
-                    .overlay(Capsule().stroke(Color.toastOutline,lineWidth:1).allowsHitTesting(false))
-                    .padding(.horizontal,20).padding(.bottom,6)
-            }
+            if let message = model.message { MessageBar(message:message) }
             if model.selecting { BatchBar() }
             else if hiddenForKeyboard {}
             else if showCapture && sizeClass == .regular {
@@ -222,7 +340,7 @@ struct BottomBar: View {
                     ForEach(SectionTab.allCases,id:\.self) { tab in
                         let active = model.tab == tab
                         Button {
-                            model.path = []; model.tab = tab; model.deselect()
+                            model.select(tab)
                         } label: {
                             VStack(spacing:4) {
                                 Image(systemName:tab == .track ? "chart.line.uptrend.xyaxis" : tab == .today ? "calendar" : tab == .inbox ? "tray" : tab == .plan ? "calendar.day.timeline.left" : "checklist").font(.system(size:18))
