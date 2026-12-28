@@ -159,7 +159,11 @@ internal fun List<BlockMove>.logged(from: List<WorkBlock>, to: List<WorkBlock>, 
     /** In the order the person keeps them. A snapshot leaves them out: read them with goals(). */
     @EncodeDefault(NEVER) val goals: List<Goal> = emptyList(),
     /** In the order the person keeps them. A snapshot leaves them out: read them with smartLists(). */
-    @EncodeDefault(NEVER) val smartLists: List<SmartList> = emptyList()
+    @EncodeDefault(NEVER) val smartLists: List<SmartList> = emptyList(),
+    /** By tracker. A snapshot leaves them out: read them with quickLogs(). */
+    @EncodeDefault(NEVER) val trackerChoices: Map<String, TrackerChoices> = emptyMap(),
+    /** Read it with appPreferences(), which fills in the defaults. */
+    @EncodeDefault(NEVER) val screen: ScreenPreferences = ScreenPreferences()
 ) {
     val capacities: List<Int?> get() = capacity.mapIndexed { i, minutes -> minutes.takeIf { i + 1 !in noCapacity } }
 

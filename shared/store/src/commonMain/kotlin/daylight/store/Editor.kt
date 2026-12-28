@@ -275,7 +275,7 @@ internal class Editor(private val state: State, private val env: Environment, pr
     }
 
     fun purge(id: String) {
-        if (tracking.trash(id, true)) { purged.add(id); state.dropLostGoals(); return }
+        if (tracking.trash(id, true)) { purged.add(id); state.dropLostGoals(); state.dropLostChoices(); return }
         val l = lists[id]
         val root = tasks[id]
         require(l?.deletedAt != null || root?.trashRoot == true) { "Item is not in trash" }
@@ -421,6 +421,18 @@ internal class Editor(private val state: State, private val env: Environment, pr
     fun saveSmartList(input: SmartListInput) = smartLists.save(input)
     fun changeSmartList(id: String, change: (SmartList) -> SmartList?) = smartLists.change(id, change)
     fun orderSmartLists(ids: List<String>) = smartLists.order(ids)
+
+    /** [change] gets the tracker and what was chosen for it. */
+    fun chooseTracker(id: String, change: (Tracker, TrackerChoices) -> TrackerChoices) {
+        val tracker = tracking.read(id)
+        val all = state.preferences.trackerChoices
+        val choices = change(tracker, all[id] ?: TrackerChoices())
+        state.preferences = state.preferences.copy(trackerChoices = if (choices == TrackerChoices()) all - id else all + (id to choices))
+    }
+
+    fun saveScreen(change: (ScreenPreferences) -> ScreenPreferences) {
+        state.preferences = state.preferences.copy(screen = change(state.preferences.screen))
+    }
 
     fun editTasks(edits: TaskEdits) {
         require(edits.ids.isNotEmpty()) { "Choose at least one task." }

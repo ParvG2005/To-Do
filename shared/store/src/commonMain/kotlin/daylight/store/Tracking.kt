@@ -20,7 +20,7 @@ internal class TrackEditor(private val s: State, private val env: Environment, p
     private val doneBefore = s.trackLinks.keys.filter { s.tasks[it]?.done == true }.toSet()
     private val occurredBefore = s.exceptions.values.filter { it.status == "done" && it.taskId in s.trackLinks }.map { it.id }.toSet()
     private val oldRanges = s.ranges.toMap()
-    private fun read(id: String, archived: Boolean = false): Tracker {
+    fun read(id: String, archived: Boolean = false): Tracker {
         val tracker = requireNotNull(s.trackers[id]) { "Unknown tracker" }
         if (tracker.isPrivate) unlock()
         require(tracker.deletedAt == null && (archived || !tracker.archived)) { "Tracker unavailable" }

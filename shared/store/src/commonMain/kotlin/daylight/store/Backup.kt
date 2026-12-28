@@ -110,7 +110,8 @@ private fun State.excludePrivate(env: Environment) {
         steps = p.steps.filterNot { it in privateTitles }
     )
     preferences = preferences.copy(goals = preferences.goals.filterNot(::isPrivate),
-        smartLists = preferences.smartLists.filterNot { it.filter.listId in privateLists })
+        smartLists = preferences.smartLists.filterNot { it.filter.listId in privateLists },
+        trackerChoices = preferences.trackerChoices.filterKeys { it !in privateTrackers })
     lists.keys.removeAll(privateLists)
     tasks.keys.removeAll(privateTasks)
     tasks.replaceAllValues(::withoutPrivateSource)

@@ -229,6 +229,7 @@ internal fun State.validateBackup(env: Environment) {
         }
         require(smartLists.distinctBy { it.id }.size == smartLists.size)
         for (smart in smartLists) { smart.validate(); require(smart.filter.listId.let { it == null || it == SearchFilter.INBOX || it in lists }) }
+        require(trackerChoices.keys.all { it in trackers })
         require(noCapacity.all { it in 1..7 } && noCapacity.distinct() == noCapacity)
         capacityChanges.forEach { date(it.since); require(it.from.size == 7 && it.to.size == 7) }
         with(alertDefaults) {
