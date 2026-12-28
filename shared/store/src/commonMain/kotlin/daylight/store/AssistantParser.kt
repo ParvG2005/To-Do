@@ -37,8 +37,10 @@ internal fun taskException(text: String, afterAction: Boolean = false): MatchRes
 // an amount of time reserves it ("keep 90 min for “Buy gulal”", "leave half an hour for lunch").
 private val quotedTitle = Regex("""“[^”]*”|"[^"]*"|‘[^’]*’""")
 private val reservedTime = Regex("""^\s*(?:(?:an?|one|two|three|half an?|\d+(?:\.\d+)?)\s*-?\s*(?:min|mins|minutes?|hrs?|hours?|h)\b|(?:some |enough )?time\b|aside\b)""", RegexOption.IGNORE_CASE)
+private val keepClear = Regex("""^\s+(?:let|book|allow)\b""", RegexOption.IGNORE_CASE) // "don't let anything else in, block 45 min for…"
 private fun marks(text: String, m: MatchResult): Boolean {
     if (quotedTitle.findAll(text).any { m.range.first in it.range }) return false
+    if (m.value.lowercase().let { it.startsWith("don") || it == "do not" } && keepClear.containsMatchIn(text.drop(m.range.last + 1))) return false
     val last = m.value.trimEnd().substringAfterLast(' ').lowercase()
     return !(last in setOf("keep", "leave") && reservedTime.containsMatchIn(text.drop(m.range.last + 1)))
 }
