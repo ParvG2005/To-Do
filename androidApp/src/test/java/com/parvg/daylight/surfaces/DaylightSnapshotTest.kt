@@ -165,7 +165,7 @@ class DaylightSnapshotTest {
             val quick = model.store.quickViews()
             val waterMonth = model.store.monthOf(water, java.time.YearMonth.of(2026, 12))
             val template = model.templateView(TemplateUse("placement-preparation"))
-            val pages = calendar.keys + listOf("today", "inbox", "lists", "track", "settings", "search", "archive",
+            val pages = calendar.keys + listOf("today", "inbox", "lists", "track", "settings", "preferences", "search", "archive",
                 "trash", "backup", "memory", "health", "notifications", "templates", "template/placement-preparation", "editTemplate/placement-preparation", "tags", "capacity",
                 "list/$list", "task/$task", "tracker/$water", "lock", "picker") + own.keys
             val sheets = listOf("exact-alerts", "allow-notifications", "capture", "newList", "editList/$list", "move", "bulkTags", "addStep/$task", "trackLog/$water", "trackNew", "trackEdit/$water",

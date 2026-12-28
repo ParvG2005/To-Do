@@ -232,11 +232,11 @@ internal fun Planner.dosesDue(due:List<Tracker>) = due.filter { !it.locked && it
                     }
                 }
             }
-            // Large text needs the whole width for the name, so the answers stand below it.
-            if (LocalDensity.current.fontScale<=1.3f) TrackLine(t.name,model.clock(dose.time)) { answers() }
-            else {
-                TrackLine(t.name,model.clock(dose.time))
-                Row(Modifier.padding(horizontal=14.dp),horizontalArrangement=Arrangement.spacedBy(10.dp)) { answers() }
+            // Looks like a TrackLine. The answers go below a name that has no room beside them, instead of breaking it inside a word.
+            FlowRow(Modifier.fillMaxWidth().heightIn(min=52.dp).padding(horizontal=14.dp,vertical=6.dp),
+                horizontalArrangement=Arrangement.SpaceBetween,itemVerticalAlignment=Alignment.CenterVertically) {
+                Column(Modifier.padding(end=10.dp)) { Text(t.name,style=fonts.titleMedium);Hint(model.clock(dose.time)) }
+                Row(horizontalArrangement=Arrangement.spacedBy(10.dp)) { answers() }
             }
         }
     }
