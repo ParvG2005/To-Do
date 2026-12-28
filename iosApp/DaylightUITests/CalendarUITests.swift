@@ -24,6 +24,17 @@ final class CalendarUITests: XCTestCase {
     private func shows(_ app: XCUIApplication, _ text: String, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertTrue(app.staticTexts[text].firstMatch.waitForExistence(timeout: 6), "\(text) is not on screen\n" + app.debugDescription, file: file, line: line)
     }
+    /// Typing in a test hides the keyboard for a moment, and the sheet's buttons move with it. Waits until both are back.
+    @MainActor
+    private func settle(_ element: XCUIElement, in app: XCUIApplication) {
+        var last = CGRect.null
+        for _ in 0..<20 {
+            let frame = element.frame
+            if frame == last && app.keyboards.firstMatch.exists { return }
+            last = frame
+            RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        }
+    }
     /// Tomorrow in Plan, with a task made by tapping its empty 1 PM.
     @MainActor
     private func planned(_ title: String) -> XCUIApplication {
@@ -46,6 +57,7 @@ final class CalendarUITests: XCTestCase {
         XCTAssertTrue((app.buttons["Work on it"].value as? String)?.contains(hour) == true, "The hour is filled in: \(String(describing: app.buttons["Work on it"].value))")
         field.tap()
         field.typeText(title)
+        settle(app.buttons["Add"], in: app)
         tap(app.buttons["Add"])
         XCTAssertTrue(starting(app.buttons, title + ", " + hour).waitForExistence(timeout: 6), app.debugDescription)
     }
@@ -95,7 +107,8 @@ final class CalendarUITests: XCTestCase {
         shows(app, "Overlaps Essay")
         tap(app.buttons["Save"])
         let warning = starting(app.buttons, "Overlaps ")
-        for _ in 0..<3 where !warning.isHittable { app.swipeDown() }
+        // A tap on the very top of the screen scrolls the page up instead of reaching a row that is half off it.
+        for _ in 0..<3 where !warning.isHittable || warning.frame.minY < 60 { app.swipeDown() }
         tap(warning)
         shows(app, "Both are planned at the same time.")
         let way = starting(app.buttons, "Move to ")
@@ -130,8 +143,14 @@ final class CalendarUITests: XCTestCase {
         if !pill.isHittable || pill.frame.maxY > app.buttons["Capture"].firstMatch.frame.minY - 120 { app.swipeUp(velocity: .slow) }
         let last = (Calendar.current.component(.weekday, from: Date().addingTimeInterval(86400)) + 5) % 7 >= 5
         let from = pill.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5)), before = pill.frame.midY
-        from.press(forDuration: 0.55, thenDragTo: from.withOffset(CGVector(dx: 0, dy: last ? -150 : 80)), withVelocity: .slow, thenHoldForDuration: 0.6)
-        XCTAssertTrue(starting(app.staticTexts, "Moved to ").waitForExistence(timeout: 6), app.debugDescription)
+        let moved = starting(app.staticTexts, "Moved to ")
+        // The system lifts a pill after half a second and opens its menu soon after. A busy Mac can miss that gap, so try again.
+        for hold in [0.55, 0.65, 0.6] {
+            from.press(forDuration: hold, thenDragTo: from.withOffset(CGVector(dx: 0, dy: last ? -150 : 80)), withVelocity: .slow, thenHoldForDuration: 0.6)
+            if moved.waitForExistence(timeout: 5) { break }
+            if app.buttons["Open task"].exists { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.02)).tap() }
+        }
+        XCTAssertTrue(moved.exists, app.debugDescription)
         XCTAssertNotEqual(pill.frame.midY, before, accuracy: 20)
         tap(app.buttons["Undo"])
         XCTAssertTrue(app.staticTexts["Undone"].waitForExistence(timeout: 6))
@@ -172,7 +191,7 @@ final class CalendarUITests: XCTestCase {
             for _ in 0..<4 where !toggle.isHittable { app.swipeUp() }
             XCTAssertEqual(toggle.value as? String, "0")
             toggle.switches.firstMatch.tap()
-            XCTAssertEqual(toggle.value as? String, "1")
+            wait(for: [expectation(for: NSPredicate(format: "value == '1'"), evaluatedWith: toggle)], timeout: 6)
         }
         tap(app.buttons["Today"])
         let late = Calendar.current.component(.hour, from: Date()) >= 18
