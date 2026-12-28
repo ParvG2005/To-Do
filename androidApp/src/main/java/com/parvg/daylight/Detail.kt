@@ -26,6 +26,7 @@ import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.util.Locale
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DetailScreen(model: Planner, id: String) {
     val task = model.item(id)
@@ -107,6 +108,7 @@ fun DetailScreen(model: Planner, id: String) {
             }
         }
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
+            if (!readOnly) WayBack(model, model.parents(task))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = {
                     if (save()) model.toggle(listOf(id), !completed, occurrence?.id)
@@ -176,6 +178,7 @@ fun DetailScreen(model: Planner, id: String) {
                             style = type.bodySmall, color = colors.secondary)
                         TextButton(::addWork) { Text("+ Add more work time") }
                     }
+                    Line("Length", task.estimateMin?.let(::duration) ?: "Not set", Icons.Rounded.HourglassEmpty) { if (save()) dialog = "length" }
                 }
             }
             DetailAlerts(model, task) { sheet("alerts/$id") }
@@ -211,7 +214,10 @@ fun DetailScreen(model: Planner, id: String) {
                             done = step.id in occurrence.completedSteps, nextOccurrenceId = occurrence.id))
                     }
                 }
-                TextButton({ sheet("addStep/$id") }) { Text("+ Add step") }
+                FlowRow {
+                    TextButton({ sheet("addStep/$id") }) { Text("+ Add step") }
+                    if (children.isNotEmpty()) TextButton({ if (save()) model.open("project/$id") }) { Text("Open project") }
+                }
             }
             Dependencies(model, task, onAdd = { if (save()) dialog = it })
             TrackLinkEditor(model, id)
@@ -256,6 +262,7 @@ fun DetailScreen(model: Planner, id: String) {
         "template" -> Prompt("Save as template", title.trim(), close = dismiss) {
             model.taskToTemplate(id, it)
         }
+        "length" -> LengthDialog(model, task, dismiss)
         "from", "to" -> DependencyPicker(model, task, dialog == "from", dismiss)
         "remove" -> if (occurrence != null && rule != null) {
             AlertDialog(onDismissRequest = dismiss, title = { Text("Delete recurring task?") },

@@ -86,5 +86,26 @@ class SampleLibrary(app: Application) {
         at("16T10:29")
     }
 
+    /** Adds a project of five levels with lengths and prerequisites, and three Smart Lists. The ids of its steps are in [tasks]. */
+    fun deep() {
+        val placement = lists.getValue("Placement")
+        fun step(title: String, parent: String?, minutes: Int? = null, done: Boolean = false, after: String? = null, tag: String? = null, priority: String = "none") {
+            val id = save(CreateTask(title, placement, parentId = parent?.let(tasks::getValue), tags = listOfNotNull(tag), priority = priority))
+            tasks[title] = id
+            if (minutes != null) ok(store.setEstimate(id, minutes))
+            if (after != null) save(AddDependency(tasks.getValue(after), id))
+            if (done) save(CompleteTasks(listOf(id), true))
+        }
+        step("Campus placement plan", null)
+        step("Aptitude", "Campus placement plan"); step("Arithmetic", "Aptitude"); step("Percentages", "Arithmetic")
+        step("Revise the formulas", "Percentages", 15, true); step("Practice set A", "Percentages", 30, tag = "practice"); step("Practice set B", "Percentages", 45, tag = "practice")
+        step("Ratios and proportions", "Arithmetic", 60); step("Reasoning", "Aptitude"); step("Seating arrangements", "Reasoning", 25, true); step("Blood relations", "Reasoning", 20)
+        step("Resume", "Campus placement plan"); step("Ask Meera for feedback", "Resume", 10, priority = "high"); step("Fix the project section", "Resume", 45, after = "Ask Meera for feedback")
+        step("Interviews", "Campus placement plan"); step("Collect past questions", "Interviews", tag = "practice")
+        for ((name, filter) in listOf("Quick wins" to SearchFilter(minutes = 30), "Practice left" to SearchFilter(tag = "practice", status = "open"), "Placement, high priority" to SearchFilter(listId = placement, priority = "high")))
+            ok(store.saveSmartList(codec.encodeToString(SmartListInput(name = name, filter = filter))))
+        ok(store.pinSmartList(codec.parseToJsonElement(store.smartLists()).jsonObject.getValue("smartLists").jsonArray[1].jsonObject.getValue("id").jsonPrimitive.content, true))
+    }
+
     fun planner(app: Application) = Planner(app, store).apply { secure = true; clock = { this@SampleLibrary.now }; now = this@SampleLibrary.now; selectedDate = today; refresh() }
 }

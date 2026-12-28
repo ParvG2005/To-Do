@@ -535,7 +535,7 @@ class FirstSetTest {
         val bake = save(CreateTask("Bake", prerequisites = listOf("Buy flour")))
         show("inbox")
         ui.runOnIdle { model.toggle(listOf(bake), true) }
-        tap("View")
+        tap("View prerequisite")
         assertEquals("task/$flour", model.destinations.tryReceive().getOrNull())
         assertNull(model.confirmation)
         assertFalse(task("Bake").done)

@@ -32,6 +32,7 @@ class PicturesTest(private val shape: String, private val size: String, private 
         RuntimeEnvironment.setFontScale(scale)
         val app = RuntimeEnvironment.getApplication() as Application
         val library = SampleLibrary(app)
+        library.deep()
         val model = library.planner(app)
         var route by mutableStateOf("")
         ui.setContent {
@@ -49,7 +50,14 @@ class PicturesTest(private val shape: String, private val size: String, private 
         for (page in System.getenv("DAYLIGHT_PICTURE_ROUTES").split(';')) {
             val name = page.substringBefore('=').substringBefore('/')
             model.route = page.substringAfter('=')
-            route = model.route.replace("GOAL", library.goals.first())
+            // "TASK:Aptitude" stands for the id of that task, "SMART" for the first Smart List.
+            model.route = Regex("TASK:([^/;,]+)").replace(model.route) { library.tasks.getValue(it.groupValues[1]) }
+                .replace("SMART", model.store.smartListViews().first().id).replace("GOAL", library.goals.first())
+            route = model.route
+            if (name.startsWith("search-")) {
+                repeat(3) { ui.waitForIdle(); Thread.sleep(100) }
+                ui.onAllNodes(hasSetTextAction()).onFirst().performTextInput(name.substringAfter('-'))
+            }
             repeat(4) { ui.waitForIdle(); Thread.sleep(250) }
             for (at in 0..2) {
                 val list = ui.onAllNodes(hasScrollAction() and SemanticsMatcher("tall") { it.size.height > 200 })
