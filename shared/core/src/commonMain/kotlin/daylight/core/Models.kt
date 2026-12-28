@@ -92,7 +92,11 @@ internal fun List<DeadlineMove>.setAgain(history: List<DeadlineMove>, to: Deadli
     if (history.isEmpty()) this else (this + DeadlineMove(at, null, to)).trimmed()
 
 /** One change to a work block: when it happened, and the block before and after (null = added or removed). */
-@Serializable data class BlockMove(val at: Long, val from: WorkBlock?, val to: WorkBlock?)
+@Serializable data class BlockMove(val at: Long, val from: WorkBlock?, val to: WorkBlock?) {
+    /** The same work starting later. Without a time on both sides only the day tells. */
+    val isLater: Boolean get() = from != null && to != null &&
+        if (from.epochMillis != null && to.epochMillis != null) to.epochMillis > from.epochMillis else to.date > from.date
+}
 
 internal fun List<BlockMove>.logged(from: List<WorkBlock>, to: List<WorkBlock>, at: Long): List<BlockMove> {
     val old = from.associateBy { it.id }
@@ -149,7 +153,9 @@ internal fun List<BlockMove>.logged(from: List<WorkBlock>, to: List<WorkBlock>, 
     @EncodeDefault(NEVER) val capacityChanges: List<CapacityChange> = emptyList(),
     /** Weekdays (1 is Sunday) that have no capacity. Their number in [capacity] is only the last one used. */
     @EncodeDefault(NEVER) val noCapacity: List<Int> = emptyList(),
-    @EncodeDefault(NEVER) val workHours: WorkHours? = null
+    @EncodeDefault(NEVER) val workHours: WorkHours? = null,
+    /** In the order the person keeps them. A snapshot leaves them out: read them with goals(). */
+    @EncodeDefault(NEVER) val goals: List<Goal> = emptyList()
 ) {
     val capacities: List<Int?> get() = capacity.mapIndexed { i, minutes -> minutes.takeIf { i + 1 !in noCapacity } }
 
