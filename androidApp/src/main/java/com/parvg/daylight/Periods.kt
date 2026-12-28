@@ -654,6 +654,10 @@ private fun CapacityDays(model: Planner, plan: Plan, custom: Boolean, open: (Loc
                         Icon(Icons.Rounded.Flag, null, Modifier.iconSize(14.dp), tint = colors.secondary)
                         Text(" Deadlines", style = type.bodySmall, color = colors.secondary)
                     }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.Repeat, null, Modifier.iconSize(14.dp), tint = plum)
+                        Text(" Repeats", style = type.bodySmall, color = colors.secondary)
+                    }
                 }
             }
             val count = plan.unscheduled.size
