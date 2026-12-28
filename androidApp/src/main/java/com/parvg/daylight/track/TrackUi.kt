@@ -15,14 +15,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.parvg.daylight.datePicker
+import com.parvg.daylight.timePicker
 import com.parvg.daylight.Planner
 import com.parvg.daylight.R
+import com.parvg.daylight.iconSize
+import com.parvg.daylight.SectionLabel
+import com.parvg.daylight.duration
+import com.parvg.daylight.spoken
 import daylight.core.*
 import java.time.*
 import java.time.format.DateTimeFormatter
@@ -33,7 +38,6 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
 import kotlinx.serialization.encodeToString
@@ -93,21 +97,18 @@ internal fun Double.short(decimals:Int = 1) = NumberFormat.getNumberInstance().a
     maximumFractionDigits = decimals
     isGroupingUsed = false
 }.format(this)
-internal fun Double.duration():String {
-    val minutes = toInt()
-    return listOfNotNull(if (minutes >= 60) "${minutes / 60}h" else null,
-        if (minutes % 60 > 0 || minutes == 0) "${minutes % 60}m" else null).joinToString(" ")
-}
+internal fun Double.duration() = duration(toInt())
 internal fun TrackField.shown(amount:Double) = TrackMath.convert(amount,unit,displayUnit)
 internal fun TrackField.pretty(amount:Double) = if (unit == "min") amount.duration()
     else (shown(amount).short(if (displayUnit == "ml") 0 else 1) + " " +
         (if (displayUnit == "glasses" && shown(amount) == 1.0) "glass" else displayUnit)).trim()
 internal fun Tracker.amount(amount:Double) = field(goal?.fieldId)?.pretty(amount) ?: amount.short()
+/** A tracker's value, written once and in full: "5 of 8 glasses". Without a goal it is today's count. */
 internal fun Tracker.ratio(p:TrackProgress):String {
     val goal = goal ?: return "${p.todayCount} today"
     val f = field(goal.fieldId)
-    return if (f?.unit == "min") "${p.total.duration()} / ${goal.target.duration()}"
-        else "${f?.shown(p.total)?.short() ?: p.total.short()} of ${amount(goal.target)}"
+    val done = if (f?.unit == "min") p.total.duration() else f?.shown(p.total)?.short() ?: p.total.short()
+    return "$done of ${amount(goal.target)}"
 }
 internal fun Tracker.summary(model:Planner,values:List<TrackValue>):String = fields.mapNotNull { field ->
     val v = values.firstOrNull { it.fieldId == field.id } ?: return@mapNotNull null
@@ -150,10 +151,10 @@ internal val Tracker.glyph get() = glyphs[icon] ?: Icons.Rounded.GridView
         border=BorderStroke(1.dp,palette.outlineVariant)) { Column(content=content) }
 }
 @Composable internal fun TrackSection(title:String) {
-    Text(title.uppercase(),style=fonts.labelMedium,color=palette.secondary, modifier=Modifier.padding(top=8.dp))
+    SectionLabel(title,Modifier.padding(top=8.dp))
 }
 @Composable internal fun Hint(text:String, modifier:Modifier=Modifier) {
-    Text(text,modifier,color=palette.secondary,style=fonts.bodySmall)
+    Text(text,modifier.spoken(text),color=palette.secondary,style=fonts.bodySmall)
 }
 @Composable internal fun TrackLine(title:String, note:String?=null, modifier:Modifier=Modifier, trailing:@Composable ()->Unit={}) {
     Row(modifier.fillMaxWidth().heightIn(min=52.dp).padding(horizontal=14.dp,vertical=6.dp),
@@ -188,51 +189,29 @@ internal val Tracker.glyph get() = glyphs[icon] ?: Icons.Rounded.GridView
         dismissButton={ TextButton(onClose) { Text(stringResource(R.string.track_cancel)) } })
 }
 
-@Composable internal fun ProgressRing(t:Tracker,p:TrackProgress,size:Int=46,withCount:Boolean=true) {
+/** How far along the goal is, for the eye only: the value is always written beside it. [bold] adds a check once it is met. */
+@Composable internal fun ProgressRing(t:Tracker,p:TrackProgress,size:Int,bold:Boolean=false) {
     val target = t.goal?.target ?: return
     val base = palette.outlineVariant
     val accent = trackerColor(t.color)
     val fraction by androidx.compose.animation.core.animateFloatAsState(
         if (target <= 0) 0f else (p.total / target).toFloat().coerceIn(0f,1f),label="Tracker progress")
-    val label = t.ratio(p)
-    Box(Modifier.size(size.dp).semantics { contentDescription = label },contentAlignment=Alignment.Center) {
+    Box(Modifier.size(size.dp),contentAlignment=Alignment.Center) {
         Canvas(Modifier.fillMaxSize().padding(2.dp)) {
-            val width = if (withCount) 3.5.dp.toPx() else 2.dp.toPx()
+            val width = if (bold) 3.5.dp.toPx() else 2.dp.toPx()
             drawCircle(base,style=Stroke(width))
             if (fraction > 0) drawArc(accent,-90f,fraction*360,false,style=Stroke(width,cap=StrokeCap.Round))
         }
-        if (withCount && p.met) Icon(Icons.Rounded.Check,null,tint=accent,modifier=Modifier.size(18.dp))
-        else if (withCount && target < 100 && p.total < 100 && LocalDensity.current.fontScale <= 1.3f) {
-            Text("${p.total.short()}/${target.short()}",style=fonts.labelSmall,textAlign=TextAlign.Center,maxLines=1)
-        }
+        if (bold && p.met) Icon(Icons.Rounded.Check,null,tint=accent,modifier=Modifier.size(18.dp))
     }
 }
-@Composable internal fun TrackDate(day:LocalDate,label:String?=null,onChoose:(LocalDate)->Unit) {
-    var open by rememberSaveable { mutableStateOf(false) }
-    TextButton({ open=true }) {
-        Icon(Icons.Rounded.CalendarToday,null,Modifier.size(17.dp))
+@Composable internal fun TrackDate(model:Planner,day:LocalDate,label:String?=null,onChoose:(LocalDate)->Unit) {
+    TextButton(datePicker(model,day.toString()) {onChoose(LocalDate.parse(it))}) {
+        Icon(Icons.Rounded.CalendarToday,null,Modifier.iconSize(17.dp))
         Spacer(Modifier.width(6.dp))
         Text(listOfNotNull(label,day.label("EEE d MMM yyyy")).joinToString(" · "))
     }
-    if (open) {
-        val picker = rememberDatePickerState(initialSelectedDateMillis=day.toEpochDay()*86400000)
-        DatePickerDialog(onDismissRequest={ open=false },confirmButton={
-            TextButton({ picker.selectedDateMillis?.let { onChoose(LocalDate.ofEpochDay(it/86400000)) }; open=false }) { Text("OK") }
-        },dismissButton={ TextButton({open=false}) { Text(stringResource(R.string.track_cancel)) } }) {
-            DatePicker(picker)
-        }
-    }
 }
 @Composable internal fun TrackTime(model:Planner,value:String,onChoose:(String)->Unit) {
-    var open by rememberSaveable { mutableStateOf(false) }
-    TextButton({ open=true }) { Text(model.clock(value)) }
-    if (open) {
-        val time = LocalTime.parse(value)
-        val picker = rememberTimePickerState(initialHour=time.hour,initialMinute=time.minute,
-            is24Hour=model.state.settings.timeFormat.let { it=="24" || (it=="system" && android.text.format.DateFormat.is24HourFormat(androidx.compose.ui.platform.LocalContext.current)) })
-        AlertDialog(onDismissRequest={open=false},title={Text(stringResource(R.string.track_choose_time))},
-            text={ Column(Modifier.verticalScroll(rememberScrollState())) { TimePicker(picker) } },
-            confirmButton={ TextButton({onChoose(LocalTime.of(picker.hour,picker.minute).toString());open=false}) { Text("OK") } },
-            dismissButton={TextButton({open=false}) { Text(stringResource(R.string.track_cancel)) }})
-    }
+    TextButton(timePicker(model,value,onChoose)) { Text(model.clock(value)) }
 }

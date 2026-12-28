@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.parvg.daylight.Planner
 import com.parvg.daylight.R
+import com.parvg.daylight.iconSize
 import daylight.core.*
 import java.time.*
 import java.time.format.DateTimeFormatter
@@ -69,7 +70,7 @@ internal fun Planner.viewTracker(t:Tracker) {
             Row(verticalAlignment=Alignment.CenterVertically) {
                 Text(stringResource(R.string.track_title),style=fonts.headlineMedium,modifier=Modifier.weight(1f))
                 Box {
-                    IconButton({menu=true}) { Icon(Icons.Rounded.MoreVert,stringResource(R.string.track_options)) }
+                    IconButton({menu=true}) { Icon(Icons.Rounded.MoreVert,stringResource(R.string.track_options),Modifier.iconSize()) }
                     DropdownMenu(menu,{menu=false}) {
                         DropdownMenuItem({Text(stringResource(R.string.track_new))},{menu=false;model.sheet("trackNew")})
                         DropdownMenuItem({Text(stringResource(R.string.track_all_excused))},{menu=false;model.sheet("trackExcuse")})
@@ -123,24 +124,24 @@ internal fun Planner.viewTracker(t:Tracker) {
         Column(Modifier.fillMaxWidth().heightIn(min=144.dp).padding(start=12.dp,end=4.dp,top=5.dp,bottom=12.dp),
             verticalArrangement=Arrangement.SpaceBetween) {
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-                Icon(t.glyph,null,tint=if(t.locked) palette.secondary else trackerColor(t.color))
+                Icon(t.glyph,null,Modifier.iconSize(),tint=if(t.locked) palette.secondary else trackerColor(t.color))
                 Spacer(Modifier.weight(1f))
                 if (p.met && t.goal!=null && !t.locked) {
-                    Icon(Icons.Rounded.CheckCircle,"Goal met",Modifier.size(18.dp),tint=palette.tertiary)
+                    Icon(Icons.Rounded.CheckCircle,"Goal met",Modifier.iconSize(18.dp),tint=palette.tertiary)
                 } else if (t.quickField != null) {
                     Text(if (!t.quickIncrement) "+ Log" else if (t.quickField?.type=="count") "+1" else "Yes",color=palette.primary,style=fonts.labelLarge,
                         modifier=Modifier.background(palette.primaryContainer,CircleShape).padding(horizontal=9.dp,vertical=4.dp))
                 }
                 IconButton({model.viewTracker(t)}) {
-                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight,detail,tint=palette.secondary)
+                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight,detail,Modifier.iconSize(),tint=palette.secondary)
                 }
             }
             val ring = t.goal!=null
             val stack = LocalDensity.current.fontScale > 1.2f
-            if (stack && ring) ProgressRing(t,p,34,false)
+            if (stack && ring) ProgressRing(t,p,34)
             Row(Modifier.fillMaxWidth().padding(end=8.dp,top=10.dp),verticalAlignment=Alignment.CenterVertically,
                 horizontalArrangement=Arrangement.spacedBy(9.dp)) {
-                if (!stack && ring) ProgressRing(t,p,40)
+                if (!stack && ring) ProgressRing(t,p,40,bold=true)
                 Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)) {
                     Text(name,style=fonts.titleMedium)
                     if (!t.locked) {
@@ -193,28 +194,24 @@ internal fun Planner.viewTracker(t:Tracker) {
     }
 }
 
-@Composable fun TrackerCheckIns(model:Planner) {
-    val data = model.state.tracking ?: return
-    val due = data.activeItems.filter { data.stats(it.id).due }
-    if (due.isEmpty()) return
-    Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-        TrackSection(stringResource(R.string.track_checkins))
-        Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-            for (t in due) {
-                val p = data.stats(t.id)
-                Row(Modifier.heightIn(min=48.dp).clip(CircleShape)
-                    .combinedClickable(onClick={ model.openLog(t,true) },onLongClick={ model.openLog(t) })
-                    .background(palette.surface).border(1.dp,palette.outlineVariant,CircleShape)
-                    .padding(horizontal=12.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically,
-                    horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                    if(t.locked) Icon(Icons.Rounded.Lock,null,Modifier.size(18.dp))
-                    else if(t.goal!=null) ProgressRing(t,p,21,false)
-                    Text(t.name,style=fonts.labelLarge)
-                    if (!t.locked) Hint(t.goal?.let { "${t.amount(p.total)}/${t.amount(it.target)}" } ?: p.todayCount.toString())
-                }
-            }
+/** The trackers to check in on today. */
+internal fun Planner.checkIns() = state.tracking?.let { data -> data.activeItems.filter { data.stats(it.id).due } }.orEmpty()
+/** Of those, the ones with a dose to answer. */
+internal fun Planner.dosesDue(due:List<Tracker>) = due.filter { !it.locked && it.starterKind=="medication" && state.tracking?.stats(it.id)?.doses.orEmpty().isNotEmpty() }
+
+/** One check-in in Today's strip. As with all-day items the pill is drawn inside a 48 dp target. */
+@Composable internal fun CheckInPill(model:Planner,t:Tracker) {
+    val p = model.state.tracking?.stats(t.id) ?: return
+    Box(Modifier.clip(CircleShape).combinedClickable(onClick={ model.openLog(t,true) },onLongClick={ model.openLog(t) })) {
+        Spacer(Modifier.matchParentSize().padding(vertical=6.dp).background(palette.surface,CircleShape)
+            .border(1.dp,palette.outlineVariant,CircleShape))
+        Row(Modifier.heightIn(min=48.dp).padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically,
+            horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+            if(t.locked) Icon(Icons.Rounded.Lock,null,Modifier.iconSize(18.dp))
+            else if(t.goal!=null) ProgressRing(t,p,21)
+            Text(t.name,style=fonts.labelLarge)
+            if (!t.locked) Hint(if (t.goal!=null) t.ratio(p) else p.todayCount.toString())
         }
-        due.filter { !it.locked && it.starterKind=="medication" }.forEach { t -> DoseRows(model,t,data.stats(t.id)) }
     }
 }
 
@@ -264,7 +261,7 @@ internal fun Planner.viewTracker(t:Tracker) {
                 }
             }) {
             Box {
-                IconButton({picking=true}) { Icon(Icons.Rounded.MoreVert,"Linked tracker options") }
+                IconButton({picking=true}) { Icon(Icons.Rounded.MoreVert,"Linked tracker options",Modifier.iconSize()) }
                 DropdownMenu(picking,{picking=false}) {
                     if(linked!=null) DropdownMenuItem({Text("Unlink")},{
                         picking=false

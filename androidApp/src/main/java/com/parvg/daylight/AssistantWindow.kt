@@ -195,14 +195,13 @@ internal class AssistantSession(private val model: Planner) {
                             .padding(horizontal = 14.dp, vertical = 10.dp), style = type.bodyMedium)
                     }
                     if (preview.cards.isNotEmpty()) {
-                        Text(changes(preview.cards.size).uppercase() + if (preview.destructive) " · NEEDS YOUR OK" else "",
-                            style = type.labelMedium, color = colors.secondary)
+                        SectionLabel(changes(preview.cards.size) + if (preview.destructive) " · Needs your OK" else "")
                         preview.cards.forEachIndexed { index, card ->
                             CardPreview(card, index, !session.busy) { session.drop(index) }
                         }
                         if (preview.deletionCount > 0) {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Icon(Icons.Rounded.History, null, Modifier.size(18.dp), tint = colors.secondary)
+                                Icon(Icons.Rounded.History, null, Modifier.iconSize(18.dp), tint = colors.secondary)
                                 Text(if (preview.deletionCount == 1) "It stays in Recently Deleted for 30 days."
                                     else "They stay in Recently Deleted for 30 days.", color = colors.secondary, style = type.bodySmall)
                             }
@@ -212,7 +211,7 @@ internal class AssistantSession(private val model: Planner) {
                         Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = type.bodyLarge)
                 }
                 if (preview == null || preview.outcome == "refuse") {
-                    Text("TRY", style = type.labelMedium, color = colors.secondary)
+                    SectionLabel("Try")
                     for (example in listOf("Remind me to drink water at 4 PM", "Log 2 glasses of water", "Block 30 min to rest today")) {
                         SuggestionChip({ session.input = example; send() }, { Text(example) }, enabled = !session.busy, shape = CircleShape)
                     }
@@ -278,14 +277,14 @@ internal class AssistantSession(private val model: Planner) {
     }
     Row(Modifier.fillMaxWidth().border(1.dp, colors.outlineVariant, shape).padding(start = 12.dp, end = 2.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Icon(icon, null, Modifier.size(20.dp), tint = colors.secondary)
+        Icon(icon, null, Modifier.iconSize(20.dp), tint = colors.secondary)
         Column(Modifier.weight(1f).padding(vertical = 9.dp)) {
             Text(card.title, style = type.titleMedium)
             if (card.meta.isNotBlank()) Text(card.meta, color = colors.secondary, style = type.bodySmall)
             if (card.items.isNotEmpty()) Text(card.items.joinToString(", "), style = type.bodyMedium, modifier = Modifier.padding(top = 5.dp))
         }
         IconButton(remove, Modifier.testTag("assistant-drop-$index"), enabled) {
-            Icon(Icons.Rounded.Close, "Remove " + card.title, modifier = Modifier.size(18.dp), tint = colors.secondary)
+            Icon(Icons.Rounded.Close, "Remove " + card.title, modifier = Modifier.iconSize(18.dp), tint = colors.secondary)
         }
     }
 }

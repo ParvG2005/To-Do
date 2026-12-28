@@ -81,7 +81,7 @@ class PlanningAndDetailTest {
             ui.onNodeWithText("Resume series").performScrollTo().performClick()
             // The horizontal priority strip is nested inside the vertical detail page.
             // Scroll the section just after it into view, then reveal the rightmost chip.
-            ui.onNodeWithText("STEPS").performScrollTo()
+            ui.onNodeWithText("Steps").performScrollTo()
             ui.onNodeWithText("High").performScrollTo().assertIsDisplayed().performClick()
             ui.waitUntil(5_000) { model.item(id)?.priority == "high" }
             ui.runOnIdle {

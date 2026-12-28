@@ -211,7 +211,8 @@ internal fun withDictation(title:String,spoken:String)=if(title.isBlank())spoken
                     }
                 }.padding(start=12.dp,top=8.dp,bottom=8.dp)){
                     Text(suggestion.name,style=type.titleMedium)
-                    Text(listOfNotNull(model.folder(suggestion.listId)?.name?:"Inbox",suggestion.durationMin?.let{"$it min"},suggestion.timeOfDay?.let(model::time)).joinToString(" · "),style=type.bodySmall)
+                    val setup=listOfNotNull(model.folder(suggestion.listId)?.name?:"Inbox",suggestion.durationMin?.let(::duration),suggestion.timeOfDay?.let(model::time)).joinToString(" · ")
+                    Text(setup,Modifier.spoken(setup),style=type.bodySmall)
                 }
                 Action(Icons.Rounded.Close,"Dismiss "+suggestion.name){if(model.send(DismissSuggestion(suggestion.id)))parsed=parsed.copy(suggestions=parsed.suggestions-suggestion)}
             }

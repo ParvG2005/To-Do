@@ -10,7 +10,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.ui.*
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.*
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -25,23 +25,29 @@ import androidx.compose.ui.text.font.*
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.geometry.*
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
 
 val colors: ColorScheme @Composable get() = MaterialTheme.colorScheme
 val type: Typography @Composable get() = MaterialTheme.typography
 val fillBlue: Color @Composable get() = if(colors.background == Color(0xff141518)) Color(0xff3d55f0) else colors.primary
 val plum: Color @Composable get() = if(colors.background == Color(0xff141518)) Color(0xffc3a2f2) else Color(0xff7a4fb5)
-val shape = RoundedCornerShape(12.dp)
+private val RADIUS = 12.dp
+val shape = RoundedCornerShape(RADIUS)
 
 private fun family(id:Int) = FontFamily(*listOf(400,500,600,700).map { weight ->
     Font(id, FontWeight(weight), variationSettings=FontVariation.Settings(FontVariation.weight(weight)))
 }.toTypedArray())
 private val heading = family(R.font.bricolage)
 private val body = family(R.font.atkinson)
-private fun style(size:Int,line:Int,bold:Boolean=false,title:Boolean=false,space:Float=0f) = TextStyle(
+/** [figures] keep one width, so times and counts line up. Screen and tracker names do not need it. */
+private fun style(size:Int,line:Int,bold:Boolean=false,title:Boolean=false,space:Float=0f,figures:Boolean=!title) = TextStyle(
     fontFamily=if(title) heading else body,fontWeight=if(bold) FontWeight.SemiBold else FontWeight.Normal,
-    fontSize=size.sp,lineHeight=line.sp,letterSpacing=space.em)
+    fontSize=size.sp,lineHeight=line.sp,letterSpacing=space.em,fontFeatureSettings=if(figures) "tnum" else null)
 private val fonts = Typography(
-    headlineLarge=style(32,38,true,true,-.02f), headlineMedium=style(24,30,true,true,-.015f),headlineSmall=style(20,26,true,true,-.01f),
+    headlineLarge=style(32,38,true,true,-.02f), headlineMedium=style(24,30,true,true,-.015f),headlineSmall=style(20,26,true,true,-.01f,figures=true),
+    displayLarge=style(57,64), // the digits of the time picker
     titleLarge=style(18,24,true),titleMedium=style(16,22,true),titleSmall=style(14,20,true),
     bodyLarge=style(16,24),bodyMedium=style(15,22),bodySmall=style(13,18),
     labelLarge=style(14,18,true),labelMedium=style(12,16,true,space=.04f),labelSmall=style(11,14,true))
@@ -72,13 +78,13 @@ private val fonts = Typography(
         if(back!=null) Action(Icons.Rounded.ArrowBack,"Back",back)
         Column(Modifier.weight(1f)) {
             Text(title,style=type.headlineMedium)
-            if(subtitle!=null) Text(subtitle,style=type.bodySmall,color=colors.secondary)
+            if(subtitle!=null) Text(subtitle,Modifier.spoken(subtitle),style=type.bodySmall,color=colors.secondary)
         }
         actions()
     }
 }
 @Composable fun Action(icon:ImageVector,description:String,onClick:()->Unit) {
-    IconButton(onClick=onClick) { Icon(icon,description,tint=colors.secondary) }
+    IconButton(onClick=onClick) { Icon(icon,description,Modifier.iconSize(),tint=colors.secondary) }
 }
 @Composable fun Menu(label:String="More",options:List<Pair<String,()->Unit>>) {
     var show by remember { mutableStateOf(false) }
@@ -89,10 +95,14 @@ private val fonts = Typography(
         }
     }
 }
+/** The one style for a heading inside a screen. Write the text in sentence case; names typed by the user stay as they are. */
+@Composable fun SectionLabel(title:String,modifier:Modifier=Modifier) =
+    Text(title,modifier.semantics{heading()},style=type.labelLarge,color=colors.secondary)
 @Composable fun Section(title:String, trailing:String?=null) {
-    Row(Modifier.fillMaxWidth().padding(vertical=10.dp),verticalAlignment=Alignment.CenterVertically) {
-        Text(title.uppercase(),Modifier.weight(1f),style=type.labelMedium,color=colors.secondary)
-        if(trailing!=null) Text(trailing,style=type.labelMedium,color=colors.secondary)
+    // Read as one heading, with its count.
+    Row(Modifier.fillMaxWidth().semantics(mergeDescendants=true){}.padding(vertical=10.dp),verticalAlignment=Alignment.CenterVertically) {
+        SectionLabel(title,Modifier.weight(1f))
+        if(trailing!=null) Text(trailing,style=type.labelLarge,color=colors.secondary)
     }
 }
 @Composable fun Panel(modifier:Modifier=Modifier, recessed:Boolean=false,content:@Composable ColumnScope.()->Unit) {
@@ -102,10 +112,10 @@ private val fonts = Typography(
 @Composable fun Line(title:String,value:String?=null,icon:ImageVector?=null,alert:Boolean=false,onClick:()->Unit) {
     Row(Modifier.fillMaxWidth().clickable(onClick=onClick).heightIn(min=52.dp).padding(horizontal=14.dp,vertical=10.dp),
         horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically) {
-        if(icon!=null) Icon(icon,null,Modifier.size(20.dp),tint=colors.secondary)
+        if(icon!=null) Icon(icon,null,Modifier.iconSize(20.dp),tint=colors.secondary)
         Text(title,Modifier.weight(1f),style=type.bodyLarge,color=if(alert)colors.error else colors.onSurface)
-        if(!value.isNullOrEmpty()) Text(value,Modifier.widthIn(max=156.dp),style=type.bodySmall,color=colors.secondary)
-        Icon(Icons.Rounded.ChevronRight,null,Modifier.size(18.dp),tint=colors.secondary)
+        if(!value.isNullOrEmpty()) Text(value,Modifier.widthIn(max=156.dp).spoken(value),style=type.bodySmall,color=colors.secondary)
+        Icon(Icons.Rounded.ChevronRight,null,Modifier.iconSize(18.dp),tint=colors.secondary)
     }
 }
 @Composable fun Primary(title:String,enabled:Boolean=true,action:()->Unit) {
@@ -114,7 +124,7 @@ private val fonts = Typography(
 }
 @Composable fun Chip(title:String,active:Boolean=false,onClick:()->Unit) {
     Box(Modifier.heightIn(min=48.dp).clip(CircleShape).clickable(onClick=onClick),contentAlignment=Alignment.Center) {
-        Text(title,Modifier.background(if(active)colors.primaryContainer else colors.surfaceVariant,CircleShape).padding(horizontal=14.dp,vertical=8.dp),
+        Text(title,Modifier.spoken(title).background(if(active)colors.primaryContainer else colors.surfaceVariant,CircleShape).padding(horizontal=14.dp,vertical=8.dp),
             style=type.labelLarge,color=if(active)colors.primary else colors.onSurface)
     }
 }
@@ -146,3 +156,40 @@ private val fonts = Typography(
 internal fun Modifier.expander(open:Boolean,change:()->Unit)=
     clickable(onClickLabel=if(open)"Collapse" else "Expand",role=Role.Button,onClick=change)
         .semantics{stateDescription=if(open)"Expanded" else "Collapsed"}
+/** Ticks and icons beside text grow with it, up to half as large again, which still fits a 48 dp target. */
+@Composable internal fun Modifier.iconSize(size:Dp=24.dp)=size(size*LocalDensity.current.fontScale.coerceIn(1f,1.5f))
+/** One row of a [Panel] whose rows load as they scroll into view: corners only at its ends, a divider between rows. */
+@Composable internal fun PanelRow(index:Int,count:Int,content:@Composable ()->Unit) {
+    val line=colors.outlineVariant
+    val top=if(index==0)RADIUS else 0.dp
+    val bottom=if(index==count-1)RADIUS else 0.dp
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(top,top,bottom,bottom)).background(colors.surface).drawWithContent {
+        drawContent()
+        // The panel's outline, drawn past the cut edges so that only the part of this row shows.
+        val r=RADIUS.toPx();val w=1.dp.toPx();val up=if(index==0)0f else r*2;val down=if(index==count-1)0f else r*2
+        drawRoundRect(line,Offset(w/2,w/2-up),Size(size.width-w,size.height-w+up+down),CornerRadius(r-w/2),Stroke(w))
+    }) {
+        if(index>0)HorizontalDivider(color=line)
+        content()
+    }
+}
+/** The mark on something that can be dragged. Quiet, so the name beside it stands out. */
+@Composable internal fun Grip(description:String,size:Dp=20.dp)=
+    Icon(Icons.Rounded.DragHandle,description,Modifier.iconSize(size),tint=colors.secondary.copy(alpha=.7f))
+
+/** The one style for a length of time: "45m", "1h", "1h 10m". Screen readers get [inWords]. */
+internal fun duration(minutes:Int):String=when {
+    minutes<60->"${minutes}m"
+    minutes%60==0->"${minutes/60}h"
+    else->"${minutes/60}h ${minutes%60}m"
+}
+private val lengths=Regex("""\b(?:(\d+)h(?: (\d+)m)?|(\d+)m)\b""")
+/** [text] with each length of time in full words: "1h 10m left" becomes "1 hour 10 minutes left". */
+internal fun inWords(text:String)=lengths.replace(text){found->
+    val (hours,rest,minutes)=found.destructured
+    listOf(hours to "hour",rest+minutes to "minute").filter{it.first.isNotEmpty()}
+        .joinToString(" "){(n,unit)->"$n $unit"+if(n=="1")"" else "s"}
+}
+/** Screen readers hear [said] where [text] is shown. */
+internal fun Modifier.spoken(text:String,said:String=inWords(text))=
+    if(said==text)this else semantics{contentDescription=said}

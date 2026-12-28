@@ -59,7 +59,7 @@ private val PlanEvent.key get()=occurrenceId?:taskId
         }
         if(choosing && chosen.isNotEmpty()) {
             Panel {
-                PickDate("Date",date){date=it}
+                PickDate("Date",date,model){date=it}
                 Option("Set time",time!=null){time=if(it)"09:00" else null}
                 time?.let{PickTime("Time",it,model){value->time=value}}
             }
@@ -81,8 +81,8 @@ private val PlanEvent.key get()=occurrenceId?:taskId
                         Text(model.item(event.taskId)?.title.orEmpty(),style=type.bodyLarge)
                         Text(when {
                             event.missed>1->"Latest of ${event.missed} missed · "+model.due(event.start)
-                            event.kind=="deadline"->"due "+model.due(event.start)
-                            else->"planned "+model.due(event.start)
+                            event.kind=="deadline"->"due "+model.due(event.start,true)
+                            else->"planned "+model.due(event.start,true)
                         },style=type.bodySmall,color=colors.secondary)
                     }
                 }

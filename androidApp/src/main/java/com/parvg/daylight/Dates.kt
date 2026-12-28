@@ -46,8 +46,8 @@ internal fun Planner.newWork(deadline:Deadline?,minutes:Int=30)=
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
         Row(Modifier.weight(1f).expander(open,toggle).heightIn(min=52.dp).padding(start=14.dp,top=8.dp,bottom=8.dp,end=if(value==null)14.dp else 0.dp),
             horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically) {
-            Icon(icon,null,Modifier.size(20.dp),tint=colors.secondary)
-            @Composable fun Value()=Text(value?:"None",style=if(value==null)type.bodySmall else type.labelLarge,
+            Icon(icon,null,Modifier.iconSize(20.dp),tint=colors.secondary)
+            @Composable fun Value()=Text(value?:"None",Modifier.spoken(value.orEmpty()),style=if(value==null)type.bodySmall else type.labelLarge,
                 color=if(value==null)colors.secondary else colors.primary)
             Column(Modifier.weight(1f)) {
                 Text(title,style=type.bodyLarge)
@@ -84,25 +84,27 @@ private fun day(date:String)=LocalDate.parse(date).format(DateTimeFormatter.ofPa
 
 /** Date and time of a deadline. No time means the end of that day, which is where it starts. */
 @Composable internal fun DeadlineFields(model:Planner,value:Deadline,change:(Deadline)->Unit) {
-    val context=LocalContext.current
     fun set(date:String=value.date,time:String?=value.time)=
         change(Deadline(date,time,if(time==null)null else value.zone))
+    val pickDate=datePicker(model,value.date){set(date=it)}
+    val pickTime=timePicker(model,value.time?:"17:00"){set(time=it)}
     Strip { Days(model,value.date){set(date=it)} }
-    DatePair({DateBox("Date",day(value.date),it){pickDate(context,value.date){date->set(date=date)}}},
-        {DateBox("Time",value.time?.let(model::time)?:END_OF_DAY,it){pickTime(context,model,value.time?:"17:00"){time->set(time=time)}}})
+    DatePair({DateBox("Date",day(value.date),it,pickDate)},
+        {DateBox("Time",value.time?.let(model::time)?:END_OF_DAY,it,pickTime)})
     if(value.time!=null)TextButton({set(time=null)}){Text(END_OF_DAY+" instead")}
 }
 /** Date, start and length of work. [late] is the quiet line under it; it never stops a save. */
 @Composable internal fun WorkFields(model:Planner,value:WorkBlock,late:String?,change:(WorkBlock)->Unit) {
-    val context=LocalContext.current
     fun move(date:String=value.date,time:String?=value.time)=
         change(value.copy(date=date,time=time,zone=if(time==null)null else value.zone,epochMillis=null))
+    val pickDate=datePicker(model,value.date){move(date=it)}
+    val pickTime=timePicker(model,value.time?:"09:00"){move(time=it)}
     Strip { Days(model,value.date){move(date=it)} }
-    DatePair({DateBox("Date",day(value.date),it){pickDate(context,value.date){date->move(date=date)}}},
-        {DateBox("Starts",value.time?.let(model::time)?:"All day",it){pickTime(context,model,value.time?:"09:00"){time->move(time=time)}}})
+    DatePair({DateBox("Date",day(value.date),it,pickDate)},
+        {DateBox("Starts",value.time?.let(model::time)?:"All day",it,pickTime)})
     Option("All day",value.time==null){move(time=if(it)null else "09:00")}
     if(value.time!=null) {
-        Strip { listOf(15,30,45,60,90).forEach{m->Chip("$m min",value.durationMin==m){change(value.copy(durationMin=m))}} }
+        Strip { listOf(15,30,45,60,90).forEach{m->Chip(duration(m),value.durationMin==m){change(value.copy(durationMin=m))}} }
         Amount("Minutes",value.durationMin){change(value.copy(durationMin=it))}
     } else Amount("Days",value.days){change(value.copy(days=it))}
     if(late!=null)Text(late,style=type.bodySmall,color=colors.secondary)

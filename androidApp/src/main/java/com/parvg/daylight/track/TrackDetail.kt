@@ -22,6 +22,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.parvg.daylight.Planner
 import com.parvg.daylight.R
+import com.parvg.daylight.iconSize
+import com.parvg.daylight.spoken
 import daylight.core.*
 import java.time.*
 import java.time.format.DateTimeFormatter
@@ -42,16 +44,16 @@ import kotlin.math.roundToInt
     var deleting by rememberSaveable(id) { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically) {
-            IconButton({model.back()}) { Icon(Icons.AutoMirrored.Rounded.ArrowBack,"Back to Track",tint=palette.primary) }
+            IconButton({model.back()}) { Icon(Icons.AutoMirrored.Rounded.ArrowBack,"Back to Track",Modifier.iconSize(),tint=palette.primary) }
             Spacer(Modifier.weight(1f))
             if(t!=null && !t.locked) {
                 if(t.isPrivate) {
-                    Icon(Icons.Rounded.Lock,null,Modifier.size(15.dp),tint=palette.secondary)
+                    Icon(Icons.Rounded.Lock,null,Modifier.iconSize(15.dp),tint=palette.secondary)
                     Hint(stringResource(R.string.track_private),Modifier.padding(horizontal=6.dp))
                 }
                 if(!t.archived) TextButton({model.sheet("trackEdit/$id")}) { Text("Edit") }
                 Box {
-                    IconButton({menu=true}) { Icon(Icons.Rounded.MoreVert,stringResource(R.string.track_options)) }
+                    IconButton({menu=true}) { Icon(Icons.Rounded.MoreVert,stringResource(R.string.track_options),Modifier.iconSize()) }
                     DropdownMenu(menu,{menu=false}) {
                         if(t.active) {
                             DropdownMenuItem({Text(stringResource(R.string.track_edited))},{menu=false;model.sheet("trackEdit/$id")})
@@ -128,15 +130,15 @@ import kotlin.math.roundToInt
         else -> " entries"
     }
     val label=(if(g.atMost) "At most " else "")+t.amount(g.target)+suffix+if(g.period=="custom") "" else " / ${g.period}"
-    Text(label,Modifier.background(palette.primaryContainer,CircleShape).padding(horizontal=12.dp,vertical=4.dp),
+    Text(label,Modifier.spoken(label).background(palette.primaryContainer,CircleShape).padding(horizontal=12.dp,vertical=4.dp),
         style=fonts.labelMedium,color=palette.primary)
     Spacer(Modifier.height(12.dp))
     TrackBox {
         Row(Modifier.padding(16.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(16.dp)) {
-            ProgressRing(t,p,70,false)
+            ProgressRing(t,p,70)
             Column(Modifier.weight(1f)) {
                 Hint(period)
-                Text(t.ratio(p),style=fonts.headlineSmall)
+                Text(t.ratio(p),Modifier.spoken(t.ratio(p)),style=fonts.headlineSmall)
                 if(g.period!="custom") {
                     val noun=if(p.streak==1) g.period else g.period+"s"
                     Hint("Current streak ${p.streak} $noun · Best ${p.best}")
@@ -154,20 +156,20 @@ import kotlin.math.roundToInt
     TrackBox {
         TrackLine(stringResource(R.string.track_excuses),modifier=Modifier.clickable {model.sheet("trackExcuse/${t.id}")}) {
             Hint(if(excuses.isEmpty()) "None" else "${excuses.size} saved")
-            Icon(Icons.Rounded.ChevronRight,null,tint=palette.secondary)
+            Icon(Icons.Rounded.ChevronRight,null,Modifier.iconSize(),tint=palette.secondary)
         }
         HorizontalDivider(color=palette.outlineVariant)
         TrackLine(stringResource(R.string.track_notifications),reasons.takeIf { it.isNotEmpty() }?.joinToString(" · "),
             Modifier.clickable { model.sheet("trackEdit/${t.id}") }) {
             Hint(if(t.alerts.isEmpty()) "Off" else t.repeatRule?.times.orEmpty().joinToString { model.clock(it) },
                 Modifier.widthIn(max=158.dp))
-            Icon(Icons.Rounded.ChevronRight,null,tint=palette.secondary)
+            Icon(Icons.Rounded.ChevronRight,null,Modifier.iconSize(),tint=palette.secondary)
         }
         if(t.starterKind in setOf("fitness","sleep","water","period")) {
             HorizontalDivider(color=palette.outlineVariant)
             TrackLine("Health Connect",modifier=Modifier.clickable {model.sheet("trackEdit/${t.id}")}) {
                 Hint(if(t.healthRead || t.healthWrite) "On" else "Off")
-                Icon(Icons.Rounded.ChevronRight,null,tint=palette.secondary)
+                Icon(Icons.Rounded.ChevronRight,null,Modifier.iconSize(),tint=palette.secondary)
             }
             HealthImportStatus(t)
         }
@@ -182,7 +184,7 @@ import kotlin.math.roundToInt
     val linked=if(e.source=="task") model.state.tasks.find { it.id==e.sourceId?.substringBefore("@") }?.title else null
     TrackBox(Modifier.clip(panelShape).clickable(enabled=t.active) {model.sheet("trackEntry/${t.id}/${e.id}")}) {
         Row(Modifier.padding(14.dp),horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-            Icon(t.glyph,null,Modifier.size(19.dp),tint=trackerColor(t.color))
+            Icon(t.glyph,null,Modifier.iconSize(19.dp),tint=trackerColor(t.color))
             Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)) {
                 Text(summary,style=fonts.titleMedium)
                 Hint("$date · ${model.clock(local.toLocalTime().toString())}")
@@ -190,7 +192,7 @@ import kotlin.math.roundToInt
                 if(e.source=="health") Hint("Health Connect")
                 if(e.history.isNotEmpty()) Hint("Edited · View history")
             }
-            if(t.active) Icon(Icons.Rounded.ChevronRight,null,Modifier.size(19.dp),tint=palette.secondary)
+            if(t.active) Icon(Icons.Rounded.ChevronRight,null,Modifier.iconSize(19.dp),tint=palette.secondary)
         }
     }
 }

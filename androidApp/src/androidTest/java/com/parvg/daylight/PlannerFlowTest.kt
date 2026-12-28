@@ -31,7 +31,7 @@ class PlannerFlowTest {
         }
         ui.onNodeWithTag("tab-lists").performClick()
         route("lists")
-        ui.onNodeWithContentDescription("Search").performClick()
+        ui.onNodeWithText("Search tasks and notes").performClick()
         route("search")
         ui.runOnUiThread { ui.activity.onBackPressedDispatcher.onBackPressed() }
         route("lists")

@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.sp
 import com.parvg.daylight.HoldDraft
 import com.parvg.daylight.Planner
 import com.parvg.daylight.R
+import com.parvg.daylight.iconSize
 import daylight.core.*
 import java.time.*
 import java.time.format.DateTimeFormatter
@@ -117,7 +118,7 @@ private fun TrackField.stored(v:TrackValue,original:TrackValue?):TrackValue {
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)) {
         if(taskId!=null) Hint(stringResource(R.string.track_link_explanation))
         else FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.Center) {
-            TrackDate(local.toLocalDate()) { day ->
+            TrackDate(model,local.toLocalDate()) { day ->
                 stamp=day.atTime(local.toLocalTime()).atZone(current.zone).toInstant().toEpochMilli()
             }
             TrackTime(model,local.toLocalTime().truncatedTo(ChronoUnit.MINUTES).toString()) { time ->
@@ -176,7 +177,7 @@ private fun TrackField.stored(v:TrackValue,original:TrackValue?):TrackValue {
         if(entry!=null) {
             if(entry.history.isNotEmpty()) TrackBox {
                 TrackLine(stringResource(R.string.track_history),modifier=Modifier.clickable {showHistory=!showHistory}) {
-                    Icon(if(showHistory) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,null)
+                    Icon(if(showHistory) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,null,Modifier.iconSize())
                 }
                 if(showHistory) entry.history.asReversed().forEach { version ->
                     HorizontalDivider(color=palette.outlineVariant)

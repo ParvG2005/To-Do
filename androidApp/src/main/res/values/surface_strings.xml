@@ -24,7 +24,7 @@
     <string name="surface_health">Health Connect</string>
     <string name="surface_health_title">Daylight and Health Connect</string>
     <string name="surface_health_body">Daylight reads and writes only the data you turn on for a tracker, and keeps it on this phone.</string>
-    <string name="surface_types">WHAT EACH TRACKER USES</string>
+    <string name="surface_types">What each tracker uses</string>
     <string name="surface_dir_read">Reads from Health Connect</string>
     <string name="surface_dir_write">Writes to Health Connect</string>
     <string name="surface_dir_both">Reads and writes</string>
@@ -32,7 +32,7 @@
     <string name="surface_fitness">Fitness · workout type and duration</string>
     <string name="surface_water">Water · hydration amounts</string>
     <string name="surface_period">Period · menstrual flow</string>
-    <string name="surface_disconnect">TURN ACCESS OFF</string>
+    <string name="surface_disconnect">Turn access off</string>
     <string name="surface_disconnect_body">Open the tracker’s health setting, or manage Daylight in Health Connect. Turning access off keeps entries you already imported.</string>
     <string name="surface_open_health">Open Health Connect</string>
     <string name="surface_unavailable">Health Connect is unavailable on this device.</string>

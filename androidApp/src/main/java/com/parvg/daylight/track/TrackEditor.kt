@@ -24,6 +24,7 @@ import com.parvg.daylight.Ask
 import com.parvg.daylight.HoldDraft
 import com.parvg.daylight.Planner
 import com.parvg.daylight.R
+import com.parvg.daylight.iconSize
 import com.parvg.daylight.expander
 import daylight.core.*
 import java.time.*
@@ -85,8 +86,8 @@ import java.util.UUID
 private val types = linkedMapOf("number" to "Number + unit","duration" to "Duration","time" to "Time of day",
     "yesNo" to "Yes / No","scale" to "1–5 scale","single" to "Single choice","multi" to "Multiple choice",
     "text" to "Short text","count" to "Count","derived" to "Calculated")
-private val starterDetails = listOf("Minutes","Workouts","Private","Meals","Glasses","Hours","1–5","Doses","Weight",
-    "Pages","Minutes","Amount","Your fields")
+/** What a template records, from the tracker itself. The same rule as on iPhone. */
+private val Tracker.caption get() = if(isPrivate) "Private" else fields.firstOrNull()?.let { it.unit.ifEmpty { it.name } } ?: "Your fields"
 
 private fun starterCopy(model:Planner,original:Tracker):Tracker {
     val currency = runCatching { Currency.getInstance(Locale.getDefault()).currencyCode }.getOrNull() ?: "USD"
@@ -112,12 +113,12 @@ private fun starterCopy(model:Planner,original:Tracker):Tracker {
     .background(if(chosen) palette.primaryContainer else palette.surface)
     .border(1.dp,if(chosen) palette.primary else palette.outlineVariant,panelShape)
     .clickable(onClick=choose).semantics { this.selected=chosen }
-@Composable private fun StarterTile(t:Tracker,detail:String,chosen:Boolean,modifier:Modifier,choose:()->Unit) {
+@Composable private fun StarterTile(t:Tracker,chosen:Boolean,modifier:Modifier,choose:()->Unit) {
     Column(modifier.fillMaxHeight().heightIn(min=99.dp).choice(chosen,choose).padding(horizontal=4.dp,vertical=10.dp),
         verticalArrangement=Arrangement.spacedBy(4.dp,Alignment.CenterVertically),horizontalAlignment=Alignment.CenterHorizontally) {
-        Icon(t.glyph,null,tint=if(chosen) palette.primary else palette.secondary)
+        Icon(t.glyph,null,Modifier.iconSize(),tint=if(chosen) palette.primary else palette.secondary)
         Text(t.name,textAlign=TextAlign.Center,style=fonts.labelLarge)
-        Hint(detail)
+        Hint(t.caption)
     }
 }
 /** A group of templates: its name and a few of the trackers inside, and the tiles when it is open. */
@@ -127,12 +128,12 @@ private fun starterCopy(model:Planner,original:Tracker):Tracker {
     TrackBox {
         Row(Modifier.fillMaxWidth().expander(open,toggle).heightIn(min=56.dp).padding(horizontal=14.dp,vertical=8.dp),
             horizontalArrangement=Arrangement.spacedBy(12.dp),verticalAlignment=Alignment.CenterVertically) {
-            Icon(glyphs[group.icon] ?: Icons.Rounded.Star,null,tint=if(holdsChoice) palette.primary else palette.secondary)
+            Icon(glyphs[group.icon] ?: Icons.Rounded.Star,null,Modifier.iconSize(),tint=if(holdsChoice) palette.primary else palette.secondary)
             Column(Modifier.weight(1f)) {
                 Text(group.name,style=fonts.titleMedium)
                 Hint(starters.take(3).joinToString { it.name }+if(starters.size>3) "…" else "")
             }
-            Icon(if(open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,null,tint=palette.secondary)
+            Icon(if(open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,null,Modifier.iconSize(),tint=palette.secondary)
         }
         if(open) {
             val columns = if(LocalDensity.current.fontScale > 1.35f) 2 else 3
@@ -168,15 +169,15 @@ private fun starterCopy(model:Planner,original:Tracker):Tracker {
             val starters = group.kinds.mapNotNull { kind -> data.starters.firstOrNull { it.starterKind==kind } }
             StarterGroupBox(group,starters,open==group.name,starter in starters,{ open=if(open==group.name) "" else group.name }) { t,modifier ->
                 val index=data.starters.indexOf(t)
-                StarterTile(t,starterDetails.getOrNull(index) ?: "",selected==index,modifier) { selected=index }
+                StarterTile(t,selected==index,modifier) { selected=index }
             }
         }
         data.starters.indexOfFirst { it.starterKind==null }.takeIf { it>=0 }?.let { own ->
             val chosen=selected==own
             Row(Modifier.fillMaxWidth().choice(chosen) { selected=own }.heightIn(min=56.dp).padding(horizontal=14.dp,vertical=8.dp),
                 horizontalArrangement=Arrangement.spacedBy(12.dp),verticalAlignment=Alignment.CenterVertically) {
-                Icon(data.starters[own].glyph,null,tint=if(chosen) palette.primary else palette.secondary)
-                Column { Text("Build your own",style=fonts.titleMedium); Hint(starterDetails.getOrNull(own) ?: "") }
+                Icon(data.starters[own].glyph,null,Modifier.iconSize(),tint=if(chosen) palette.primary else palette.secondary)
+                Column { Text("Build your own",style=fonts.titleMedium); Hint(data.starters[own].caption) }
             }
         }
         TrackSection("Fields")
@@ -266,7 +267,7 @@ private fun starterCopy(model:Planner,original:Tracker):Tracker {
                         val fields=t.fields.toMutableList()
                         fields.add(i-1,fields.removeAt(i))
                         t=t.copy(fields=fields)
-                    }) { Icon(Icons.Rounded.KeyboardArrowUp,"Move ${f.name} up") }
+                    }) { Icon(Icons.Rounded.KeyboardArrowUp,"Move ${f.name} up",Modifier.iconSize()) }
                     Switch(!f.hidden,{ t=t.replacing(f.copy(hidden=!it)) })
                 }
             }
@@ -304,7 +305,7 @@ private fun starterCopy(model:Planner,original:Tracker):Tracker {
         HealthLinkControls(t) { t=it }
         if(!create) {
             TrackBox {
-                TrackLine("Archive tracker","Keep entries and stop reminders",Modifier.clickable { store(archive=true) }) { Icon(Icons.Rounded.Archive,null) }
+                TrackLine("Archive tracker","Keep entries and stop reminders",Modifier.clickable { store(archive=true) }) { Icon(Icons.Rounded.Archive,null,Modifier.iconSize()) }
             }
             TextButton({deleting=true}) { Text("Delete tracker",color=palette.error) }
         }
@@ -366,8 +367,8 @@ internal fun Tracker.replacing(field:TrackField):Tracker =
                         } }
                     }
                     if(goal.rangeId==null) {
-                        TrackDate(goal.start?.let {LocalDate.parse(it)} ?: today,"Start") { change(goal.copy(start=it.toString())) }
-                        TrackDate(goal.end?.let {LocalDate.parse(it)} ?: today,"End") { change(goal.copy(end=it.toString())) }
+                        TrackDate(model,goal.start?.let {LocalDate.parse(it)} ?: today,"Start") { change(goal.copy(start=it.toString())) }
+                        TrackDate(model,goal.end?.let {LocalDate.parse(it)} ?: today,"End") { change(goal.copy(end=it.toString())) }
                     }
                 }
                 Hint(stringResource(R.string.track_select_goal))
@@ -392,7 +393,7 @@ internal fun Tracker.replacing(field:TrackField):Tracker =
         t.alerts.forEach { a ->
             val minutes=a.offsetMin
             TrackLine(if(minutes==0) "At the scheduled time" else "${kotlin.math.abs(minutes)} min " + if(minutes<0) "before" else "after") {
-                IconButton({change(t.copy(alerts=t.alerts-a))}) { Icon(Icons.Rounded.RemoveCircleOutline,"Remove alert") }
+                IconButton({change(t.copy(alerts=t.alerts-a))}) { Icon(Icons.Rounded.RemoveCircleOutline,"Remove alert",Modifier.iconSize()) }
             }
         }
         TextButton({adding=true}) { Icon(Icons.Rounded.Add,null);Text("Add reminder") }

@@ -116,7 +116,7 @@ fun DetailScreen(model: Planner, id: String) {
                         task.blockedBy.isNotEmpty() -> Icons.Rounded.Link
                         task.completed > 0 -> Icons.Rounded.RemoveCircleOutline
                         else -> Icons.Rounded.RadioButtonUnchecked
-                    }, if (completed) "Reopen task" else "Complete task", Modifier.size(30.dp),
+                    }, if (completed) "Reopen task" else "Complete task", Modifier.iconSize(30.dp),
                         tint = if (completed) colors.tertiary else colors.primary)
                 }
                 BasicTextField(title, { title = it }, Modifier.weight(1f).heightIn(min = 48.dp)
@@ -335,7 +335,7 @@ private fun Dependencies(model: Planner, task: Task, onAdd: (String) -> Unit) {
                 val linked = model.item(other)
                 Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(if (linked == null) Icons.Rounded.Lock else if (linked.done) Icons.Rounded.CheckCircle else Icons.Rounded.Link,
-                        null, Modifier.size(18.dp), tint = colors.secondary)
+                        null, Modifier.iconSize(18.dp), tint = colors.secondary)
                     Text(linked?.title ?: "Private task", Modifier.weight(1f).clickable {
                         if (linked == null) model.unlock { model.open("task/$other") } else model.open("task/$other")
                     }.heightIn(min = 48.dp).padding(12.dp), style = type.bodyMedium)

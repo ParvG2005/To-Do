@@ -68,16 +68,22 @@ private val sections=mapOf("settings" to "Settings","memory" to "Memory","capaci
 
 @Composable private fun SettingsLink(model:Planner,route:String,title:String,note:String?=null) {
     TrackLine(title,note,Modifier.clickable {model.open(route)}) {
-        Icon(Icons.Rounded.ChevronRight,null,tint=colors.secondary)
+        Icon(Icons.Rounded.ChevronRight,null,Modifier.iconSize(),tint=colors.secondary)
     }
 }
 
 @Composable private fun <T> ChooseSetting(title:String,current:T,choices:List<Pair<T,String>>,change:(T)->Unit) {
     var menu by remember { mutableStateOf(false) }
     Box {
-        TrackLine(title,modifier=Modifier.clickable {menu=true}) {
-            Text(choices.firstOrNull {it.first==current}?.second.orEmpty(),color=colors.primary,modifier=Modifier.widthIn(max=146.dp))
-            Icon(Icons.Rounded.UnfoldMore,null,tint=colors.secondary)
+        Row(Modifier.fillMaxWidth().clickable {menu=true}.heightIn(min=52.dp).padding(horizontal=14.dp,vertical=6.dp),
+            verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+            // With large text, or a long name, the value goes under the title instead of breaking inside a word.
+            FlowRow(Modifier.weight(1f),horizontalArrangement=Arrangement.SpaceBetween,itemVerticalAlignment=Alignment.CenterVertically,
+                maxItemsInEachRow=if(LocalDensity.current.fontScale>1.3f)1 else 2) {
+                Text(title,Modifier.padding(end=10.dp),style=type.titleMedium)
+                Text(choices.firstOrNull {it.first==current}?.second.orEmpty(),color=colors.primary)
+            }
+            Icon(Icons.Rounded.UnfoldMore,null,Modifier.iconSize(),tint=colors.secondary)
         }
         DropdownMenu(menu,{menu=false}) {
             choices.forEach { (value,label) -> DropdownMenuItem({Text(label)},{menu=false;change(value)},
@@ -95,7 +101,7 @@ private fun Planner.version():String {
 @Composable private fun PreferencesHome(model:Planner) {
     val prefs=model.state.settings
     val alerts by DaylightAlerts.state.collectAsState()
-    TrackSection("Assistant")
+    TrackSection("General")
     TrackBox {
         SettingsLink(model, "pro", "Daylight Pro", if (model.pro.active) "Subscribed" else "Plan by asking")
         if (model.pro.assistantEnabled) {
@@ -104,24 +110,18 @@ private fun Planner.version():String {
                 Switch(!model.pro.hideOrb, { model.pro.setHidden(!it) }, Modifier.semantics { contentDescription = "Show Assistant orb" })
             }
         }
-    }
-    TrackSection("Notifications")
-    TrackBox {
+        HorizontalDivider(color=colors.outlineVariant)
         SettingsLink(model,"notifications","Notifications",when {
             !model.app.getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled() -> "Notifications are off"
             !model.app.getSystemService(android.app.AlarmManager::class.java).canScheduleExactAlarms() -> "Alerts may be a few minutes late"
             alerts.coverage!=null -> "Scheduled through ${runCatching{LocalDate.parse(alerts.coverage).format(DateTimeFormatter.ofPattern("EEE d MMM"))}.getOrDefault(alerts.coverage)}"
             else -> "Default alerts and delivery"
         })
-    }
-    TrackSection("Appearance")
-    TrackBox {
+        HorizontalDivider(color=colors.outlineVariant)
         ChooseSetting("Appearance",prefs.appearance,listOf("system" to "System","light" to "Light","dark" to "Dark")) {
             model.send(Settings(appearance=it))
         }
-    }
-    TrackSection("Calendar")
-    TrackBox {
+        HorizontalDivider(color=colors.outlineVariant)
         ChooseSetting("First day of week",prefs.firstWeekday,listOf(0 to "System")+weekdays.mapIndexed {i,s -> i+1 to s}) {
             model.send(Settings(firstWeekday=it))
         }
@@ -130,30 +130,26 @@ private fun Planner.version():String {
             model.send(Settings(timeFormat=it))
         }
     }
-    TrackSection("Planning")
+    TrackSection("Planning and privacy")
     TrackBox {
         SettingsLink(model,"capacity","Daily capacity")
         HorizontalDivider(color=colors.outlineVariant)
         SettingsLink(model,"memory","Memory",if(prefs.pauseLearning) "Learning paused" else null)
-    }
-    TrackSection("Privacy")
-    TrackBox {
+        HorizontalDivider(color=colors.outlineVariant)
         ChooseSetting("Private lock delay",prefs.lockDelay,listOf(0 to "Immediately",60 to "1 minute",300 to "5 minutes")) {
             model.send(Settings(lockDelay=it))
         }
         if(!model.secure) Hint("Set a screen lock to use Private.",Modifier.padding(14.dp))
         if(model.state.unlocked) TextButton({model.lock()}) { Text("Lock now") }
     }
-    TrackSection("Health")
-    TrackBox {SettingsLink(model,"health","Health Connect")}
-    TrackSection("Data")
+    TrackSection("Data and about")
     TrackBox {
+        SettingsLink(model,"health","Health Connect")
+        HorizontalDivider(color=colors.outlineVariant)
         SettingsLink(model,"backup","Export and restore")
         HorizontalDivider(color=colors.outlineVariant)
         SettingsLink(model,"trash","Recently Deleted","Kept for 30 days")
-    }
-    TrackSection("About")
-    TrackBox {
+        HorizontalDivider(color=colors.outlineVariant)
         TrackLine("Works offline · No account")
         HorizontalDivider(color=colors.outlineVariant)
         TrackLine("Version") {Hint(remember { model.version() })}
@@ -198,7 +194,7 @@ private fun Planner.version():String {
                 TrackLine(list.name,if(locked) "Private" else "Read only",Modifier.clickable {
                     if(locked) model.unlock { model.open("list/${list.id}") } else model.open("list/${list.id}")
                 }) {
-                    if(locked) IconButton({model.unlock()}) { Icon(Icons.Rounded.Lock,"Unlock") }
+                    if(locked) IconButton({model.unlock()}) { Icon(Icons.Rounded.Lock,"Unlock",Modifier.iconSize()) }
                     else TextButton({model.send(EditList(list.id,archived=false),"List unarchived")}) {Text("Unarchive")}
                 }
             }
@@ -453,10 +449,10 @@ private fun Planner.recentlyDeleted():List<DeletedItem> {
             TrackLine(if(item.locked) "Private" else item.title,"${item.kind} · $days "+if(days==1L) "day left" else "days left",
                 if(choosing) Modifier.clickable {select()} else Modifier) {
                 if(choosing) Checkbox(item.id in selection,{select()})
-                else if(item.locked) IconButton({model.unlock()}) { Icon(Icons.Rounded.Lock,"Unlock") }
+                else if(item.locked) IconButton({model.unlock()}) { Icon(Icons.Rounded.Lock,"Unlock",Modifier.iconSize()) }
                 else {
                     TextButton({restore(listOf(item))}) {Text("Restore")}
-                    IconButton({purge(listOf(item))}) {Icon(Icons.Rounded.DeleteForever,"Delete now",tint=colors.error)}
+                    IconButton({purge(listOf(item))}) {Icon(Icons.Rounded.DeleteForever,"Delete now",Modifier.iconSize(),tint=colors.error)}
                 }
             }
         }
@@ -538,7 +534,7 @@ private fun Planner.recentlyDeleted():List<DeletedItem> {
     AlertDialog(onDismissRequest=close,title={Text("Use ${item.name}")},
         text={Column(Modifier.verticalScroll(rememberScrollState())) {
             Hint("Dates and alerts move with the anchor date.")
-            TrackDate(anchor,"Anchor") {anchor=it}
+            TrackDate(model,anchor,"Anchor") {anchor=it}
             ChooseSetting("List",listId,listOf("" to "Inbox")+model.lists.map {it.id to it.name}) {listId=it}
         }},confirmButton={
             TextButton({
@@ -583,7 +579,7 @@ private fun Planner.recentlyDeleted():List<DeletedItem> {
                     TrackLine(p.name,info.ifEmpty {null},Modifier.clickable { editor=p.id }) {
                         if(p.muted) TextButton({model.send(EditMemory(p.id,muted=false))}) {Text("Unmute")}
                         IconButton({model.send(EditMemory(p.id,pinned=!p.pinned))}) {
-                            Icon(Icons.Rounded.PushPin,(if(p.pinned) "Unpin " else "Pin ")+p.name,
+                            Icon(Icons.Rounded.PushPin,(if(p.pinned) "Unpin " else "Pin ")+p.name,Modifier.iconSize(),
                                 tint=if(p.pinned) colors.primary else colors.secondary)
                         }
                     }
@@ -661,7 +657,7 @@ private fun Planner.recentlyDeleted():List<DeletedItem> {
                 alert.offsetMin==0 -> "At time"
                 else -> "${-alert.offsetMin} min before"
             }
-            TrackLine(label) {IconButton({p=p.copy(alerts=p.alerts-alert)}) {Icon(Icons.Rounded.RemoveCircle,"Remove $label")}}
+            TrackLine(label) {IconButton({p=p.copy(alerts=p.alerts-alert)}) {Icon(Icons.Rounded.RemoveCircle,"Remove $label",Modifier.iconSize())}}
         }
         Box {
             TextButton({menu=true}) {Text("Add alert")}

@@ -26,30 +26,16 @@ import androidx.compose.runtime.saveable.Saver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import daylight.store.openStore
-import android.app.DatePickerDialog
-import android.app.TimePickerDialog
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
-import android.content.Context
 
-internal fun pickDate(context:Context,date:String,onChange:(String)->Unit) {
-    val d=LocalDate.parse(date)
-    DatePickerDialog(context,{_,y,m,day->onChange(LocalDate.of(y,m+1,day).toString())},d.year,d.monthValue-1,d.dayOfMonth).show()
-}
-private fun Planner?.clock24(context:Context)=when(this?.state?.settings?.timeFormat){"24"->true;"12"->false;else->android.text.format.DateFormat.is24HourFormat(context)}
-internal fun pickTime(context:Context,model:Planner?,time:String,onChange:(String)->Unit) {
-    val t=LocalTime.parse(time)
-    TimePickerDialog(context,{_,h,m->onChange(LocalTime.of(h,m).toString())},t.hour,t.minute,model.clock24(context)).show()
-}
-@Composable internal fun PickDate(label:String,date:String,onChange:(String)->Unit) {
-    val c=LocalContext.current
-    Line(label,LocalDate.parse(date).format(DateTimeFormatter.ofPattern("EEE d MMM yyyy")),Icons.Rounded.CalendarToday){pickDate(c,date,onChange)}
+@Composable internal fun PickDate(label:String,date:String,model:Planner?=null,onChange:(String)->Unit) {
+    Line(label,LocalDate.parse(date).format(DateTimeFormatter.ofPattern("EEE d MMM yyyy")),Icons.Rounded.CalendarToday,onClick=datePicker(model,date,onChange))
 }
 @Composable internal fun PickTime(label:String,time:String,model:Planner?=null,onChange:(String)->Unit) {
-    val c=LocalContext.current
     val t=LocalTime.parse(time)
-    Line(label,model?.time(time)?:t.format(DateTimeFormatter.ofPattern(if(model.clock24(c))"HH:mm" else if(t.minute==0)"h a" else "h:mm a")),
-        Icons.Rounded.Schedule){pickTime(c,model,time,onChange)}
+    Line(label,model?.time(time)?:t.format(DateTimeFormatter.ofPattern(if(model.clock24(LocalContext.current))"HH:mm" else if(t.minute==0)"h a" else "h:mm a")),
+        Icons.Rounded.Schedule,onClick=timePicker(model,time,onChange))
 }
 @Composable internal fun NumberField(label:String,text:String,change:(String)->Unit){
     OutlinedTextField(text,{if(it.length<=6 && it.all(Char::isDigit))change(it)},label={Text(label)},
@@ -116,7 +102,7 @@ internal fun postponeDefault(start:Deadline,today:LocalDate):Deadline {
                     }
                 }
             }
-            PickDate("Starts",rule.startDate){rule=rule.copy(startDate=it)}
+            PickDate("Starts",rule.startDate,model){rule=rule.copy(startDate=it)}
             NumberField("Every ("+rule.frequency+")",interval){interval=it}
             if(rule.frequency=="weekly" || rule.frequency=="monthly"){
                 Strip {
@@ -154,7 +140,7 @@ internal fun postponeDefault(start:Deadline,today:LocalDate):Deadline {
                 Chip("Until",rule.until!=null){count="";rule=rule.copy(count=null,until=rule.until?:maxOf(rule.startDate,today.toString()))}
                 Chip("After",count.isNotEmpty()){count="10";rule=rule.copy(until=null,count=10)}
             }
-            rule.until?.let{end->PickDate("Ends",end){rule=rule.copy(until=it)}}
+            rule.until?.let{end->PickDate("Ends",end,model){rule=rule.copy(until=it)}}
             if(rule.count!=null)NumberField("Occurrences",count){count=it}
             if(initial!=null){
                 val pause=rule.pauses.lastOrNull { it.end==null || it.end.orEmpty()>=today.toString() }
@@ -164,7 +150,7 @@ internal fun postponeDefault(start:Deadline,today:LocalDate):Deadline {
                             if(p!=pause)p else if(p.start<today.toString())p.copy(end=today.minusDays(1).toString()) else null
                         })
                 }
-                if(pause!=null)PickDate("Resume on",LocalDate.parse(pause.end?:today.toString()).plusDays(1).toString()){resume->
+                if(pause!=null)PickDate("Resume on",LocalDate.parse(pause.end?:today.toString()).plusDays(1).toString(),model){resume->
                     val end=LocalDate.parse(resume).minusDays(1).toString()
                     if(end>=pause.start)rule=rule.copy(pauses=rule.pauses.map{if(it==pause)it.copy(end=end)else it})
                     else problem="Choose a date after the pause begins."
@@ -232,12 +218,12 @@ internal fun postponeDefault(start:Deadline,today:LocalDate):Deadline {
                 }
             }
             Panel {
-                PickDate("Date",value.date){value=Deadline(it,value.time,value.zone)}
+                PickDate("Date",value.date,model){value=Deadline(it,value.time,value.zone)}
                 Option("Set time",value.time!=null){value=Deadline(value.date,if(it)"09:00" else null,if(it)zone else null)}
                 value.time?.let{time->PickTime("Time",time,model){value=Deadline(value.date,it,zone)}}
             }
             // Separate work time moves on its own. A repeat with only a deadline moves that deadline.
-            instance?.deadline?.let{Text(if(instance.blocks.isEmpty())"The deadline moves with it." else "The deadline stays ${model.due(it)}.",
+            instance?.deadline?.let{Text(if(instance.blocks.isEmpty())"The deadline moves with it." else "The deadline stays ${model.due(it,true)}.",
                 style=type.bodySmall,color=colors.secondary)}
         }
     }

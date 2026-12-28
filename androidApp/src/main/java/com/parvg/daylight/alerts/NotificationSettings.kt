@@ -20,10 +20,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.parvg.daylight.TimeDialog
 import com.parvg.daylight.Header
 import com.parvg.daylight.Panel
 import com.parvg.daylight.Section
 import com.parvg.daylight.colors
+import com.parvg.daylight.iconSize
 import com.parvg.daylight.surfaces.SurfaceServices
 import com.parvg.daylight.type
 import daylight.core.*
@@ -192,7 +194,7 @@ private fun StatusCard(exact: Boolean, label: String, action: String, onClick: (
     Panel {
         Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Icon(if (exact) Icons.Rounded.Schedule else Icons.Rounded.NotificationsOff, null,
-                Modifier.background(colors.surfaceVariant, CircleShape).padding(8.dp).size(20.dp), tint = colors.secondary)
+                Modifier.background(colors.surfaceVariant, CircleShape).padding(8.dp).iconSize(20.dp), tint = colors.secondary)
             Column(Modifier.weight(1f)) {
                 Text(label, style = type.bodyLarge)
                 TextButton(onClick, contentPadding = PaddingValues(0.dp)) { Text(action, style = type.labelLarge) }
@@ -233,20 +235,7 @@ private fun TimeRow(label: String, value: String?, use24: Boolean, display: Stri
     var open by rememberSaveable { mutableStateOf(false) }
     SettingRow("$label · $display") { open = true }
     if (open) {
-        val time = LocalTime.parse(value ?: "09:00")
-        val state = rememberTimePickerState(time.hour, time.minute, use24)
-        AlertDialog(onDismissRequest = { open = false }, title = { Text(label) },
-            text = { Column(Modifier.verticalScroll(rememberScrollState())) { TimeInput(state) } },
-            confirmButton = {
-                TextButton(onClick = { open = false; update(LocalTime.of(state.hour, state.minute).toString()) }) {
-                    Text("Save")
-                }
-            },
-            dismissButton = {
-                Row {
-                    if (allowOff) TextButton(onClick = { open = false; update(null) }) { Text("Off") }
-                    TextButton(onClick = { open = false }) { Text("Cancel") }
-                }
-            })
+        TimeDialog(LocalTime.parse(value ?: "09:00"), use24, { open = false }, label, "Save",
+            if (allowOff) ({ update(null) }) else null) { update(it.toString()) }
     }
 }

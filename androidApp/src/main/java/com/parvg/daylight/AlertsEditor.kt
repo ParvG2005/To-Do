@@ -70,7 +70,7 @@ private fun Planner.alertLabel(alert:Alert,owner:Task):String {
                 .heightIn(min=52.dp).padding(horizontal=14.dp,vertical=10.dp),
                 verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
                 Icon(if(issue==null) Icons.Rounded.Notifications else Icons.Rounded.NotificationsOff,null,
-                    tint=if(issue==null) colors.secondary else plum)
+                    Modifier.iconSize(),tint=if(issue==null) colors.secondary else plum)
                 Column(Modifier.weight(1f)) {
                     Text(model.alertLabel(alert,owner),style=type.bodyLarge)
                     if(issue!=null) Text(issue,style=type.bodySmall,color=plum)
@@ -158,7 +158,7 @@ private fun Planner.alertLabel(alert:Alert,owner:Task):String {
                 options.forEach {(key,name) -> Chip(name,anchor==key) {anchor=key}}
             }
             if(anchor=="none") {
-                PickDate("Date",date) {date=it}
+                PickDate("Date",date,model) {date=it}
                 PickTime("Time",time,model) {time=it}
                 ZoneChoice(zone) {zone=it}
                 if(!valid) Text("Choose a future date and time.",color=colors.error)
