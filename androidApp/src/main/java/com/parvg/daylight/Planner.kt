@@ -212,7 +212,9 @@ class Planner @JvmOverloads constructor(val app:Application, val store:daylight.
         return when(route.substringBefore('/')) {
             // These list only what the locked snapshot returns, and drop typed or picked text themselves (OnRelock).
             "today","inbox","lists","plan","track","search","settings","capacity","notifications","health","pro",
-            "backup","trash","archive","templates","tags","memory","profile","editProfile","goals","goal" -> false
+            "backup","trash","archive","templates","tags","memory","profile","editProfile","goals","goal","progress" -> false
+            // Its filter may name a tag or a list that is Private.
+            "progressTasks" -> asked(id).let{(_,ask)->ask.tag!=null || ask.listId!=null && folder(ask.listId)?.isPrivate!=false}
             "list" -> folder(id)?.isPrivate!=false
             "task" -> taskIsPrivate(id)
             "tracker" -> trackerIsPrivate(id)

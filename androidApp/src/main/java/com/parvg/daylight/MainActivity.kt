@@ -315,6 +315,8 @@ private val tabs=listOf("today","inbox","lists","plan","track")
         "editProfile" -> EditProfileScreen(model)
         "goals" -> GoalsScreen(model)
         "goal" -> GoalScreen(model,id)
+        "progress" -> ProgressScreen(model,id)
+        "progressTasks" -> ProgressTasksScreen(model,id)
         "editGoal" -> GoalEditorScreen(model,id)
         else -> SettingsScreen(model,route)
     }

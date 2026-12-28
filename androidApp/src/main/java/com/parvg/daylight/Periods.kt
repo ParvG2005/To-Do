@@ -27,6 +27,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import daylight.core.*
+import kotlinx.serialization.encodeToString
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.parvg.daylight.track.weekStart
@@ -73,7 +74,23 @@ internal fun monthDots(day: DayPlan, filter: Int): Int = when (filter) {
 internal fun monthRecurringOnly(day: DayPlan, filter: Int): Boolean =
     filter == 0 && monthDots(day, 0) == 0 && day.events.any { it.occurrenceId != null }
 
-private fun spanLabel(from: LocalDate, to: LocalDate): String {
+/** A plan with what was finished on each of its days, when that was read. */
+private class Shown(val plan: Plan, val finished: Map<String, List<String>> = emptyMap())
+
+/** This plan with the numbers of My progress: a day counts what was finished on it, once each and as its own time zone
+ * had it, and a day that is over keeps the work and the capacity it had. */
+internal fun Plan.recorded(progress: PeriodProgress, today: LocalDate): Plan {
+    val past = progress.days.associateBy { it.date }
+    val days = days.map { day ->
+        val was = past[day.date] ?: return@map day
+        val counted = day.copy(completed = was.finished.size)
+        if (day.date >= today.toString()) counted
+        else counted.copy(minutes = was.minutes + was.privateMinutes, capacity = was.capacity ?: 0, capacitySet = was.capacity != null, closed = was.closed)
+    }
+    return copy(days = days, completed = progress.finished.size, minutes = days.sumOf { it.minutes }, capacity = days.sumOf { it.capacity })
+}
+
+internal fun spanLabel(from: LocalDate, to: LocalDate): String {
     val year = from.year != to.year
     val first = from.print(if (year) "d MMM yyyy" else if (from.month == to.month) "d" else "d MMM")
     return "$first – ${to.print(if (year) "d MMM yyyy" else "d MMM")}"
@@ -94,7 +111,8 @@ internal fun PeriodChoice(mode: Int, modifier: Modifier = Modifier, choose: (Int
                 contentPadding = PaddingValues(horizontal = 2.dp),
                 colors = SegmentedButtonDefaults.colors(activeContainerColor = colors.surface, activeContentColor = colors.onSurface,
                     inactiveContainerColor = Color.Transparent, inactiveContentColor = colors.secondary)) {
-                Text(text, style = type.labelLarge)
+                // Large text shrinks a little before a word would break in two.
+                Text(text, style = type.labelLarge, maxLines = 1, autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(10.sp, type.labelLarge.fontSize, .5.sp))
             }
         }
     }
@@ -157,11 +175,18 @@ fun PlanScreen(model: Planner, initialMode: Int = 1, provided: Plan? = null) {
     // Remember the result only for its exact inputs. In particular an unlocked
     // projection must never flash while the replacement locked query runs.
     val projection = key(start, end, list, tag, model.state, model.today, model.now.zone) {
-        produceState<Plan?>(null) {
-            if (provided == null) value = withContext(Dispatchers.Default) { model.schedule(start, end, list, tag) }
+        produceState<Shown?>(null) {
+            if (provided == null) value = withContext(Dispatchers.Default) {
+                val plan = model.schedule(start, end, list, tag)
+                // Month counts what was finished, and a past day keeps what it held. Other days need no history.
+                if (mode != 2 && start >= model.today) Shown(plan)
+                else model.store.progressAnswer(ProgressRequest("custom", start = start.toString(), end = end.toString(), listId = list, tag = tag)).view
+                    ?.let { Shown(plan.recorded(it.current, model.today), it.current.days.associate { day -> day.date to day.finished }) } ?: Shown(plan)
+            }
         }
     }
-    val plan = provided ?: projection.value
+    val shown = provided?.let(::Shown) ?: projection.value
+    val plan = shown?.plan
     val title = when (mode) {
         0 -> selected.print("EEE d MMM")
         1 -> {
@@ -213,6 +238,12 @@ fun PlanScreen(model: Planner, initialMode: Int = 1, provided: Plan? = null) {
                         DropdownMenuItem({ Text("Go to date") }, { choose("jump") })
                     }
                     DropdownMenuItem({ Text("Filter by list or tag") }, { choose("filters") })
+                    DropdownMenuItem({ Text("My progress") }, {
+                        dialog = null
+                        val ask = if (mode == 3) ProgressRequest("custom", start = start.toString(), end = end.toString(), listId = list, tag = tag)
+                            else ProgressRequest(modes[mode].lowercase(), selected.toString(), listId = list, tag = tag)
+                        model.open("progress/" + codec.encodeToString(ask))
+                    })
                     DropdownMenuItem({ Text("New task") }, {
                         dialog = null
                         model.selectedDate = if (mode == 3) start else selected
@@ -234,7 +265,7 @@ fun PlanScreen(model: Planner, initialMode: Int = 1, provided: Plan? = null) {
         } else when (mode) {
             0 -> DayAgenda(model, selected, plan)
             1 -> CapacityDays(model, plan, false, ::day)
-            2 -> MonthGrid(model, plan, selected, first, ::day)
+            2 -> MonthGrid(model, plan, shown.finished, selected, first, ::day)
             else -> CapacityDays(model, plan, true, ::day) {
                 RangeTools(model, start, end, rolling, savedId, ::load, ::range, { dialog = it })
             }
@@ -367,7 +398,7 @@ private fun RangePicker(start: LocalDate, end: LocalDate, close: () -> Unit, sel
 }
 
 @Composable
-private fun MonthGrid(model: Planner, plan: Plan, selected: LocalDate, first: Int, open: (LocalDate) -> Unit) {
+private fun MonthGrid(model: Planner, plan: Plan, finished: Map<String, List<String>>, selected: LocalDate, first: Int, open: (LocalDate) -> Unit) {
     var filter by rememberSaveable { mutableIntStateOf(0) }
     val start = selected.withDayOfMonth(1)
     val anchor = planWeek(start, first)
@@ -414,10 +445,14 @@ private fun MonthGrid(model: Planner, plan: Plan, selected: LocalDate, first: In
                     3 -> it.done
                     else -> true
                 } }.distinctBy { it.taskId to it.occurrenceId }
-                if (events.isEmpty() && chosen.privateCount == 0) {
+                val done = if (filter == 3) finished[chosen.date] else null
+                if (done != null && done.isNotEmpty()) done.forEach { id ->
+                    HorizontalDivider(color = colors.outlineVariant)
+                    ItemRow(model, id)
+                } else if ((done != null || events.isEmpty()) && chosen.privateCount == 0) {
                     Text("No matching commitments", Modifier.padding(16.dp), color = colors.secondary, style = type.bodyMedium)
                 }
-                events.forEach { event ->
+                if (done == null) events.forEach { event ->
                     val task = model.item(event.taskId) ?: return@forEach
                     HorizontalDivider(color = colors.outlineVariant)
                     Row(Modifier.fillMaxWidth().clickable { model.nextId = event.occurrenceId; model.open("task/" + task.id) }
@@ -847,6 +882,13 @@ private fun CapacityMeter(day: DayPlan, modifier: Modifier) {
                 segment(maxOf(used, target), end, red)
             }
             used = end
+        }
+        // Work a past day had that has left the plan since, such as that of an archived list.
+        val total = day.minutes * scale
+        if (total > used + 1) {
+            val limit = if (day.capacitySet && !day.closed) target.coerceIn(used, total) else total
+            for ((from, to, tint) in listOf(Triple(used, limit, marker), Triple(limit, total, red))) if (to > from + 1)
+                drawRoundRect(tint, Offset(from + 1.dp.toPx(), y - stroke / 2), Size(to - from - 1.dp.toPx(), stroke), CornerRadius(2.dp.toPx()))
         }
         if (day.capacitySet) drawLine(marker, Offset(target, 1f), Offset(target, size.height - 1), 1.dp.toPx(),
             pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx())))

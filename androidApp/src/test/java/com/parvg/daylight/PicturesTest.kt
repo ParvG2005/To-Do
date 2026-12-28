@@ -45,9 +45,11 @@ class PicturesTest(private val shape: String, private val size: String, private 
                 }
             }
         }
-        for (page in System.getenv("DAYLIGHT_PICTURE_ROUTES").split(',')) {
-            model.route = page
-            route = page.replace("GOAL", library.goals.first())
+        // "name=route", or a route that is its own name.
+        for (page in System.getenv("DAYLIGHT_PICTURE_ROUTES").split(';')) {
+            val name = page.substringBefore('=').substringBefore('/')
+            model.route = page.substringAfter('=')
+            route = model.route.replace("GOAL", library.goals.first())
             repeat(4) { ui.waitForIdle(); Thread.sleep(250) }
             for (at in 0..2) {
                 val list = ui.onAllNodes(hasScrollAction() and SemanticsMatcher("tall") { it.size.height > 200 })
@@ -58,7 +60,7 @@ class PicturesTest(private val shape: String, private val size: String, private 
                     list.onFirst().performTouchInput { swipeUp(startY = bottom * .95f, endY = bottom * .15f, durationMillis = 1000) }
                     ui.waitForIdle()
                 }
-                ui.onRoot().captureRoboImage(File("$folder/${page.substringBefore('/')}-$shape${if (at > 0) "-$at" else ""}.png"), RoborazziOptions(taskType = RoborazziTaskType.Record))
+                ui.onRoot().captureRoboImage(File("$folder/$name-$shape${if (at > 0) "-$at" else ""}.png"), RoborazziOptions(taskType = RoborazziTaskType.Record))
             }
         }
     }

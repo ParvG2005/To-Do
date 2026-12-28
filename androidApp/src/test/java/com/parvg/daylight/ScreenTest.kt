@@ -121,8 +121,10 @@ abstract class ScreenTest(start: String) {
     protected fun press(description: String) { find(hasContentDescription(description) and hasClickAction()).performClick(); follow() }
     /** Something further down a page. */
     protected fun reach(what: SemanticsMatcher, list: String? = null): SemanticsNodeInteraction {
+        ui.waitUntil(8000L) { ui.onAllNodes(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate)).fetchSemanticsNodes().isEmpty() }
         val scroller = if (list == null) hasScrollToNodeAction() else hasTestTag(list)
         if (ui.onAllNodes(what, true).fetchSemanticsNodes().isEmpty()) { find(scroller); ui.onNode(scroller).performScrollToNode(what) }
-        return find(what, true)
+        // A row can be in a tall item that is only partly on screen.
+        return find(what, true).also { runCatching { it.performScrollTo() } }
     }
 }

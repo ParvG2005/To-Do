@@ -78,7 +78,7 @@ internal fun Planner.sentence(goal: GoalInput): String {
 }
 
 /** The period of [start] to [end] as it is called today: "this week", "last week", or its dates. */
-private fun Planner.called(period: String, start: String, end: String): String {
+internal fun Planner.called(period: String, start: String, end: String): String {
     val now = today.toString()
     val running = now in start..end
     val just = LocalDate.parse(end).plusDays(1).let { next -> when (period) {
@@ -96,7 +96,7 @@ private fun Planner.called(period: String, start: String, end: String): String {
     }
 }
 /** The same period up to the point of this one that has been reached. */
-private fun Planner.sofar(period: String, start: String, end: String, partial: Boolean) = called(period, start, end).let {
+internal fun Planner.sofar(period: String, start: String, end: String, partial: Boolean) = called(period, start, end).let {
     if (!partial) it else if (period == "month" || '–' in it || it[0].isDigit()) "the same point of $it" else "this time $it"
 }
 
@@ -332,9 +332,7 @@ internal fun LazyListScope.items(title: String, ids: List<String>, model: Planne
 /** A task, one date of a repeating task ("task@date"), or a day. */
 @Composable internal fun ItemRow(model: Planner, id: String, schedule: Boolean = false) {
     if (id.length == 10 && id[4] == '-') return PageLink(LocalDate.parse(id).label("EEEE d MMM"), icon = Icons.Rounded.CalendarToday) {
-        model.selectedDate = LocalDate.parse(id)
-        model.planMode = 0
-        model.open("plan")
+        model.open(tasksRoute("day:$id", ProgressRequest()))
     }
     val taskId = id.substringBefore('@')
     val task = model.state.tasks.find { it.id == taskId }
@@ -342,6 +340,9 @@ internal fun LazyListScope.items(title: String, ids: List<String>, model: Planne
     val date = id.substringAfter('@', "").take(10)
     val note = listOfNotNull(model.folder(task.listId)?.name, if (date.isNotEmpty()) LocalDate.parse(date).label("EEE d MMM") else null,
         task.deadline?.takeIf { date.isEmpty() }?.let { model.dueLabel(it, false) }).joinToString(" · ")
+    // The sheet starts on today. Plan, which may be the page before, gets its own date back.
+    var was by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(model.modal) { was?.takeIf { model.modal == null }?.let { model.selectedDate = LocalDate.parse(it); was = null } }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f)) {
             PageLink(task.title, note.ifEmpty { null }, if (task.done) Icons.Rounded.CheckCircle else null) {
@@ -350,6 +351,7 @@ internal fun LazyListScope.items(title: String, ids: List<String>, model: Planne
             }
         }
         if (schedule && !task.done) Action(Icons.Rounded.EditCalendar, "Plan time for ${task.title}") {
+            was = model.selectedDate.toString()
             model.selectedDate = model.today
             model.sheet("schedule/$taskId")
         }

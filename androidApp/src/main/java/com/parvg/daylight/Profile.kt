@@ -110,8 +110,9 @@ private val firstSteps = listOf(
     Step("tracker", "Start a tracker", Icons.Rounded.ShowChart) { it.sheet("trackNew") },
     Step("goal", "Set a goal", Icons.Rounded.Flag) { it.open("editGoal/$NEW_GOAL") })
 
-@Composable internal fun ProfileScreen(model: Planner, provided: List<GoalView>? = null) {
+@Composable internal fun ProfileScreen(model: Planner, provided: List<GoalView>? = null, today: PeriodProgress? = null) {
     val goals = provided ?: model.goals()
+    val day = if (provided == null) model.progress(ProgressRequest())?.view?.current else today
     val steps = remember(model.revision) {
         val open = codec.decodeFromString<List<FirstStep>>(model.store.firstSteps()).filter { !it.done && !it.dismissed }.map { it.id }
         firstSteps.filter { it.id in open }
@@ -133,6 +134,8 @@ private val firstSteps = listOf(
             }
             item {
                 Panel {
+                    PageLink("My progress", day?.let { if (it.planned.isEmpty()) "Nothing planned today" else "${it.done.size} of ${it.planned.size} done today" }) { model.open("progress") }
+                    HorizontalDivider(color = colors.outlineVariant)
                     PageLink("Goals", goals?.let(::goalsNote)) { model.open("goals") }
                     HorizontalDivider(color = colors.outlineVariant)
                     PageLink("Settings") { model.open("settings") }
