@@ -22,6 +22,7 @@ import androidx.glance.appwidget.state.getAppWidgetState
 import androidx.glance.appwidget.state.updateAppWidgetState
 import androidx.work.*
 import com.parvg.daylight.alerts.DaylightAlerts
+import com.parvg.daylight.progressAnswer
 import com.parvg.daylight.track.quickIncrement
 import daylight.core.*
 import daylight.store.openLockedStore
@@ -67,9 +68,9 @@ internal data class WidgetTask(val id: String, val occurrence: String?, val titl
     val label get() = if (due) "Due " + time.ifEmpty { "today" } else time
     fun complete() = CompleteTasks(listOf(id), true, occurrenceId = occurrence)
 }
-internal data class WidgetDay(val tasks: List<WidgetTask> = emptyList(), val done: Int = 0, val hidden: Int = 0) {
+/** [done] of [planned] is what My progress says about today, so what was never planned for today is in neither. */
+internal data class WidgetDay(val tasks: List<WidgetTask> = emptyList(), val done: Int = 0, val hidden: Int = 0, val planned: Int = 0) {
     val remaining get() = tasks.size + hidden
-    val total get() = remaining + done
 }
 internal sealed interface WidgetTracker {
     data object Missing : WidgetTracker
@@ -93,17 +94,16 @@ internal fun TrackData.widgetTracker(id: String?): WidgetTracker {
         t.goal?.target, t.quickIncrement)
 }
 
-internal fun projectDay(snapshot: Snapshot, plan: Plan, zone: ZoneId, system24: Boolean, locale: Locale): WidgetDay {
+internal fun projectDay(snapshot: Snapshot, plan: Plan, zone: ZoneId, system24: Boolean, locale: Locale, progress: PeriodProgress? = null): WidgetDay {
     val day = plan.days.firstOrNull() ?: return WidgetDay()
     val excluded = snapshot.lists.filter { it.isPrivate || it.archived || it.deletedAt != null }.mapTo(hashSetOf()) { it.id }
     val tasks = snapshot.tasks.filter { it.deletedAt == null && it.listId !in excluded }.associateBy { it.id }
     val use24 = when (snapshot.settings.timeFormat) { "12" -> false; "24" -> true; else -> system24 }
     val seen = mutableSetOf<String>()
-    var done = 0
     val items = (plan.overdue + day.events).mapNotNull { event ->
         val task = tasks[event.taskId] ?: return@mapNotNull null
         if (event.locked || !seen.add(event.occurrenceId ?: event.taskId)) return@mapNotNull null
-        if (event.done) { done++; return@mapNotNull null }
+        if (event.done) return@mapNotNull null
         val time = event.start.epochMillis?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalTime() }
             ?: event.start.time?.let(LocalTime::parse)
         val formatted = time?.let {
@@ -116,7 +116,7 @@ internal fun projectDay(snapshot: Snapshot, plan: Plan, zone: ZoneId, system24: 
             else LocalDate.parse(event.start.date).format(DateTimeFormatter.ofPattern("EEE d MMM", locale))
         WidgetTask(task.id, event.occurrenceId, task.title, label, event.blockedBy.isNotEmpty(), due)
     }
-    return WidgetDay(items, done, day.privateCount)
+    return WidgetDay(items, progress?.done?.size ?: 0, day.privateCount, progress?.planned?.size ?: 0)
 }
 
 internal fun readWidgets(context: Context, today: Boolean = false, trackerId: String? = null): WidgetData {
@@ -126,7 +126,8 @@ internal fun readWidgets(context: Context, today: Boolean = false, trackerId: St
     val date = LocalDate.now(clock).toString()
     return WidgetData(snapshot.settings.appearance,
         if (today) projectDay(snapshot, store.androidPlan(date, date, null, null),
-            clock.zone, DateFormat.is24HourFormat(context), context.resources.configuration.locales[0]) else WidgetDay(),
+            clock.zone, DateFormat.is24HourFormat(context), context.resources.configuration.locales[0],
+            store.progressAnswer(ProgressRequest("day", date)).view?.current) else WidgetDay(),
         snapshot.tracking?.widgetTracker(trackerId) ?: WidgetTracker.Missing)
 }
 

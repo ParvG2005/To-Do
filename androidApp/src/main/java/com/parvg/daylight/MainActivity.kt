@@ -213,7 +213,8 @@ private val tabs=listOf("today","inbox","lists","plan","track")
         }
     }
     Box(Modifier.fillMaxSize().background(colors.background).windowInsetsPadding(WindowInsets.safeDrawing).imePadding(),contentAlignment=Alignment.TopCenter){
-        Column(Modifier.widthIn(max=600.dp).fillMaxSize()){
+        // Under the name question nothing can be reached, but every page keeps its place.
+        Column(Modifier.widthIn(max=600.dp).fillMaxSize().then(if(model.welcoming)Modifier.clearAndSetSemantics{} else Modifier)){
             // Hidden on Private lists: the assistant never reads them, and the orb would only cover their rows.
             val privateList = current.startsWith("list/") && model.folder(current.substringAfter('/'))?.isPrivate == true
             val orb = (root || current.startsWith("list/") && !privateList) && model.modal == null && model.error == null &&
@@ -261,7 +262,8 @@ private val tabs=listOf("today","inbox","lists","plan","track")
                 }
             }
         }
-        AlertPermissionHost(anotherSheetOpen=model.modal!=null || model.confirmation!=null || model.error!=null)
+        AlertPermissionHost(anotherSheetOpen=model.modal!=null || model.confirmation!=null || model.error!=null || model.welcoming)
+        if(model.welcoming)WelcomeScreen(model)
     }
     BackHandler(enabled=model.selection.isNotEmpty()){model.selection=emptySet()}
     Dialogs(model)
@@ -309,6 +311,13 @@ private val tabs=listOf("today","inbox","lists","plan","track")
         "template" -> TemplateScreen(model,id)
         "editTemplate" -> TemplateEditorScreen(model,id)
         "lock" -> PrivateScreen(model)
+        "profile" -> ProfileScreen(model)
+        "editProfile" -> EditProfileScreen(model)
+        "goals" -> GoalsScreen(model)
+        "goal" -> GoalScreen(model,id)
+        "progress" -> ProgressScreen(model,id)
+        "progressTasks" -> ProgressTasksScreen(model,id)
+        "editGoal" -> GoalEditorScreen(model,id)
         else -> SettingsScreen(model,route)
     }
 }

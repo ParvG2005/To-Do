@@ -72,7 +72,7 @@ private val sections=mapOf("settings" to "Settings","memory" to "Memory","capaci
     }
 }
 
-@Composable private fun <T> ChooseSetting(title:String,current:T,choices:List<Pair<T,String>>,change:(T)->Unit) {
+@Composable internal fun <T> ChooseSetting(title:String,current:T,choices:List<Pair<T,String>>,change:(T)->Unit) {
     var menu by remember { mutableStateOf(false) }
     Box {
         Row(Modifier.fillMaxWidth().clickable {menu=true}.heightIn(min=52.dp).padding(horizontal=14.dp,vertical=6.dp),
@@ -280,6 +280,7 @@ internal class BackupSession:ViewModel() {
     var last by remember {mutableStateOf(preferences.getString("last",null))}
     var includePrivate by rememberSaveable {mutableStateOf(false)}
     var privateRequest by rememberSaveable {mutableStateOf(false)}
+    var includeName by rememberSaveable {mutableStateOf(false)}
     val busy=session.busy
     val status=session.status
     fun execute(operation:suspend ()->Unit) {
@@ -295,7 +296,7 @@ internal class BackupSession:ViewModel() {
         }
     }
     fun build(include:Boolean):ByteArray {
-        val result=checkedReceipt(model.store.exportBackup(include,model.version()))
+        val result=checkedReceipt(model.store.exportBackup(include,includeName && model.profile.name!=null,model.version()))
         return Base64.getDecoder().decode(result.getValue("data").jsonPrimitive.content)
     }
     fun inspect(uri:Uri) = execute {
@@ -354,6 +355,7 @@ internal class BackupSession:ViewModel() {
     TrackBox {
         TrackSwitch("Include private items",includePrivate,model.secure && !busy) {includePrivate=it}
         if(!model.secure) Hint("Set a screen lock to include Private items.",Modifier.padding(horizontal=14.dp))
+        if(model.profile.name!=null) Toggle("Include your name","Without it the file holds no name.",includeName,!busy) {includeName=it}
         Column(Modifier.padding(14.dp)) {
             TrackAction("Export all data",!busy) {export()}
             last?.let {Hint("Last export · $it",Modifier.padding(top=12.dp))}

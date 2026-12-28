@@ -58,7 +58,7 @@ private class TodayView(val plan:Plan,val focus:TodayFocus)
     val summary=plan?.let{" · ${duration(it.minutes)} planned · ${it.due} due"}.orEmpty()
     Column {
         Box(Modifier.keepClearOfOrb(model)) {
-            Header("Today",subtitle=date.format(DateTimeFormatter.ofPattern("EEE d MMM"))+summary) {
+            Header("Today",subtitle=date.format(DateTimeFormatter.ofPattern("EEE d MMM"))+summary,profile=model,greeting=model.greeting()) {
                 Action(Icons.Rounded.Settings,"Settings"){model.open("settings")}
                 Menu(options=listOf<Pair<String,()->Unit>>("Search" to {model.open("search")},"Start from template" to {model.open("templates")})+model.history())
             }
