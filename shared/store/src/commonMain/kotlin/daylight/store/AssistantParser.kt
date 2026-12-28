@@ -36,11 +36,18 @@ internal fun taskException(text: String, afterAction: Boolean = false): MatchRes
 // A marker inside a quoted title ("Run “Gym without phone”") is part of the name. "Keep" or "leave" before
 // an amount of time reserves it ("keep 90 min for “Buy gulal”", "leave half an hour for lunch").
 private val quotedTitle = Regex("""“[^”]*”|"[^"]*"|‘[^’]*’""")
-private val reservedTime = Regex("""^\s*(?:(?:an?|one|two|three|half an?|\d+(?:\.\d+)?)\s*-?\s*(?:min|mins|minutes?|hrs?|hours?|h)\b|(?:some |enough )?time\b|aside\b)""", RegexOption.IGNORE_CASE)
+private val reservedTime = Regex("""^\s*(?:(?:an?|one|two|three|half an?|ek|do|teen|aadha|dedh|dhai|\d+(?:\.\d+)?)\s*-?\s*(?:min|mins|minutes?|hrs?|hours?|h|ghanta|ghante)\b|(?:some |enough )?time\b|aside\b)""", RegexOption.IGNORE_CASE)
+// "keep a reminder before…" and "keep it under Clean car" say where something goes; "without X I can't start Y" links the two.
+private val placed = Regex("""^\s*(?:(?:an? )?(?:reminder|alert|alarm)\b|it (?:under|inside|below|in(?! mind))\b)""", RegexOption.IGNORE_CASE)
+private val needed = Regex("""\b(?:can['’]?t|cannot|can not) (?:start|begin|do)\b""", RegexOption.IGNORE_CASE)
+private val keepClear = Regex("""^\s+(?:let|book|allow)\b""", RegexOption.IGNORE_CASE) // "don't let anything else in, block 45 min for…"
 private fun marks(text: String, m: MatchResult): Boolean {
     if (quotedTitle.findAll(text).any { m.range.first in it.range }) return false
+    if (m.value.lowercase().let { it.startsWith("don") || it == "do not" } && keepClear.containsMatchIn(text.drop(m.range.last + 1))) return false
     val last = m.value.trimEnd().substringAfterLast(' ').lowercase()
-    return !(last in setOf("keep", "leave") && reservedTime.containsMatchIn(text.drop(m.range.last + 1)))
+    val rest = text.drop(m.range.last + 1)
+    if (last == "without" && needed.containsMatchIn(rest.substringBefore('.'))) return false
+    return !(last in setOf("keep", "leave") && (reservedTime.containsMatchIn(rest) || placed.containsMatchIn(rest)))
 }
 
 // "Not", "never", "without" and "don't" are also how people vent ("I'm not complaining, but…", "couldn't sleep

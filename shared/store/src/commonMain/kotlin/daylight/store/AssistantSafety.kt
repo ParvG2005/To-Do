@@ -128,7 +128,15 @@ internal fun AssistantContext.excludedTaskIds(): Set<String> = said.flatMapTo(mu
 private fun AssistantContext.excludedTaskIds(request: String): Set<String> {
     val clause = taskException(request) ?: return emptySet()
     val head = request.take(clause.range.first)
-    val suffix = request.drop(clause.range.last + 1)
+    val suffix = request.drop(clause.range.last + 1).let { all ->
+        // "…, keep the receipt; renew the metro card": a step called "keep the receipt", not a wish to leave the metro card
+        // alone. Only when the words right after the marker name no task, and nothing is being deleted.
+        val own = all.substringBefore(all.firstOrNull { it in ",;." } ?: return@let all)
+        val wide = Regex("""\b(delet\w*|remov\w*|clear|trash|hata\w*|mita\w*|all|each|every|everything|sab|saare|sabhi)\b""")
+        val pointing = Regex("""\b(it|that|this|them|those|these|one|ones|rest|others?|same)\b""")
+        val namesOne = tasks.values.any { t -> named(all, t.title) && !named(all.drop(own.length), t.title) }
+        if (own.isBlank() || namesOne || wide.containsMatchIn(words(request)) || pointing.containsMatchIn(words(own))) all else own
+    }
     // "Skip" and "leave out" can request an occurrence change. Only treat
     // them as exceptions when a separate action or bulk scope precedes them.
     val marker = words(clause.value).replace(exceptionFiller, "")
@@ -156,9 +164,22 @@ private fun AssistantContext.excludedTaskIds(request: String): Set<String> {
     return protected
 }
 
+private val notDone = Regex("""\b(?:not|don['’]?t|do not)\b.*\b(?:as )?(?:done|complete|completed|finished|over|ticked)\b""", RegexOption.IGNORE_CASE)
+
+/** The tasks this command may not touch, directly or through a cascade. */
+internal fun AssistantContext.guarded(c: Command, excluded: Set<String>): Set<String> = when {
+    c is DeleteTasks -> AssistantKeep(this).let { if (it.allows(c.ids)) it.kept else excluded + it.kept }
+    // "Don't count X as done" is about X, and is what unticking it does.
+    c is CompleteTasks && !c.done -> excluded - c.ids.filter { id ->
+        said.any { notDone.containsMatchIn(it) && named(it, tasks[id]?.title.orEmpty()) }
+    }.toSet()
+    else -> excluded
+}
+
 internal fun AssistantContext.checkTarget(
     c: Command, created: Collection<String>, working: State, excluded: Set<String>
 ) {
+    val keepsTheRest = c is DeleteTasks && AssistantKeep(this).allows(c.ids)
     fun task(id: String) {
         require(id !in excluded)
         // A suggestion such as “Gym” has a name but no task behind it.
@@ -220,9 +241,9 @@ internal fun AssistantContext.checkTarget(
             if (working.seriesFor(working.tasks.getValue(it)) != null) require(c.occurrenceId != null)
         }
         is DeleteTasks -> {
-            require(delete)
+            require(delete || keepsTheRest)
             c.ids.forEach(::task)
-            for (text in said) taskException(text)?.let { clause ->
+            if (!keepsTheRest) for (text in said) taskException(text)?.let { clause ->
                 val positive = text.take(clause.range.first)
                 require(excluded.isNotEmpty())
                 val bulk = Regex("""\b(?:all|each|every|everything)\b""", RegexOption.IGNORE_CASE).containsMatchIn(positive)

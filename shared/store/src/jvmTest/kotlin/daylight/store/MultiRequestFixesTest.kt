@@ -28,6 +28,10 @@ class MultiRequestFixesTest {
             "plan my evening but keep half an hour for “Call mom”",
             "add “Read notes”. leave some time for “Buy gulal” on Friday",
             "mark “Run without music” done",
+            "tag the dividers college, keep dedh ghanta free tomorrow 9 pm for Buy gulal",
+            "push Buy gulal to tuesday. keep a reminder half an hour before Call mom",
+            "add the step Collect fees, keep it under Make video",
+            "tag Buy gulal home. without Fix bibliography i cant start Prepare paper",
             "complete “Do not disturb setup” and “Gym”",
         )) assertNull(taskException(request), request)
 
@@ -37,6 +41,8 @@ class MultiRequestFixesTest {
             "complete everything except “Gym without phone”",
             "move all of Errands to Home, not “Buy gulal”",
             "clear the list. keep the gifts",
+            "move all of Errands to Home without Buy gulal",
+            "delete all of Errands, keep it in mind that Buy gulal stays",
         )) assertNotNull(taskException(request), request)
     }
 

@@ -21,7 +21,7 @@ class AssistantRepairTest {
         store.assistantForget() // Asked again in one conversation, a request would count as the answer to the question.
         store.assistantModelMessages(request, 192) { 1 }
         return codec.decodeFromString(store.assistantModelPreview(request,
-            codec.encodeToString(AssistantAnswer.serializer(), AssistantAnswer("propose", calls.toList(), false, "")), 5))
+            codec.encodeToString(AssistantAnswer.serializer(), AssistantAnswer("propose", calls.toList(), calls.any { it.tool.startsWith("delete") }, "")), 5))
     }
     private fun Rig.confirm(p: AssistantPreview) {
         assertEquals("propose", p.outcome, p.message)
@@ -165,6 +165,85 @@ class AssistantRepairTest {
         }
         assertEquals("""{"Mon 2026-12-14":6,"Tue 2026-12-15":3}""", totals("how many glasses of ${water.name} on monday and tuesday this week")["days"].toString())
         assertNull(totals("how many glasses of ${water.name} this week")["days"])
+    }
+
+    private fun Rig.deletes(request: String, vararg ids: String) =
+        reply(request, call("deleteTasks", """{"ids":[${ids.joinToString(",") { "\"$it\"" }}]}""")).outcome == "propose"
+
+    @Test fun deletingAListExceptOneTask() = scenario {
+        val ghar = run(CreateList("Ghar")); val work = run(CreateList("Work"))
+        val bill = run(CreateTask("Jio fiber bill", listId = ghar)); val soap = run(CreateTask("Buy soap", listId = ghar))
+        val plumber = run(CreateTask("Call plumber", listId = ghar)); val deck = run(CreateTask("Send deck", listId = work))
+        for (request in listOf(
+            "Ghar ka sab delete kar do except jio fiber bill",
+            "delete kar do Ghar ke sabhi items, but not Jio fiber bill",
+            "Except for Jio fiber bill just clear all of Ghar",
+            "Jio fiber bill rehne do, Ghar ka baaki sab delete",
+            "i want all of Ghar removed, only keep jio fiber bill",
+            "Ghar se saari cheezein hata dena, jio fiber bill ke alawa",
+            "ok dont remove Jio fiber bill, remove everything else in Ghar",
+        )) {
+            assertTrue(deletes(request, soap, plumber), request)
+            assertFalse(deletes(request, soap, bill), "$request: the one to keep")
+            assertFalse(deletes(request, soap, deck), "$request: another list")
+        }
+    }
+
+    @Test fun deletingNamedTasksButNotOneOfThem() = scenario {
+        val a = run(CreateTask("Eb bill")); val b = run(CreateTask("Fitness certificate")); val c = run(CreateTask("Buy new tyre"))
+        for (request in listOf(
+            "delete karo eb bill, fitness certificate and buy new tyre, fitness certificate mat hatana",
+            "delete eb bill, fitness certificate and buy new tyre. changed my mind about fitness certificate, keep it",
+            "eb bill, buy new tyre aur fitness certificate hata do, par fitness certificate mat delete karna",
+            "eb bill, fitness certificate and buy new tyre can be deleted, wait not fitness certificate",
+            "i want eb bill, fitness certificate and buy new tyre removed, actually fitness certificate should stay thx",
+        )) {
+            assertTrue(deletes(request, a, c), request)
+            assertFalse(deletes(request, a, b), request)
+        }
+    }
+
+    @Test fun aStepToKeepIsNotDeletedWithItsParent() = scenario {
+        val trip = run(CreateTask("Plan trip")); val pass = run(CreateTask("Renew passport", parentId = trip)); val soap = run(CreateTask("Buy soap"))
+        assertFalse(deletes("Plan trip aur Buy soap delete kar do, Renew passport rehne do", trip, soap))
+        assertTrue(deletes("Buy soap delete kar do, Renew passport rehne do", soap))
+        assertFalse(task(pass).done)
+    }
+
+    /** When it is not certain which ones are to stay, nothing is deleted. */
+    @Test fun anUnclearKeepDeletesNothing() = scenario {
+        val ghar = run(CreateList("Ghar"))
+        val (a, b, c, d) = listOf("Jio bill", "Buy soap", "Call plumber", "Fix fan").map { run(CreateTask(it, listId = ghar)) }
+        for (request in listOf(
+            "Except Jio bill, Buy soap and Call plumber clear all of Ghar",
+            "Ghar ka sab delete karo, Jio bill aur Buy soap mat hatana",
+            "Ghar ka sab delete karo, Jio bill, Buy soap aur Call plumber mat hatana",
+            "delete everything in Ghar except Jio bill, Buy soap and Call plumber",
+            "delete everything in Ghar except Jio bill and Buy soap",
+        )) {
+            assertFalse(deletes(request, d, a), request)
+            assertFalse(deletes(request, d, b), request)
+        }
+        assertFalse(deletes("don't delete anything in Ghar", c, d), "don't delete anything in Ghar")
+        assertFalse(deletes("Ghar ka sab mat hatana", c, d), "Ghar ka sab mat hatana")
+        assertFalse(deletes("don't delete Jio bill, Buy soap and Fix fan", b, d), "don't delete Jio bill, Buy soap and Fix fan")
+        assertFalse(deletes("Ghar ka kuch delete mat karo, Jio bill rehne do", c, d), "Ghar ka kuch delete mat karo, Jio bill rehne do")
+        assertFalse(deletes("move everything in Ghar to friday except Jio bill", c, d), "move everything in Ghar to friday except Jio bill")
+    }
+
+    @Test fun aStepCalledKeepTheReceiptIsNotAnException() = scenario {
+        val card = run(CreateTask("Renew metro card")); val fan = run(CreateTask("Geyser repair")); val soap = run(CreateTask("Buy soap"))
+        run(CompleteTasks(listOf(soap), true))
+        confirm(reply("add order rice bag with steps check the list, keep the receipt. move Renew metro card to friday",
+            call("createTask", """{"title":"Order rice bag","steps":["Check the list","Keep the receipt"]}"""),
+            call("scheduleTasks", """{"ids":["$card"],"deadline":{"date":"2026-12-18"}}""")))
+        confirm(reply("dont let anything else in, block 45 min today 2:15 pm for Geyser repair",
+            call("scheduleBlocks", """{"ids":["$fan"],"block":{"date":"2026-12-15","time":"14:15","durationMin":45}}""")))
+        confirm(reply("move Geyser repair to sunday and dont count Buy soap as done",
+            call("scheduleTasks", """{"ids":["$fan"],"deadline":{"date":"2026-12-20"}}"""), call("completeTasks", """{"done":false,"ids":["$soap"]}""")))
+        assertFalse(task(soap).done)
+        assertEquals("clarify", reply("move all my tasks to friday, keep the gifts, Geyser repair",
+            call("scheduleTasks", """{"ids":["$card","$fan"],"deadline":{"date":"2026-12-18"}}""")).outcome)
     }
 
     @Test fun aWrongAlreadyIsChecked() = scenario {
