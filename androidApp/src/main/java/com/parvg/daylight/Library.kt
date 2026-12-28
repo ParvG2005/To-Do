@@ -23,6 +23,7 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -79,7 +80,7 @@ internal fun libraryRows(tasks: List<Task>, collapsed: Set<String>, root: String
 fun TaskRow(model: Planner, task: Task, includeChildren: Boolean = true,
             folds: MutableState<ArrayList<String>> = rememberSaveable(task.id) { mutableStateOf(arrayListOf()) }) {
     if (!includeChildren) {
-        TaskLine(model, BranchRow(task, 0, false), planning = true)
+        TaskLine(model, BranchRow(task, 0, false))
         return
     }
     var folded by folds
@@ -112,7 +113,7 @@ private fun highlight(value: String, query: String): AnnotatedString {
 private fun TaskLine(
     model: Planner, row: BranchRow, folded: Boolean = false, toggle: (() -> Unit)? = null,
     readOnly: Boolean = false, query: String = "", reorder: Modifier? = null, isTarget: Boolean = false,
-    inbox: Boolean = false, planning: Boolean = false
+    inbox: Boolean = false
 ) {
     val task = row.task
     var menu by remember { mutableStateOf(false) }
@@ -195,23 +196,28 @@ private fun TaskLine(
                 if (query.isNotEmpty() && task.notes.contains(query, true))
                     Text(highlight(task.notes, query), style = type.bodySmall, color = colors.secondary,
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
-                val details = listOfNotNull(
-                    if (blocked) "Blocked by " + (model.item(task.blockedBy.first())?.title ?: "Private task") else null,
-                    // In Today and Plan the deadline has its own line, with a flag.
-                    task.deadline?.takeIf { !planning || task.done }?.let(model::due),
+                val blockedBy = if (blocked) "Blocked by " + (model.item(task.blockedBy.first())?.title ?: "Private task") else null
+                val due = task.deadline?.let { model.dueLabel(it, task.dueSoon) }
+                val rest = listOfNotNull(
                     if (row.expandable || task.total > 1) "${task.completed} of ${task.total}" else null,
                     task.tags.firstOrNull()?.let { "#$it" },
                     if (task.priority != "none") task.priority.replaceFirstChar { it.uppercase() } else null
-                ).joinToString(" · ")
-                val due = task.deadline?.takeIf { planning && !task.done }
-                if (due != null && details.isNotBlank()) DueMark(model, due)
-                if (details.isNotBlank() || blocked || task.repeatRule != null || task.alerts.isNotEmpty() || due != null) {
+                )
+                // Only the deadline changes colour, and only a late one is red.
+                val dueColor = if (model.overdue(task)) colors.error else if (task.dueSoon) colors.onSurface else colors.secondary
+                val details = buildAnnotatedString {
+                    listOfNotNull(blockedBy, due).plus(rest).forEachIndexed { i, part ->
+                        if (i > 0) append(" · ")
+                        if (part === due) withStyle(SpanStyle(color = dueColor)) { append(part) } else append(part)
+                    }
+                }
+                if (details.isNotBlank() || blocked || task.repeatRule != null || task.alerts.isNotEmpty()) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        if (due != null && details.isBlank()) DueMark(model, due, Modifier.weight(1f, fill = false))
                         if (blocked) Icon(Icons.Rounded.Link, "Blocked", Modifier.iconSize(16.dp), tint = colors.secondary)
                         if (task.repeatRule != null) Icon(Icons.Rounded.Repeat, "Repeats", Modifier.iconSize(16.dp), tint = plum)
                         if (task.alerts.isNotEmpty()) Icon(Icons.Rounded.Notifications, "Reminder", Modifier.iconSize(16.dp), tint = colors.secondary)
-                        Text(details, style = type.bodySmall, color = if (!planning && model.overdue(task)) colors.error else colors.secondary)
+                        if (due != null) Icon(Icons.Rounded.Flag, null, Modifier.iconSize(16.dp), tint = dueColor)
+                        Text(details, style = type.bodySmall, color = colors.secondary)
                     }
                 }
                 DropdownMenu(menu, { menu = false }, containerColor = colors.surface) {

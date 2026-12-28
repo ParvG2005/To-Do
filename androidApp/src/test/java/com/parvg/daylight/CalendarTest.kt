@@ -10,7 +10,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import com.parvg.daylight.surfaces.*
 import daylight.core.*
@@ -96,11 +95,7 @@ class CalendarTest {
     private fun onSheet(text: String) = find(hasText(text, substring = true) and hasAnyAncestor(hasTestTag("plan-sheet")), true)
     /** The card on the timeline, not the one in Now & Next. */
     private fun card(title: String) = find(hasText(title) and hasClickAction() and hasAnyAncestor(hasTestTag("timeline")))
-    private fun ink(text: String): Color {
-        val found = mutableListOf<TextLayoutResult>()
-        seen(text).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(found) }
-        return found.first().layoutInput.style.color
-    }
+    private fun ink(text: String) = seen(text).ink(text)
     /** From one time of the timeline to another, read from its hours. */
     private fun down(from: String, to: String): Offset {
         fun y(time: String): Float {
@@ -497,10 +492,10 @@ class CalendarTest {
         save(CreateTask("Quiz", block = block("15:00"), deadline = Deadline("2026-12-16", "09:00")))
         save(CreateTask("Pay fees", deadline = Deadline(day)))
         show("today")
-        assertEquals(ink("Report"), ink("Due soon · today"))
+        assertEquals(ink("Report"), ink("Due soon, today"))
         assertEquals(Color(0xff5b606b), ink("Due Fri 5 PM"))
         // Near is ink with a word. Red is only for what is overdue.
-        assertEquals(ink("Report"), ink("Due soon · tomorrow 9 AM"))
+        assertEquals(ink("Report"), ink("Due soon, tomorrow 9 AM"))
     }
 
     @Test fun workThatEndsAfterItsDeadlineSaysSoWithoutBlocking() {

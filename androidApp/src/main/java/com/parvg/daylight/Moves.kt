@@ -83,7 +83,7 @@ internal fun Planner.endsLateText(deadline: Deadline) = "$ENDS_LATE, ${shortDay(
     val late = deadline.isOverdue(model.instant, model.zone)
     val soon = deadline.isDueSoon(model.instant, model.zone)
     val tint = if (late) colors.error else if (soon) colors.onSurface else colors.secondary
-    Fact(Icons.Rounded.Flag, (if (soon) "Due soon · " else "Due ") + model.shortDay(deadline), tint, modifier)
+    Fact(Icons.Rounded.Flag, (if (soon) "Due soon, " else "Due ") + model.shortDay(deadline), tint, modifier)
 }
 
 /** One short statement with its symbol. */

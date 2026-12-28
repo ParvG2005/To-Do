@@ -65,7 +65,7 @@ struct TemplatesScreen: View {
         let steps = max(0, recipe.count - 1)
         return VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 12) {
-                Image(systemName: "doc.on.doc").font(.system(size: 17)).foregroundStyle(Color.muted)
+                Image(systemName: "doc.on.doc").iconFont(17).foregroundStyle(Color.muted)
                     .frame(width: 40, height: 40)
                     .background(Color.tray, in: RoundedRectangle(cornerRadius: 10))
                     .accessibilityHidden(true)
@@ -103,7 +103,7 @@ struct TemplatesScreen: View {
                 Group {
                     if let used = recipe.lastUsedAt {
                         let date = Date(timeIntervalSince1970: Double(used) / 1000)
-                        Text("Last used \(date.formatted(.dateTime.day().month(.abbreviated)))")
+                        Text("Last used \(date.label("d MMM"))")
                     } else {
                         Text("Not used yet")
                     }

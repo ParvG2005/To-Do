@@ -62,8 +62,12 @@ import kotlinx.serialization.Serializable
     @EncodeDefault(NEVER) val blockMoves: List<BlockMove> = emptyList(),
     /** Changes to the date it stands on: how a repeat with neither a block nor a deadline was postponed. */
     @EncodeDefault(NEVER) val startMoves: List<DeadlineMove> = emptyList(),
-    @EncodeDefault(NEVER) val deadlineMoves: List<DeadlineMove> = emptyList()
+    @EncodeDefault(NEVER) val deadlineMoves: List<DeadlineMove> = emptyList(),
+    /** A deadline set again after it was removed. */
+    @EncodeDefault(NEVER) val otherDeadlineMoves: List<DeadlineMove> = emptyList()
 ) {
+    /** Every change to the deadline of this date after the first, oldest first. */
+    val deadlineHistory: List<DeadlineMove> get() = (deadlineMoves + otherDeadlineMoves).sortedBy { it.at }
     val active get() = status == "open" || status == "postponed"
     val visible get() = status != "canceled" && status != "skipped"
 
@@ -72,7 +76,9 @@ import kotlinx.serialization.Serializable
         copy(start = start, deadline = deadline, blocks = blocks, blockMoves = blockMoves.logged(this.blocks, blocks, at),
             startMoves = if (start == this.start) startMoves else (startMoves + DeadlineMove(at, this.start, start)).trimmed(),
             deadlineMoves = if (deadline == this.deadline || this.deadline == null) deadlineMoves
-                else (deadlineMoves + DeadlineMove(at, this.deadline, deadline)).trimmed())
+                else (deadlineMoves + DeadlineMove(at, this.deadline, deadline)).trimmed(),
+            otherDeadlineMoves = if (deadline == null || this.deadline != null) otherDeadlineMoves
+                else otherDeadlineMoves.setAgain(deadlineHistory, deadline, at))
 
     fun withStatus(status: String, at: Long) = copy(status = status, droppedAt = when (status) {
         this.status -> droppedAt

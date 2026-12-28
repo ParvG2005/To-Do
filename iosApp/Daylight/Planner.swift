@@ -56,7 +56,7 @@ struct Due: Codable, Equatable {
         let cal = Calendar.current
         let day = cal.isDate(localDate, inSameDayAs: now) ? "Today" :
             cal.isDate(localDate, inSameDayAs: cal.date(byAdding: .day, value: 1, to: now) ?? now) ? "Tomorrow" :
-            localDate.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
+            localDate.label("EEE d MMM")
         guard time != nil else { return day }
         return day + " " + Dates.clock(localDate, mode)
     }
@@ -70,6 +70,10 @@ enum Dates {
         return f
     }
     static func day(_ value: Date) -> String { format("yyyy-MM-dd").string(from: value) }
+    /// "7 – 13 Dec", or "28 Dec – 3 Jan" across two months.
+    static func span(_ first: Date, _ last: Date) -> String {
+        first.label(first.label("MMM") == last.label("MMM") ? "d" : "d MMM") + " – " + last.label("d MMM")
+    }
     /// DESIGN Type: minutes only when not zero ("3 PM", "3:30 PM"); 24-hour "15:00". "system" follows the locale's 12/24-hour choice.
     static func clock(_ value: Date, _ mode: String = "system") -> String {
         let uses24 = mode == "24" || (mode == "system" && !(DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: .current) ?? "a").contains("a"))

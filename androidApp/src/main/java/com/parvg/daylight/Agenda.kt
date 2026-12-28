@@ -302,7 +302,7 @@ private fun Planner.skip(event:PlanEvent) {
     DropdownMenu(shown,close,containerColor=colors.surface){
         DropdownMenuItem({Text(if(e.done)"Reopen" else "Complete")},{close();model.toggle(listOf(e.taskId),!e.done,occ)})
         if(e.block!=null)DropdownMenuItem({Text(if(e.done)"Change work time" else MOVE)},{close();if(e.done)model.sheet(workSheet(e)) else moving=true})
-        if(occ==null && e.kind=="deadline" && !e.done)DropdownMenuItem({Text("Change deadline")},{close();model.sheet("deadline/"+e.taskId)})
+        if(e.kind=="deadline" && !e.done)DropdownMenuItem({Text("Change deadline")},{close();model.sheet("deadline/"+e.taskId+occ?.let{"/"+it}.orEmpty())})
         if(occ!=null && !e.done){
             DropdownMenuItem({Text("Skip this occurrence")},{close();model.skip(e)})
             DropdownMenuItem({Text("Postpone")},{close();model.sheet("postpone/"+e.taskId+"/"+occ)})

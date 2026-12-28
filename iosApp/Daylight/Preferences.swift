@@ -8,44 +8,40 @@ struct PreferencesScreen: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 PageHeader(back: "Today", title: "Settings")
-                group("Assistant") {
+                group("General") {
                     Button { model.path.append(.pro) } label: {
                         row("Daylight Pro", model.pro.available ? "Preview active" : "")
                     }
                     .accessibilityIdentifier("OpenDaylightPro")
-                }
-                group("Notifications") { NotificationSummary() }
-                group("Appearance") {
+                    Divider()
+                    NotificationSummary()
+                    Divider()
                     menu("Appearance", "appearance", options.appearance,
                          [("system", "System"), ("light", "Light"), ("dark", "Dark")])
-                }
-                group("Calendar") {
+                    Divider()
                     menu("First day of week", "firstWeekday", options.firstWeekday,
                          [(0, "System")] + Calendar.autoupdatingCurrent.weekdaySymbols.enumerated().map { ($0 + 1, $1) })
                     Divider()
                     menu("Time format", "timeFormat", options.timeFormat,
                          [("system", "System"), ("12", "12-hour"), ("24", "24-hour")])
                 }
-                group("Planning") {
+                group("Planning and privacy") {
                     Button { model.path.append(.capacity) } label: { row("Daily capacity", "") }
                     Divider()
                     Button { model.path.append(.memory) } label: { row("Memory", options.pauseLearning ? "Paused" : "") }
-                }
-                group("Privacy") {
+                    Divider()
                     menu("Private lock delay", "lockDelay", options.lockDelay,
                          [(0, "Immediately"), (60, "1 minute"), (300, "5 minutes")])
                 }
-                group("Health") {
+                group("Data and about") {
                     Button { model.path.append(.healthAccess) } label: { row("Apple Health", "") }
-                }
-                group("Data") {
+                    Divider()
                     Button { model.path.append(.backup) } label: { row("Export and restore", "") }
                     Divider()
                     Button { model.path.append(.trash) } label: {
                         row("Recently Deleted", trashSummary)
                     }
-                }
-                group("About") {
+                    Divider()
                     row("Works offline · no account", "", arrow: false)
                     Divider()
                     row("Version", version, arrow: false)
@@ -77,9 +73,7 @@ struct PreferencesScreen: View {
     @ViewBuilder
     private func group<Content: View>(_ title: LocalizedStringKey, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.bodyText(12, bold: true)).tracking(0.5)
-                .textCase(.uppercase).foregroundStyle(Color.muted).padding(.leading, 4)
-                .accessibilityAddTraits(.isHeader)
+            Text(title).sectionLabel().padding(.leading, 4)
             VStack(spacing: 0) { content() }
                 .background(Color.sheet, in: RoundedRectangle(cornerRadius: 12))
                 .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.line, lineWidth: 0.5).allowsHitTesting(false))
@@ -108,7 +102,7 @@ struct PreferencesScreen: View {
             Spacer(minLength: 0)
             Text(value).font(.bodyText(15)).multilineTextAlignment(.trailing).foregroundStyle(Color.muted)
             if arrow {
-                Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold))
+                Image(systemName: "chevron.right").iconFont(12, weight: .semibold)
                     .foregroundStyle(Color.muted).accessibilityHidden(true)
             }
         }
@@ -141,7 +135,7 @@ private struct DeletedRecord: Identifiable {
     }
 
     var subtitle: String {
-        let date = deleted.formatted(.dateTime.day().month(.abbreviated))
+        let date = deleted.label("d MMM")
         if let trackerKind { return trackerKind + " · " + date }
         if isList {
             return count == 1 ? String(localized: "List · 1 task · deleted \(date)") :
@@ -242,8 +236,7 @@ struct TrashScreen: View {
                 VStack(alignment: .leading, spacing: 28) {
                     Label("Items are removed after 30 days. Tap an item, or swipe it left, to restore or delete it now.", systemImage: "clock")
                         .font(.bodyText(14))
-                    Text(entries.count == 1 ? "1 ITEM" : "\(entries.count) ITEMS")
-                        .font(.bodyText(12, bold: true)).tracking(0.5)
+                    Text(entries.count == 1 ? "1 item" : "\(entries.count) items").sectionLabel()
                 }
                 .foregroundStyle(Color.muted)
                 .textCase(nil)
@@ -293,7 +286,7 @@ struct TrashScreen: View {
                     .foregroundStyle(Color.blueInk)
             }
             Image(systemName: entry.icon)
-                .font(.system(size: 17)).frame(width: 36, height: 36)
+                .iconFont(17).frame(width: 36, height: 36)
                 .background(Color.tray, in: RoundedRectangle(cornerRadius: 8))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {

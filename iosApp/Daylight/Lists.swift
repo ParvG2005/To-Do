@@ -22,7 +22,6 @@ struct FoldersScreen: View {
                 HStack {
                     Text("Lists").font(.head()).tracking(-0.6)
                     Spacer()
-                    Button { model.path.append(.search) } label: { Image(systemName:"magnifyingglass").frame(width:44,height:44) }.accessibilityLabel("Search")
                     Button { model.modal = .folder(nil) } label: { Image(systemName:"plus").foregroundStyle(.white).frame(width:44,height:44).background(Color.action,in:Circle()) }.accessibilityLabel("New list")
                     Menu {
                         HistoryButtons()
@@ -233,14 +232,14 @@ struct Branch: View {
                             .accessibilityLabel("Steps of \(item.title)").accessibilityValue(expanded ? "Expanded" : "Collapsed")
                     } else if outline { Color.clear.frame(width:Self.chevron,height:1).accessibilityHidden(true) }
                 }
-                TaskLine(item:item)
+                TaskLine(item:item,wash:false)
                 if !model.isArchived && !model.selecting {
-                    Image(systemName:"circle.grid.2x2.fill").font(.caption).foregroundStyle(Color.muted)
+                    Image(systemName:"line.3.horizontal").iconFont(14).foregroundStyle(Color.muted.opacity(0.7))
                         .frame(width:36,height:44).draggable(item.id).accessibilityLabel("Move \(item.title)")
                 }
             }
             .padding(.leading,Self.indent(depth))
-            .background(target ? Color.wash : Color.clear)
+            .background(target || model.selecting && model.selected.contains(item.id) ? Color.wash : Color.clear)
             .dropDestination(for:String.self) { values, location in
                 guard !model.isArchived, let id = values.first, id != item.id, let source = model.state.item(id) else { return false }
                 var fields: [String:Any] = ["ids":[id]]

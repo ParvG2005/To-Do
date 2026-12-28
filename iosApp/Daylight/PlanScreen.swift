@@ -83,8 +83,8 @@ struct PlanScreen: View {
     }
     func metric(_ number:String,_ title:String,_ tint:Color = .ink) -> some View {
         VStack(alignment:.leading,spacing:6) {
-            Text(number).font(.head(23)).foregroundStyle(tint)
-            Text(title).sectionLabel().lineLimit(1).minimumScaleFactor(0.65)
+            LengthText(number).font(.head(23)).foregroundStyle(tint)
+            Text(title).sectionText().lineLimit(1).minimumScaleFactor(0.65)
         }.frame(maxWidth:.infinity,alignment:.leading).padding(10).surface()
     }
     func heading(_ r:PlanReport, _ first:Date, _ last:Date) -> some View {
@@ -94,7 +94,7 @@ struct PlanScreen: View {
                 VStack(alignment:period == .day ? .center : .leading,spacing:3) {
                     Text(period == .day ? first.label("EEE d MMM") : period == .month ? first.label("MMMM") : "Week \(cal.component(.weekOfYear,from:first))")
                         .font(.head(29)).tracking(-0.7)
-                    Text(subtitle(r,first,last)).font(.bodyText(14)).foregroundStyle(Color.muted)
+                    LengthText(subtitle(r,first,last)).font(.bodyText(14)).foregroundStyle(Color.muted).multilineTextAlignment(period == .day ? .center : .leading)
                 }.frame(maxWidth:.infinity,alignment:period == .day ? .center : .leading)
             }
             if period != .day { arrow(-1) }
@@ -131,7 +131,7 @@ struct PlanScreen: View {
                 HistoryButtons()
             } label: { Image(systemName:"ellipsis").frame(width:40,height:44) }.accessibilityLabel("Saved ranges")
         }
-        Text("\(first.label("EEE d MMM")) – \(last.label("EEE d MMM")) · \(report.minutes.durationLabel) planned").font(.bodyText(14)).foregroundStyle(Color.muted)
+        LengthText("\(first.label("EEE d MMM")) – \(last.label("EEE d MMM")) · \(report.minutes.durationLabel) planned").font(.bodyText(14)).foregroundStyle(Color.muted)
         ScrollView(.horizontal,showsIndicators:false) {
             HStack {
                 ForEach(model.state.ranges) { saved in Button(saved.name) { range = saved }.chip(active:range?.id == saved.id) }

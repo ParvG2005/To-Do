@@ -120,6 +120,14 @@ class UsabilityFixesTest {
         assertEquals("deadline/$rent", model.modal)
     }
 
+    @Test fun aRepeatOffersTheDeadlineOfItsDate() {
+        val rent = save(CreateTask("Pay rent", deadline = Deadline(day), repeatRule = RepeatRule("monthly", day)))
+        show("today")
+        find(hasText("Pay rent", substring = true)).performTouchInput { longClick() }
+        tap("Change deadline")
+        assertEquals("deadline/$rent/$rent@$day", model.modal)
+    }
+
     @Test fun openingTheDeadlineKeepsTheTypedDay() {
         capture("dentist friday 3pm")
         waitFor("Fri 18 Dec")

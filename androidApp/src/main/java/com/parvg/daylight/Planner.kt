@@ -65,6 +65,9 @@ class Planner @JvmOverloads constructor(val app:Application, val store:daylight.
     var listen:(()->Unit)?=null
     // What the open form holds; set by HoldDraft while the form is on screen.
     var draft:FormDraft?=null
+    // The open creation sheet, and an unfinished task that must not be written down because it is about something Private.
+    internal var creating:Creation?=null
+    internal var unsaved:NewTask?=null
     val destinations=Channel<String>(Channel.UNLIMITED)
     var route by mutableStateOf("today")
     var lockAt:Long?=null
@@ -126,6 +129,7 @@ class Planner @JvmOverloads constructor(val app:Application, val store:daylight.
     fun sheet(route:String){modal=route}
     fun dismiss(){
         if (modal == "assistant") assistant.clear()
+        creating=null
         modal=null;sharedTitle="";sharedLink="";dictated=null;selectedTime=null
     }
     /** Shows [text], with Undo for [change] and View for the task [view] when they are given. */
@@ -171,11 +175,14 @@ class Planner @JvmOverloads constructor(val app:Application, val store:daylight.
     }
     fun lock() {
         if(!state.unlocked)return
+        // A draft that has just become Private takes its saved copy with it.
+        creating?.keep()
         // Judged before the snapshot hides Private items. Anything not certainly public closes.
         val keepSheet=modal?.let{!sheetIsPrivate(it)}==true
         val keepRoute=!routeIsPrivate(route)
         store.setUnlocked(false)
         if(!keepSheet)dismiss()
+        unsaved=null
         confirmation=null;notice=null
         selection=if(keepSheet)selection.filterNot(::taskIsPrivate).toSet() else emptySet()
         refresh()
@@ -248,6 +255,15 @@ class Planner @JvmOverloads constructor(val app:Application, val store:daylight.
         report(reply,message,lastId.takeIf{command is CreateTask && item(it)?.let(::inSight)==false})
         return true
     }
+    /** Reports the [answer] of a store call that saves like a command. A task it [added] can be opened when it is out of sight. */
+    internal fun accept(answer:String,message:String?,added:Boolean=false):Boolean {
+        val reply=codec.parseToJsonElement(answer).jsonObject
+        if(!reply.ok){error=reply.problem;return false}
+        lastId=reply["id"]?.jsonPrimitive?.contentOrNull
+        saved()
+        report(reply,message,lastId.takeIf{added && item(it)?.let(::inSight)==false})
+        return true
+    }
     /** Saves [commands] as one step with one Undo. If one of them is refused, none stays. */
     internal fun sendAll(commands:List<Command>,message:String):Boolean {
         val made=ArrayDeque<Long>()
@@ -266,12 +282,7 @@ class Planner @JvmOverloads constructor(val app:Application, val store:daylight.
         return made.isNotEmpty()
     }
     /** Runs a store call that answers like [send] does. */
-    internal fun save(message:String?,call:(daylight.store.DaylightStore)->String):Boolean {
-        val reply=codec.parseToJsonElement(call(store)).jsonObject
-        if(!reply.ok){error=reply.problem;return false}
-        saved();report(reply,message)
-        return true
-    }
+    internal fun save(message:String?,call:(daylight.store.DaylightStore)->String)=accept(call(store),message)
     /** Whether the screen behind the message shows [task]. */
     private fun inSight(task:Task):Boolean {
         fun Plan.holds()=task.id in unscheduled || (overdue+days.flatMap{it.events}).any{it.taskId==task.id}

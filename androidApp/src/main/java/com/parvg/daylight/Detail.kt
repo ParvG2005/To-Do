@@ -153,8 +153,16 @@ fun DetailScreen(model: Planner, id: String) {
                             Modifier.padding(horizontal = 14.dp, vertical = 10.dp), style = type.bodySmall, color = colors.secondary)
                     }
                     HorizontalDivider(color = colors.outlineVariant)
-                    val due = if (occurrence != null) occurrence.deadline else task.deadline
-                    Line("Deadline", due?.let(model::deadlineLabel) ?: "None", Icons.Rounded.Flag) { sheet("deadline/$id") }
+                    // The date on screen of a repeat has its own deadline.
+                    val date = occurrence?.id?.takeIf { rule != null }
+                    val state = remember(id, date, model.state, model.now) { model.deadline(id, date) }
+                    val due = state?.deadline
+                    Line("Deadline", due?.let(model::deadlineLabel) ?: "None", Icons.Rounded.Flag) {
+                        sheet("deadline/$id" + date?.let { "/$it" }.orEmpty())
+                    }
+                    if (state?.overdue == true || state?.dueSoon == true) Text(if (state.overdue) "Overdue" else "Due soon",
+                        Modifier.padding(start = 14.dp, end = 14.dp, bottom = 8.dp), style = type.labelLarge,
+                        color = if (state.overdue) colors.error else colors.onSurface)
                     fun addWork() { model.selectedDate = occurrence?.start?.date?.let(LocalDate::parse) ?: model.today; sheet("schedule/$id") }
                     val blocks = occurrence?.blocks ?: task.blocks
                     if (blocks.isEmpty()) Line(WORK_ON_IT, "None", Icons.Rounded.Schedule, onClick = ::addWork)
@@ -164,7 +172,7 @@ fun DetailScreen(model: Planner, id: String) {
                         }
                     }
                     if (blocks.isNotEmpty()) {
-                        if (blocks.any { model.endsLate(it, due) }) Text(ENDS_LATE, Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
+                        if (blocks.any { model.endsLate(it, due) }) Text(model.lateNote(due), Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
                             style = type.bodySmall, color = colors.secondary)
                         TextButton(::addWork) { Text("+ Add more work time") }
                     }
@@ -222,16 +230,19 @@ fun DetailScreen(model: Planner, id: String) {
                         }
                     }
             }
-            if (task.history.isNotEmpty()) {
+            val events = task.history.map { entry ->
+                entry.at to when { !entry.done -> "Reopened"; entry.overrideBlocked -> "Completed with open prerequisites"
+                    else -> "Completed" }
+            } + (task.deadlineHistory + occurrence?.deadlineHistory?.takeIf { rule != null }.orEmpty()).distinct().map { it.at to model.movedDeadline(it) }
+            if (events.isNotEmpty()) {
                 Section("History")
                 Panel {
-                    task.history.asReversed().forEach { entry ->
-                        val date = Instant.ofEpochMilli(entry.at).atZone(model.now.zone)
+                    events.sortedByDescending { it.first }.forEach { (at, label) ->
+                        val date = Instant.ofEpochMilli(at).atZone(model.now.zone)
                         val dateLabel = date.format(DateTimeFormatter.ofPattern("d MMM yyyy")) + " · " +
                             model.time(date.toLocalTime().withSecond(0).withNano(0).toString())
                         Column(Modifier.padding(14.dp)) {
-                            Text(when { !entry.done -> "Reopened"; entry.overrideBlocked -> "Completed with open prerequisites"
-                                else -> "Completed" }, style = type.bodyMedium)
+                            Text(label, style = type.bodyMedium)
                             Text(dateLabel, color = colors.secondary, style = type.bodySmall)
                         }
                     }
@@ -265,6 +276,17 @@ fun DetailScreen(model: Planner, id: String) {
                     }
                 }, confirmButton = { TextButton(dismiss) { Text("Cancel") } })
         }
+    }
+}
+
+private fun Planner.movedDeadline(move: DeadlineMove): String {
+    val from = move.from?.let { due(it, true) }
+    val to = move.to?.let { due(it, true) }
+    val dates = when (move.scope) { "future" -> " for this and future dates"; "all" -> " for all dates"; else -> "" }
+    return when {
+        to == null -> "Deadline removed$dates, was $from"
+        from == null -> "Deadline set to $to$dates"
+        else -> "Deadline changed from $from to $to$dates"
     }
 }
 
@@ -361,28 +383,34 @@ private fun Dependencies(model: Planner, task: Task, onAdd: (String) -> Unit) {
 
 @Composable
 private fun DependencyPicker(model: Planner, task: Task, incoming: Boolean, close: () -> Unit) {
-    var query by rememberSaveable { mutableStateOf("") }
-    val available = remember(model.state, task.id, query) {
+    val open = remember(model.state, task.id) {
         val tree = Tree(model.state.tasks.associateBy { it.id })
         val edges = model.state.dependencies
         model.visible.filter { item ->
-            item.id != task.id && item.title.contains(query.trim(), true) && !tree.related(item.id, task.id) &&
+            item.id != task.id && !tree.related(item.id, task.id) &&
                 edges.none { (it.from == item.id && it.to == task.id) || (it.to == item.id && it.from == task.id) }
-        }.sortedBy { it.title.lowercase() }
+        }.mapTo(hashSetOf()) { it.id }
     }
-    AlertDialog(onDismissRequest = close, title = { Text(if (incoming) "Add prerequisite" else "Add dependent") },
+    TaskPicker(model, if (incoming) "Add prerequisite" else "Add dependent", { it.id in open }, close) { other ->
+        if (model.send(if (incoming) AddDependency(other, task.id) else AddDependency(task.id, other), "Dependency added")) close()
+    }
+}
+
+/** Finds one task by its title among those that [fits]. */
+@Composable
+internal fun TaskPicker(model: Planner, title: String, fits: (Task) -> Boolean, close: () -> Unit, pick: (String) -> Unit) {
+    var query by rememberSaveable { mutableStateOf("") }
+    val available = remember(model.state, query, title) {
+        model.visible.filter { it.title.contains(query.trim(), true) && fits(it) }.sortedBy { it.title.lowercase() }
+    }
+    AlertDialog(onDismissRequest = close, title = { Text(title) },
         text = {
             Column {
                 OutlinedTextField(query, { query = it }, label = { Text("Search tasks") }, singleLine = true)
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     if (available.isEmpty()) Text("No matching tasks", Modifier.padding(vertical = 12.dp),
                         color = colors.secondary)
-                    available.forEach { item ->
-                        Line(item.title, model.folder(item.listId)?.name ?: "Inbox") {
-                            val link = if (incoming) AddDependency(item.id, task.id) else AddDependency(task.id, item.id)
-                            if (model.send(link, "Dependency added")) close()
-                        }
-                    }
+                    available.forEach { item -> Line(item.title, model.folder(item.listId)?.name ?: "Inbox") { pick(item.id) } }
                 }
             }
         }, confirmButton = { TextButton(close) { Text("Cancel") } })
