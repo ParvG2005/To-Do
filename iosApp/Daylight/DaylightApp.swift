@@ -94,6 +94,10 @@ struct RootScreen: View {
                     case .goal(let id): GoalScreen(id:id)
                     case .progress(let ask): ProgressScreen(ask)
                     case let .progressTasks(what,ask): ProgressTasksScreen(what:what,asked:ask)
+                    case .smart(let id): SmartListScreen(id:id)
+                    case .smartFilter(let id): SmartFilterScreen(id:id)
+                    case .project(let id): ProjectScreen(id:id)
+                    case .ready(let ids): ReadyScreen(ids:ids)
                     }
                 }.background(Color.paper.ignoresSafeArea()).toolbar(.hidden,for:.navigationBar)
             }
@@ -136,6 +140,7 @@ struct RootScreen: View {
                 case .editTemplate(let id): TemplateEditor(id:id)
                 case .editProfile: ProfileEditor()
                 case .editGoal(let id): GoalEditor(id:id)
+                case .length(let id): LengthSheet(id:id)
                 default: ActionSheetContent(modal:modal)
                 }
             }.font(.bodyText()).foregroundStyle(Color.ink).tint(.blueInk)
@@ -304,7 +309,7 @@ private struct MessageBar: View {
     @Environment(\.dynamicTypeSize) private var textSize
     let message: Planner.Message
     var body: some View {
-        let buttons = message.change != nil || message.task != nil
+        let buttons = message.change != nil || message.task != nil || message.open != nil
         let layout = textSize.isAccessibilitySize && buttons
             ? AnyLayout(VStackLayout(alignment:.leading,spacing:4)) : AnyLayout(HStackLayout(spacing:8))
         layout {
@@ -314,6 +319,9 @@ private struct MessageBar: View {
                 HStack(spacing:4) {
                     if let task = message.task {
                         Button { model.view(task) } label: { Text("View").foregroundStyle(Color.toastText).padding(.horizontal,12).frame(minHeight:44).contentShape(Rectangle()) }
+                    }
+                    if let open = message.open {
+                        Button { model.follow(open) } label: { Text(open.label).foregroundStyle(Color.toastText).padding(.horizontal,12).frame(minHeight:44).contentShape(Rectangle()) }
                     }
                     if message.change != nil {
                         Button { Task { await model.undoMessage() } } label: {
@@ -421,7 +429,7 @@ struct BottomBar: View {
     var showTabs: Bool {
         switch model.path.last {
         case .notifications, .healthAccess, .backup, .settings, .pro, .trash, .archive, .item, .capacity, .memory, .template,
-             .profile, .goals, .goal, .progress, .progressTasks: false
+             .profile, .goals, .goal, .progress, .progressTasks, .smart, .smartFilter, .project, .ready: false
         default: true
         }
     }

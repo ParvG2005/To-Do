@@ -34,6 +34,7 @@ struct FoldersScreen: View {
                     Label("Search tasks and notes",systemImage:"magnifyingglass").foregroundStyle(Color.muted)
                         .padding(.horizontal,16).frame(maxWidth:.infinity,minHeight:44,alignment:.leading).background(Color.tray,in:Capsule())
                 }
+                SmartLists()
                 Text("Lists · \(model.state.folders.count)").sectionLabel()
                 if model.state.folders.isEmpty {
                     NoTasks(icon:"checklist",title:"Your lists",message:"Keep related tasks together in a list.",button:"New list") { model.modal = .folder(nil) }.surface()
