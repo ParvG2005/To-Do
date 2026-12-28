@@ -305,6 +305,18 @@ class FirstSetTest {
         assertFalse(task(practice).done)
     }
 
+    @Test fun finishingLogsTheLinkedTrackerAndUndoTakesItBack() = scenario {
+        val reading = run(SaveTracker(Tracker("", "Reading", listOf(TrackField("pages", "Pages", "number")))))
+        val chapter = run(CreateTask("Read a chapter"))
+        run(LinkTracker(chapter, reading, listOf(TrackValue("pages", "10"))))
+        fun logged() = snapshot().tracking!!.entries.filter { it.trackerId == reading }.map { it.value("pages") }
+        val done = json(store.finish(listOf(chapter), false))
+        assertTrue(done.ok, "$done")
+        assertEquals(listOf<String?>("10"), logged())
+        assertTrue(undo(done.change).ok)
+        assertTrue(logged().isEmpty())
+    }
+
     @Test fun finishingAsksAboutWaitingTasksFirst() = scenario {
         val project = run(CreateTask("Move house", steps = listOf("Pack")))
         val lease = run(CreateTask("Sign lease"))

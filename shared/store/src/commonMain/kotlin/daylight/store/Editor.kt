@@ -379,6 +379,7 @@ internal class Editor(private val state: State, private val env: Environment, pr
         val before = tasks.toMap()
         series.finish(roots(ids, Tree(tasks)), overrideBlocked)
         settle(before)
+        tracking.finish()
     }
 
     // The settings command always sends seven numbers, so a day without a capacity keeps none until its number changes.
