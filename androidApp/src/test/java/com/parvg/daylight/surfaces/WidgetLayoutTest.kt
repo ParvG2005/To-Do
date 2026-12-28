@@ -20,7 +20,7 @@ import kotlin.time.Duration.Companion.seconds
 @Config(sdk = [34], application = Application::class, qualifiers = "en-rUS")
 class WidgetLayoutTest {
     private val context get() = RuntimeEnvironment.getApplication() as Application
-    private val day = WidgetDay((1..7).map { WidgetTask("$it", null, "Task $it", "$it PM") }, 3, 0)
+    private val day = WidgetDay((1..7).map { WidgetTask("$it", null, "Task $it", "$it PM") }, 3, 0, 10)
 
     // The default limit is two seconds, which a busy build machine can miss while the first widget loads.
     private fun widgetTest(block: GlanceAppWidgetUnitTest.() -> Unit) = runGlanceAppWidgetUnitTest(30.seconds, block)

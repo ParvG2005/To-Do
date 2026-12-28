@@ -78,7 +78,7 @@ internal abstract class DaylightWidget(private val kind: WidgetKind) : GlanceApp
             WidgetTask("example-1", null, "Call with Priya", "10:30 AM"),
             WidgetTask("example-2", null, "Book train tickets", "1 PM"),
             WidgetTask("example-3", null, "Pay rent", "3 PM")
-        ), done = 2), tracker = WidgetTracker.Public("example", "Water", "water", "moss", 5.0, 8.0, true))
+        ), done = 2, planned = 5), tracker = WidgetTracker.Public("example", "Water", "water", "moss", 5.0, 8.0, true))
         provideContent { WidgetContent(context, kind, preview, AppWidgetManager.INVALID_APPWIDGET_ID) }
     }
 }
@@ -159,13 +159,14 @@ private fun TodayContent(context: Context, day: WidgetDay, tall: Boolean) {
         Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(context.getString(if (tall) R.string.surface_left else R.string.surface_today_left, day.remaining),
                 GlanceModifier.defaultWeight(), style(colors.onBackground, 17, true), maxLines = 1)
-            if (tall) Text(context.getString(R.string.surface_done, day.done, day.total),
+            // Nothing planned has no share that is done.
+            if (tall && day.planned > 0) Text(context.getString(R.string.surface_done, day.done, day.planned),
                 style = style(colors.onSurfaceVariant, 12, true), maxLines = 1)
-            else Glyph(R.drawable.surface_today, colors.primary, 20)
+            else if (!tall) Glyph(R.drawable.surface_today, colors.primary, 20)
         }
-        if (tall) {
+        if (tall && day.planned > 0) {
             Spacer(GlanceModifier.height(6.dp))
-            LinearProgressIndicator(if (day.total > 0) day.done.toFloat() / day.total else 0f,
+            LinearProgressIndicator(day.done.toFloat() / day.planned,
                 GlanceModifier.fillMaxWidth().height(5.dp), colors.secondary, colors.surfaceVariant)
         }
         Column(GlanceModifier.fillMaxWidth().defaultWeight(), verticalAlignment = Alignment.CenterVertically) {
