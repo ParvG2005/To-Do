@@ -23,7 +23,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.parvg.daylight.Planner
 import com.parvg.daylight.R
+import com.parvg.daylight.TitleBar
 import com.parvg.daylight.iconSize
+import com.parvg.daylight.reachRight
 import daylight.core.*
 import java.time.*
 import java.time.format.DateTimeFormatter
@@ -67,8 +69,8 @@ internal fun Planner.viewTracker(t:Tracker) {
     LazyColumn(Modifier.fillMaxSize().testTag("tracker-grid"),contentPadding=PaddingValues(start=20.dp,end=20.dp,top=8.dp,bottom=24.dp),
         verticalArrangement=Arrangement.spacedBy(12.dp)) {
         item {
-            Row(verticalAlignment=Alignment.CenterVertically) {
-                Text(stringResource(R.string.track_title),style=fonts.headlineMedium,modifier=Modifier.weight(1f))
+            // The avatar stands where it does on the other main screens, past the padding of this list.
+            TitleBar(model,Modifier.reachRight(12.dp),title={Text(stringResource(R.string.track_title),style=fonts.headlineMedium)},actions={
                 Box {
                     IconButton({menu=true}) { Icon(Icons.Rounded.MoreVert,stringResource(R.string.track_options),Modifier.iconSize()) }
                     DropdownMenu(menu,{menu=false}) {
@@ -81,7 +83,7 @@ internal fun Planner.viewTracker(t:Tracker) {
                         DropdownMenuItem({Text(stringResource(R.string.track_redo))},{menu=false;model.send(Redo)},enabled=model.state.canRedo)
                     }
                 }
-            }
+            })
         }
         if (items.isEmpty()) item {
             TrackBox {

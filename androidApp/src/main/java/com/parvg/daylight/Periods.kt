@@ -79,7 +79,26 @@ private fun spanLabel(from: LocalDate, to: LocalDate): String {
     return "$first – ${to.print(if (year) "d MMM yyyy" else "d MMM")}"
 }
 
-private val modes = listOf("Day", "Week", "Month", "Custom")
+internal val modes = listOf("Day", "Week", "Month", "Custom")
+
+/** Day, Week, Month or Custom, for Plan and My progress. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun PeriodChoice(mode: Int, modifier: Modifier = Modifier, choose: (Int) -> Unit) {
+    SingleChoiceSegmentedButtonRow(modifier.background(colors.surfaceVariant, shape).padding(3.dp), space = 0.dp) {
+        modes.forEachIndexed { index, text ->
+            val isSelected = index == mode
+            SegmentedButton(isSelected, { choose(index) }, shape = androidx.compose.foundation.shape.RoundedCornerShape(9.dp),
+                modifier = Modifier.heightIn(min = 48.dp), icon = {},
+                border = BorderStroke(1.dp, if (isSelected) colors.outlineVariant else Color.Transparent),
+                contentPadding = PaddingValues(horizontal = 2.dp),
+                colors = SegmentedButtonDefaults.colors(activeContainerColor = colors.surface, activeContentColor = colors.onSurface,
+                    inactiveContainerColor = Color.Transparent, inactiveContentColor = colors.secondary)) {
+                Text(text, style = type.labelLarge)
+            }
+        }
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -160,26 +179,18 @@ fun PlanScreen(model: Planner, initialMode: Int = 1, provided: Plan? = null) {
             (plan?.let { " · ${duration(it.minutes)} planned" } ?: "")
     }
     Column(Modifier.fillMaxSize().padding(top = 8.dp)) {
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 20.dp)
-            .background(colors.surfaceVariant, shape).padding(3.dp), space = 0.dp) {
-            modes.forEachIndexed { index, text ->
-                val isSelected = index == mode
-                SegmentedButton(isSelected, { mode = index }, shape = androidx.compose.foundation.shape.RoundedCornerShape(9.dp),
-                    modifier = Modifier.heightIn(min = 48.dp), icon = {},
-                    border = BorderStroke(1.dp, if (isSelected) colors.outlineVariant else Color.Transparent),
-                    contentPadding = PaddingValues(horizontal = 2.dp),
-                    colors = SegmentedButtonDefaults.colors(activeContainerColor = colors.surface, activeContentColor = colors.onSurface,
-                        inactiveContainerColor = Color.Transparent, inactiveContentColor = colors.secondary)) {
-                    Text(text, style = type.labelLarge)
-                }
-            }
+        // With large text the four periods need the whole width, so the avatar moves down to the title.
+        val beside = LocalDensity.current.fontScale <= 1.3f
+        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = if (beside) 8.dp else 20.dp), verticalAlignment = Alignment.CenterVertically) {
+            PeriodChoice(mode, Modifier.weight(1f)) { mode = it }
+            if (beside) Avatar(model, Modifier.padding(start = 8.dp))
         }
-        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 12.dp, bottom = 10.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f).clickable { dialog = if (mode == 3) "range" else "jump" }.heightIn(min = 48.dp)) {
+        TitleBar(model, Modifier.padding(start = 20.dp, end = 8.dp, top = 12.dp, bottom = 10.dp), avatar = !beside, title = {
+            Column(Modifier.fillMaxWidth().clickable { dialog = if (mode == 3) "range" else "jump" }.heightIn(min = 48.dp)) {
                 Text(title, style = type.headlineMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(detail, style = type.bodySmall, color = colors.secondary)
             }
+        }, actions = {
             if (mode != 3) {
                 Action(Icons.Rounded.ChevronLeft, "Previous ${modes[mode]}") { shift(-1) }
                 Action(Icons.Rounded.ChevronRight, "Next ${modes[mode]}") { shift(1) }
@@ -212,7 +223,7 @@ fun PlanScreen(model: Planner, initialMode: Int = 1, provided: Plan? = null) {
                     }
                 }
             }
-        }
+        })
         if (list != null || tag != null) Row(Modifier.padding(horizontal = 20.dp)) {
             Chip(listOfNotNull(model.folder(list)?.name, tag?.let { "#$it" }).joinToString(" · ") + "  ×", true) {
                 list = null; tag = null; savedId = null

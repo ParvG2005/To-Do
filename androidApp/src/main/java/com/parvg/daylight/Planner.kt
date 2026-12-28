@@ -37,6 +37,16 @@ class Planner @JvmOverloads constructor(val app:Application, val store:daylight.
     internal val assistant = AssistantSession(this)
     var state by mutableStateOf(store.androidSnapshot())
         private set
+    /** The name and how it is shown. It is not part of the library, so [refresh] reads it again. */
+    internal var profile by mutableStateOf(store.profileView())
+        private set
+    /** The name question is on screen. Only an ordinary open asks it. */
+    internal var welcoming by mutableStateOf(false)
+    /** Grows with every change that was read, also with those a snapshot has no part in, such as goals. */
+    internal var revision by mutableIntStateOf(0)
+        private set
+    /** The last answers of the calls that read the whole library. */
+    internal val book=ProgressBook()
     // Tests set a fixed clock.
     internal var clock:()->ZonedDateTime={ZonedDateTime.now()}
     var now by mutableStateOf(ZonedDateTime.now())
@@ -96,6 +106,8 @@ class Planner @JvmOverloads constructor(val app:Application, val store:daylight.
     fun refresh(){
         refreshVersion++
         state=store.androidSnapshot()
+        profile=store.profileView()
+        revision++
         now=clock()
     }
     init {
@@ -106,7 +118,7 @@ class Planner @JvmOverloads constructor(val app:Application, val store:daylight.
             store.androidChanges().conflate().collectLatest {
                 val version=refreshVersion
                 val latest=withContext(Dispatchers.IO){store.androidSnapshot()}
-                if(version==refreshVersion && latest.unlocked==state.unlocked) state=latest
+                if(version==refreshVersion && latest.unlocked==state.unlocked && latest!=state) {state=latest;revision++}
             }
         }
     }
@@ -183,6 +195,7 @@ class Planner @JvmOverloads constructor(val app:Application, val store:daylight.
         val keepSheet=modal?.let{!sheetIsPrivate(it)}==true
         val keepRoute=!routeIsPrivate(route)
         store.setUnlocked(false)
+        book.clear()
         if(!keepSheet)dismiss()
         unsaved=null
         editing=editing?.takeIf{!it.isPrivate}
@@ -199,7 +212,7 @@ class Planner @JvmOverloads constructor(val app:Application, val store:daylight.
         return when(route.substringBefore('/')) {
             // These list only what the locked snapshot returns, and drop typed or picked text themselves (OnRelock).
             "today","inbox","lists","plan","track","search","settings","capacity","notifications","health","pro",
-            "backup","trash","archive","templates","tags","memory" -> false
+            "backup","trash","archive","templates","tags","memory","profile","editProfile","goals","goal" -> false
             "list" -> folder(id)?.isPrivate!=false
             "task" -> taskIsPrivate(id)
             "tracker" -> trackerIsPrivate(id)
@@ -379,6 +392,8 @@ class Planner @JvmOverloads constructor(val app:Application, val store:daylight.
     }.getOrNull()
     fun receive(intent:Intent?) {
         if(intent==null)return
+        // A reminder, widget, share or link opens its target first. The question waits for the next ordinary open.
+        welcoming=!profile.asked && intent.data==null && intent.action in setOf(null,Intent.ACTION_MAIN)
         val delivery=DaylightAlerts.route(intent)
         if(delivery!=null) {
             val visit={

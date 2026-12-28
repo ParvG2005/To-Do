@@ -283,7 +283,7 @@ fun LibraryScreen(model: Planner, id: String?) {
     Column(Modifier.fillMaxSize()) {
         val summary = if (id == null) "${roots.count { !it.done }} unfiled"
             else "${roots.sumOf { it.completed }} of ${roots.sumOf { it.total }} complete"
-        Header(list?.name ?: "Inbox", if (id != null) model::back else null, summary) {
+        Header(list?.name ?: "Inbox", if (id != null) model::back else null, summary, model.takeIf { id == null }) {
             if (!archived) {
                 Action(Icons.Rounded.Search, "Search") { model.open("search") }
                 if (rows.isNotEmpty()) TextButton({
@@ -456,7 +456,7 @@ fun ListsScreen(model: Planner) {
     SideEffect { model.openList = expanded }
     val lists = model.lists.filter { list -> filter.isBlank() || matches.any { it.listId == list.id } }
     Column {
-        Header("Lists") {
+        Header("Lists", profile = model) {
             FilledIconButton(onClick = { model.sheet("newList") },
                 colors = IconButtonDefaults.filledIconButtonColors(containerColor = fillBlue, contentColor = Color.White)) {
                 Icon(Icons.Rounded.Add, "New list")
