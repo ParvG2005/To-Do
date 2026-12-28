@@ -8,6 +8,7 @@ struct DaylightWidgets: WidgetBundle {
         TodayWidget()
         TrackerWidget()
         NowNextWidget()
+        FocusLiveActivity()
         if #available(iOS 18.0, *) { CaptureControl() }
     }
 }

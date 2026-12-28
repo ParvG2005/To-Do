@@ -30,6 +30,7 @@ struct DetailScreen: View {
                             } label: { Image(systemName:"ellipsis").frame(width:44,height:44) }.accessibilityLabel("Task menu")
                         }
                     }
+                    if !model.isArchived { WayBack(parents:model.parents(id)) }
                     HStack(alignment:.top) {
                         Button {
                             // A repeating task completes its next occurrence (as on Android); the series stays open.
@@ -68,11 +69,17 @@ struct DetailScreen: View {
                             .accessibilityValue([state?.deadline?.label(model.now,model.state.settings.timeFormat) ?? "None",
                                                  state?.overdue == true ? "Overdue" : state?.dueSoon == true ? "Due soon" : nil].compactMap(\.self).joined(separator:", "))
                     }
+                    LengthRow(item:item)
+                    FocusStartRow(item:item)
                     TaskPlanning(item:item)
                     TrackerTaskLink(taskId:id)
                     let children = model.state.children(id)
                     if !children.isEmpty {
-                        Text("Steps · \(item.completed) of \(item.total)").sectionLabel()
+                        HStack {
+                            Text("Steps · \(item.completed) of \(item.total)").sectionLabel()
+                            Spacer(minLength:12)
+                            Button { model.path.append(.project(id)) } label: { Text("Open project").font(.type(.labelLg)).foregroundStyle(Color.blueInk).frame(minHeight:44).contentShape(Rectangle()) }
+                        }
                         TaskGroup(items:children,nested:true)
                     }
                     if !model.isArchived {

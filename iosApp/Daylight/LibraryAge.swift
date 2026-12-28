@@ -29,6 +29,24 @@ enum LibraryAge {
             }
         }
     }
+    /// The running Focus session went on, or began, this many minutes earlier. The rest of the library stays.
+    static func focus(_ path: String, minutes: Int) {
+        guard minutes > 0 else { return }
+        var db: OpaquePointer?, query: OpaquePointer?, change: OpaquePointer?
+        guard sqlite3_open(path, &db) == SQLITE_OK else { return }
+        defer { sqlite3_close(db) }
+        sqlite3_prepare_v2(db, "SELECT value FROM profile WHERE key = 'focus'", -1, &query, nil)
+        guard sqlite3_step(query) == SQLITE_ROW, let value = sqlite3_column_text(query, 0).map({ String(cString: $0) }) else { sqlite3_finalize(query); return }
+        sqlite3_finalize(query)
+        guard var session = (try? JSONSerialization.jsonObject(with: Data(value.utf8))) as? [String: Any], let since = session["since"] as? Int64 else { return }
+        session["since"] = since - Int64(minutes) * 60_000
+        if var up = session["uptime"] as? [String: Any], let ms = up["ms"] as? Int64 { up["ms"] = ms - Int64(minutes) * 60_000; session["uptime"] = up }
+        guard let text = try? JSONSerialization.data(withJSONObject: session) else { return }
+        sqlite3_prepare_v2(db, "UPDATE profile SET value = ? WHERE key = 'focus'", -1, &change, nil)
+        sqlite3_bind_text(change, 1, String(decoding: text, as: UTF8.self), -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
+        sqlite3_step(change)
+        sqlite3_finalize(change)
+    }
     /// Dates such as 2026-12-15 and moments in milliseconds, wherever they stand in the stored text.
     private static func earlier(_ text: String, by days: Int) -> String {
         text.replacing(/\b\d{4}-\d{2}-\d{2}/) { found in

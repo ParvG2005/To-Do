@@ -37,6 +37,8 @@ struct Item: Decodable, Identifiable {
     /// Changes to the deadline. The shared core counts slips from the first list, so the rest are kept apart. Both are left out when empty.
     var deadlineMoves, otherDeadlineMoves: [DeadlineMove]?
     var createdAt: Int64?
+    /// How long the person said it takes.
+    var estimateMin: Int?
     var deadlineHistory: [DeadlineMove] { ((deadlineMoves ?? []) + (otherDeadlineMoves ?? [])).sorted { $0.at < $1.at } }
     var ready: Bool { !done && blockedBy.isEmpty }
 }
@@ -159,10 +161,13 @@ enum Page: Hashable {
     case folder(String), item(String), settings, trash, search, templates, archive, memory, capacity, tags, arrange
     case profile, goals, goal(String)
     case progress(ProgressRequest), progressTasks(String, ProgressRequest)
+    /// A Smart List and its filter, a project or one branch of it, and the tasks one change made ready.
+    case smart(String), smartFilter(String), project(String), ready([String])
+    case focus
     /// Has a text field on the page itself, so what is below it must stay above the keyboard.
     var takesTyping: Bool {
         switch self {
-        case .search, .templates, .trackExcuses: true
+        case .search, .templates, .trackExcuses, .smartFilter, .project: true
         default: false
         }
     }
@@ -175,6 +180,7 @@ enum Modal: Identifiable {
     case shift(PlanEvent), overlap(Clash,String), over(String), priorities, evening
     case pickTemplate(lists: Bool), editTemplate(String), edit(Item)
     case editProfile, editGoal(String?)
+    case length(String), focusStart(FocusStart), focusMore
     var id: String { String(describing: self) }
 }
 enum SectionTab: String, CaseIterable { case today = "Today", inbox = "Inbox", lists = "Lists", plan = "Plan", track = "Track" }
@@ -199,8 +205,38 @@ struct PlanFocus: Equatable {
     private(set) var changes = 0
     /// How the person arranged the app.
     var prefs = AppPreferences()
+    @ObservationIgnored private var sorted: (change: Int, items: [String: Item])?
+    @ObservationIgnored private var split: (change: Int, ids: Set<String>)?
+    /// Every task that isn't deleted, by its ID.
+    var tasksById: [String: Item] {
+        if let sorted, sorted.change == changes { return sorted.items }
+        let items = Dictionary(state.tasks.lazy.filter { $0.deletedAt == nil }.map { ($0.id, $0) }) { first, _ in first }
+        sorted = (changes, items)
+        return items
+    }
+    /// Asked by every row of a list, so it doesn't walk the library each time.
+    func hasSteps(_ id: String) -> Bool {
+        if let split, split.change == changes { return split.ids.contains(id) }
+        let ids = Set(tasksById.values.compactMap(\.parentId))
+        split = (changes, ids)
+        return ids.contains(id)
+    }
+    func repeatingParent(_ id: String) -> Item? {
+        var next = tasksById[id]?.parentId
+        while let parent = next.flatMap({ tasksById[$0] }) {
+            if parent.repeatRule != nil { return parent }
+            next = parent.parentId
+        }
+        return nil
+    }
+    /// How each project was left: what is folded, whether finished steps show, and how far it was scrolled.
+    @ObservationIgnored var projects = [String: ProjectPlace]()
     /// Now, next and missed work. Read with the library, never while drawing.
     private(set) var focus = TodayFocus()
+    /// The Focus session of this phone. The library doesn't report it, so it is read again whenever it can have changed.
+    var session: FocusSession?
+    /// A second session that waits for an answer.
+    var switching: FocusSwitch?
     var tab: SectionTab = .today
     /// How far each tab was scrolled when it was left.
     @ObservationIgnored var places = [SectionTab: CGFloat]()
@@ -265,7 +301,10 @@ struct PlanFocus: Equatable {
         var task: String?
         /// Changes saved together with it, the last of them first. Undo reverses them all.
         var also = [Int64]()
+        /// Where the tasks that became ready can be seen.
+        var open: Opening?
     }
+    struct Opening: Equatable { let label: String; let page: Page }
     var message: Message?
     var toast: String? { message?.text }
     var confirmationOccurrence: String?
@@ -321,6 +360,10 @@ struct PlanFocus: Equatable {
         default: "\(ready.count) tasks are ready"
         }
     }
+    /// The task that became ready, or the list when there are more.
+    static func opening(_ ready: [ReadyTask]) -> Opening? {
+        ready.isEmpty ? nil : ready.count == 1 ? Opening(label: "Open", page: .item(ready[0].id)) : Opening(label: "Show", page: .ready(ready.map(\.id)))
+    }
     init(path: String, pro: DaylightPro = DaylightPro(), clock: @escaping () -> Date = { .now }) {
         self.pro = pro
         self.clock = clock
@@ -333,6 +376,7 @@ struct PlanFocus: Equatable {
         do { state = try JSONDecoder().decode(LibraryState.self, from: Data(store.snapshot().utf8)) }
         catch { self.error = "Unable to read your lists. " + error.localizedDescription }
         readFocus()
+        readSession()
         readPerson()
         readPreferences()
     }
@@ -345,6 +389,7 @@ struct PlanFocus: Equatable {
                 state = current
                 now = clock()
                 readFocus()
+                readSession()
             } else { reload() }
             reminders.requestRefresh()
             updateSurfaces()
@@ -386,6 +431,8 @@ struct PlanFocus: Equatable {
             book.forget()
             if !keep || modal != nil { path = pages }
             message = nil
+            switching = nil
+            projects = [:]
         }
         store.setUnlocked(unlocked: lock.isUnlocked)
         reload()
@@ -454,7 +501,8 @@ struct PlanFocus: Equatable {
         return result
     }
     private func show(_ result: Result, _ text: String?, task: String? = nil) {
-        show((Self.readyToast(result.unblocked ?? []) ?? text).map { Message(text: $0, change: result.change, task: task) })
+        let ready = result.unblocked ?? []
+        show((Self.readyToast(ready) ?? text).map { Message(text: $0, change: result.change, task: ready.isEmpty ? task : nil, open: Self.opening(ready)) })
     }
     func show(_ message: Message?) {
         self.message = message
@@ -511,6 +559,15 @@ struct PlanFocus: Equatable {
         blockedAction = nil
         path.append(.item(id))
     }
+    func follow(_ opening: Opening) {
+        message = nil
+        path.append(opening.page)
+    }
+    /// Plans time for the task another one waits for, instead of completing that one.
+    func work(on id: String) {
+        blockedAction = nil
+        modal = .schedule([id])
+    }
     /// Whether the screen in front already lists this task.
     func shows(_ id: String) -> Bool {
         guard let item = state.item(id) else { return false }
@@ -522,6 +579,7 @@ struct PlanFocus: Equatable {
         switch path.last {
         case .item(let open): return item.parentId == open
         case .folder(let list): return item.listId == list
+        case .project(let open): return parents(id).contains { $0.id == open }
         case .some: return false
         case nil: break
         }

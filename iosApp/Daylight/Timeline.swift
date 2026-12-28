@@ -325,6 +325,7 @@ struct EventRow: View {
     /// deadlines (DESIGN Block card: title + time range).
     var timeRange: String { event.timeRange(model.state.settings.timeFormat) }
     @ViewBuilder var actions: some View {
+        if !event.done, !event.locked { Button("Start focus") { model.focusOn(event) } }
         if let block = event.block {
             if event.done { Button("Change work time") { model.modal = .block(event.taskId,block,event.occurrenceId) } }
             else { Button(Planner.moveTitle) { model.modal = .shift(event) } }

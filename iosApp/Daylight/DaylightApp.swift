@@ -23,6 +23,7 @@ import SwiftUI
         }
         // What an earlier run of a test saved can have happened days ago.
         if testing { LibraryAge.move(folder.appending(path:name).path,days:UserDefaults.standard.integer(forKey:"ui-age")) }
+        if testing { LibraryAge.focus(folder.appending(path:name).path,minutes:UserDefaults.standard.integer(forKey:"ui-focus-age")) }
         #endif
         let planner = Planner(path:folder.appending(path:name).path)
         // The question for a name is only in the way of tests that are not about it.
@@ -40,6 +41,8 @@ import SwiftUI
             planner.updateSurfaces()
             await planner.reminders.refresh()
         }
+        FocusSurface.isOn = planner.publishesSystemData
+        FocusSurface.changed = { [weak planner] in planner?.focusChanged($0) }
     }
     var body: some Scene {
         WindowGroup { RootScreen().environment(model).preferredColorScheme(model.theme) }
@@ -100,6 +103,11 @@ struct RootScreen: View {
                     case .goal(let id): GoalScreen(id:id)
                     case .progress(let ask): ProgressScreen(ask)
                     case let .progressTasks(what,ask): ProgressTasksScreen(what:what,asked:ask)
+                    case .smart(let id): SmartListScreen(id:id)
+                    case .smartFilter(let id): SmartFilterScreen(id:id)
+                    case .project(let id): ProjectScreen(id:id)
+                    case .ready(let ids): ReadyScreen(ids:ids)
+                    case .focus: FocusScreen()
                     }
                 }.background(Color.paper.ignoresSafeArea()).toolbar(.hidden,for:.navigationBar)
             }
@@ -145,6 +153,9 @@ struct RootScreen: View {
                 case .editTemplate(let id): TemplateEditor(id:id)
                 case .editProfile: ProfileEditor()
                 case .editGoal(let id): GoalEditor(id:id)
+                case .length(let id): LengthSheet(id:id)
+                case .focusStart(let start): FocusStartSheet(start:start)
+                case .focusMore: FocusMoreSheet()
                 default: ActionSheetContent(modal:modal)
                 }
             }.font(.bodyText()).foregroundStyle(Color.ink).tint(.blueInk)
@@ -175,7 +186,7 @@ struct RootScreen: View {
             if phase == .active { model.reload(); model.reminders.requestRefresh(); model.updateSurfaces(); model.pendingRoutes(); model.opened() }
             if phase == .background { model.left() }
         }
-        .modifier(SystemActions())
+        .modifier(SystemActions()).modifier(FocusWatch())
         .asksBeforeLogging(model)
         .welcomes()
         .privacyShield(phase)
@@ -309,12 +320,12 @@ private struct Docking: ViewModifier {
 }
 
 /// What a save did, with Undo for that save and View for a task that isn't on screen.
-private struct MessageBar: View {
+struct MessageBar: View {
     @Environment(Planner.self) var model
     @Environment(\.dynamicTypeSize) private var textSize
     let message: Planner.Message
     var body: some View {
-        let buttons = message.change != nil || message.task != nil
+        let buttons = message.change != nil || message.task != nil || message.open != nil
         let layout = textSize.isAccessibilitySize && buttons
             ? AnyLayout(VStackLayout(alignment:.leading,spacing:4)) : AnyLayout(HStackLayout(spacing:8))
         layout {
@@ -324,6 +335,9 @@ private struct MessageBar: View {
                 HStack(spacing:4) {
                     if let task = message.task {
                         Button { model.view(task) } label: { Text("View").foregroundStyle(Color.toastText).padding(.horizontal,12).frame(minHeight:44).contentShape(Rectangle()) }
+                    }
+                    if let open = message.open {
+                        Button { model.follow(open) } label: { Text(open.label).foregroundStyle(Color.toastText).padding(.horizontal,12).frame(minHeight:44).contentShape(Rectangle()) }
                     }
                     if message.change != nil {
                         Button { Task { await model.undoMessage() } } label: {
@@ -358,8 +372,12 @@ struct BottomBar: View {
     }
     var body: some View {
         VStack(spacing:0) {
-            // New task shows what it adds itself, with its own Undo.
-            if let message = model.message, !model.isCapturing { MessageBar(message:message) }
+            // New task shows what it adds itself, with its own Undo. Focus keeps its buttons where they are and shows it above them.
+            if let message = model.message, !model.isCapturing, model.path.last != .focus { MessageBar(message:message) }
+            if let session = model.session, model.path.isEmpty, !model.selecting, !hiddenForKeyboard {
+                // Its room at the side is the one of the pill below, which the assistant's button can stand in.
+                FocusBar(session:session).frame(maxWidth:wide ? 420 : .infinity).padding(.leading,20).padding(.trailing,trailing).padding(.top,8).padding(.bottom,wide ? 8 : 0)
+            }
             if model.selecting { BatchBar() }
             else if showCapture && !wide && !hiddenForKeyboard { capturePill }
             if showTabs && !hiddenForKeyboard {
@@ -431,7 +449,7 @@ struct BottomBar: View {
     var showTabs: Bool {
         switch model.path.last {
         case .notifications, .healthAccess, .backup, .settings, .pro, .trash, .archive, .item, .capacity, .memory, .arrange, .template,
-             .profile, .goals, .goal, .progress, .progressTasks: false
+             .profile, .goals, .goal, .progress, .progressTasks, .smart, .smartFilter, .project, .ready, .focus: false
         default: true
         }
     }

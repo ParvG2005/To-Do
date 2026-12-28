@@ -85,6 +85,9 @@ struct PeriodProgress: Decodable {
     let conflicts, repeatedConflicts: [ProgressConflict]
     let byList, byPriority: [ProgressShare]
     let days: [DayProgress]
+    /// Measured in Focus, on these tasks. Never part of the planned time.
+    let focusMinutes: Int
+    let focused: [String]
 }
 struct DayProgress: Decodable, Identifiable {
     struct Room: Decodable { let date: String; let free: Int }
@@ -97,7 +100,7 @@ struct DayProgress: Decodable, Identifiable {
     /// nil: none set.
     var capacity: Int?
     let closed: Bool
-    let over: Int
+    let over, focusMinutes: Int
     var room: Room?
     var id: String { date }
 }

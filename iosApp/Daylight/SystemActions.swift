@@ -117,8 +117,8 @@ extension Planner {
             deselect()
             switch action {
             case "today": tab = .today
-            // A running Focus session is about a task. Without one there is Today.
-            case "focus": tab = .today; path = focusTask.map { [.item($0)] } ?? []
+            // The session may have ended since the link was drawn. Then there is Today.
+            case "focus": if session != nil { path = [.focus] } else { tab = .today }
             case "capture": capture()
             case "search": tab = .inbox; path = [.search]
             case "task": path = [.item(value)]
@@ -129,11 +129,6 @@ extension Planner {
             default: break
             }
         }
-    }
-    /// The task of the running Focus session, unless it is locked.
-    private var focusTask: String? {
-        struct Reply: Decodable { struct Session: Decodable { var taskId: String? }; var session: Session? }
-        return (try? JSONDecoder().decode(Reply.self,from:Data(store.focusSession().utf8)))?.session?.taskId.flatMap { state.item($0)?.id }
     }
     /// Runs `action`, which replaces the open sheet with `sheet`. Unsaved changes are only dropped after asking.
     /// A UIKit alert, because the sheet can have a sheet of its own on top and this has to show above both.

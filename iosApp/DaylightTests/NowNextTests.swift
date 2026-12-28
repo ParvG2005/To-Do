@@ -71,9 +71,9 @@ import DaylightShared
             #expect(abs(from.timeIntervalSinceNow) < 5)
             // The call is also what comes next, and is not listed for that either.
             #expect(try SurfaceBridge.nowNext(at: .now).rows.map(\.title) == ["Call with Priya", "Draft slides"])
-            // Its row opens the task it is about.
+            // Its row opens the session.
             library.app.openSurface(try #require(URL(string: "daylight://focus")))
-            #expect(library.app.path == [.item(call)])
+            #expect(library.app.path == [.focus])
         }
     }
 
@@ -90,7 +90,12 @@ import DaylightShared
             for word in ["visit", "Secret", visit, second] { #expect(!all.contains(word)) }
             library.lock()
             library.app.openSurface(try #require(URL(string: "daylight://focus")))
-            #expect(library.app.tab == .today && library.app.path.isEmpty)
+            // It can be paused and finished, and is still without its name.
+            #expect(library.app.path == [.focus] && library.app.session?.locked == true && library.app.session?.title == nil)
+            _ = library.app.store.finishFocus(id: try #require(library.app.session?.id))
+            library.app.tab = .lists
+            library.app.openSurface(try #require(URL(string: "daylight://focus")))
+            #expect(library.app.tab == .today && library.app.path.isEmpty, "A session that ended leaves Today")
         }
     }
 }

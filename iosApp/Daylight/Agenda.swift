@@ -353,7 +353,7 @@ struct TaskGroup: View {
     var nested = false
     var query = ""
     var body: some View {
-        let outline = nested && items.contains { !model.state.children($0.id).isEmpty }
+        let outline = nested && items.contains { model.hasSteps($0.id) }
         VStack(spacing:0) {
             ForEach(items) { item in
                 if item.id != items.first?.id { Divider() }
@@ -369,6 +369,8 @@ struct TaskLine: View {
     var query = ""
     /// False where the row around this line shows the selection, so it covers the full width.
     var wash = true
+    /// What a project or Search adds to the row.
+    var extra = LineExtra()
     var body: some View {
         let selected = model.selected.contains(item.id)
         let late = item.deadline?.overdue(at:model.now) == true && !item.done
@@ -383,7 +385,7 @@ struct TaskLine: View {
             }.accessibilityLabel(model.selecting ? "Select \(item.title)" : item.done ? "Reopen \(item.title)" : "Complete \(item.title)")
                 .disabled(model.isArchived)
             Button {
-                if model.selecting { select() } else { model.path.append(.item(item.id)) }
+                if model.selecting { select() } else if let open = extra.open { open() } else { model.path.append(.item(item.id)) }
             } label: {
                 VStack(alignment:.leading,spacing:5) {
                     HStack {
@@ -393,21 +395,28 @@ struct TaskLine: View {
                             PriorityBars(value:item.priority)
                         }
                     }
+                    let words = searchWords(query)
+                    // The part of its notes or links that was found.
+                    if words.contains(where:{ !item.title.holds($0) }), let part = ([item.notes] + item.links).lazy.compactMap({ excerpt($0,words) }).first {
+                        Text(Self.marked(part,words)).font(.bodyText(13)).foregroundStyle(Color.muted).lineLimit(2).multilineTextAlignment(.leading)
+                    }
                     ViewThatFits(in:.horizontal) {
                         HStack(spacing:8) { metadata }
                         VStack(alignment:.leading,spacing:3) { metadata }
                     }.font(.bodyText(13)).foregroundStyle(Color.muted)
                 }.padding(.vertical,model.compact ? 4 : 11).frame(maxWidth:.infinity,minHeight:model.compact ? 44 : 56,alignment:.leading).contentShape(Rectangle())
                 .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
-            }
+            }.modifier(extra)
         }.opacity(item.blockedBy.isEmpty ? 1 : 0.72).buttonStyle(.borderless).padding(.trailing,8)
             .background(wash && model.selecting && selected ? Color.wash : Color.clear)
             .contextMenu {
                 if !model.isArchived && !model.selecting {
                     Button(item.done ? "Reopen" : "Complete",systemImage:"checkmark") { model.swipe(.complete,item) }
-                    Button("Add step", systemImage:"plus") { model.modal = .capture(item.listId,item.id,false) }
+                    Button("Add step", systemImage:"plus") { if let add = extra.addStep { add() } else { model.modal = .capture(item.listId,item.id,false) } }
+                    if !item.done { Button("Start focus",systemImage:"timer") { model.focusOn(item) } }
+                    ForEach(extra.actions) { action in Button(action.title,systemImage:action.icon,action:action.run) }
                     Button("File or nest",systemImage:"folder") { model.modal = .move([item.id]) }
-                    if model.state.repeatingParent(item.id) == nil {
+                    if model.repeatingParent(item.id) == nil {
                         Button("Deadline",systemImage:"flag") { model.modal = .deadline([item.id]) }
                         Button("Work on it",systemImage:"clock") { model.modal = .schedule([item.id]) }
                     }
@@ -417,8 +426,12 @@ struct TaskLine: View {
             }
     }
     var highlight: AttributedString {
-        var result = AttributedString(item.title)
-        if !query.isEmpty, let range = result.range(of:query,options:.caseInsensitive) {
+        Self.marked(item.title,searchWords(query))
+    }
+    static func marked(_ text:String,_ words:[String]) -> AttributedString {
+        var result = AttributedString(text)
+        for place in text.places(of:words) {
+            guard let range = Range(place,in:result) else { continue }
             result[range].backgroundColor = .wash
             result[range].foregroundColor = .blueInk
         }
@@ -438,7 +451,8 @@ struct TaskLine: View {
             meta(model.dueText(due,soon:soon),"flag")
                 .foregroundStyle(!item.done && due.overdue(at:model.now) ? Color.signal : soon ? Color.ink : Color.muted)
         }
-        if item.total > 1 || !model.state.children(item.id).isEmpty { Text("\(item.completed) of \(item.total)").monospacedDigit() }
+        if item.total > 1 || model.hasSteps(item.id) { Text("\(item.completed) of \(item.total)").monospacedDigit() }
+        if let length = item.estimateMin { LengthText(length.durationLabel) }
         if let tag = item.tags.first { Text("#" + tag).padding(.horizontal,6).background(Color.tray,in:Capsule()) }
     }
     func select() {
@@ -473,6 +487,7 @@ struct SelectionHeader: View {
 struct BatchBar: View {
     @Environment(Planner.self) var model
     @State private var deleting = false
+    @State private var ranking = false
     static func question(_ count:Int) -> String { count == 1 ? "Delete 1 task?" : "Delete \(count) tasks?" }
     static func deleted(_ count:Int) -> String { count == 1 ? "Task deleted" : "\(count) tasks deleted" }
     var body: some View {
@@ -490,6 +505,10 @@ struct BatchBar: View {
                 Button("Delete",role:.destructive) { model.send("deleteTasks",["ids":ids],toast:Self.deleted(ids.count)) }
                 Button("Cancel",role:.cancel) {}
             }
+            .confirmationDialog("Priority",isPresented:$ranking,titleVisibility:.visible) {
+                ForEach(["high","medium","low","none"],id:\.self) { value in Button(value.capitalized) { model.setPriority(ids,value) } }
+                Button("Cancel",role:.cancel) {}
+            }
     }
     @ViewBuilder private func first(_ ids:[String]) -> some View {
         action("File","folder") { model.modal = .move(ids) }
@@ -499,10 +518,11 @@ struct BatchBar: View {
     @ViewBuilder private func second(_ ids:[String]) -> some View {
         action("Complete","checkmark.circle") { model.toggle(ids,complete:true) }
         action("Tag","tag") { model.modal = .tags(ids) }
+        action("Priority","exclamationmark.circle") { ranking = true }
         action("Delete","trash") { deleting = true }
     }
     func action(_ label:String,_ icon:String,_ perform:@escaping () -> Void) -> some View {
         Button(action:perform) { VStack { Image(systemName:icon); Text(label).font(.bodyText(11,bold:true)).lineLimit(1) }
-            .frame(maxWidth:.infinity,minHeight:44).foregroundStyle(label == "Delete" ? Color.signal : Color.ink) }
+            .frame(maxWidth:.infinity,minHeight:44).foregroundStyle(label == "Delete" ? Color.signal : Color.ink).contentShape(Rectangle()) }
     }
 }

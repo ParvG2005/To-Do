@@ -30,7 +30,7 @@ struct NowNextProvider: TimelineProvider {
 }
 struct NowNextWidget: Widget {
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: "Daylight.NowNext", provider: NowNextProvider()) { NowNextView(entry: $0) }
+        StaticConfiguration(kind: NowNext.kind, provider: NowNextProvider()) { NowNextView(entry: $0) }
             .configurationDisplayName("Now & Next")
             .description("See what is planned now and next, and a running Focus session.")
             .supportedFamilies([.systemSmall, .systemMedium, .accessoryRectangular])

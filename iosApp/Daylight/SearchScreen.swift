@@ -1,381 +1,471 @@
 import SwiftUI
 
-/// Search history is limited to this foreground session and successful public queries.
-/// Re-check visibility before showing a term if its matching tasks have since moved.
-@MainActor @Observable private final class RecentSearches {
-    static let session = RecentSearches()
-    private var terms: [(query: String, match: String)] = []
-    @ObservationIgnored private var backgroundObserver: NSObjectProtocol?
-
-    private init() {
-        backgroundObserver = NotificationCenter.default.addObserver(
-            forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
-        ) { [weak self] _ in MainActor.assumeIsolated { self?.clear() } }
-    }
-
-    func visible(in tasks: [Item]) -> [String] {
-        guard !terms.isEmpty else { return [] }
-        let byID = Dictionary(uniqueKeysWithValues: tasks.map { ($0.id, $0) })
-        return terms.compactMap { term in
-            guard let item = byID[term.match],
-                  item.title.localizedStandardContains(term.query) ||
-                  item.notes.localizedStandardContains(term.query) else { return nil }
-            return term.query
-        }
-    }
-
-    func save(_ query: String, matching task: Item) {
-        terms.removeAll { $0.query.localizedCaseInsensitiveCompare(query) == .orderedSame }
-        terms.insert((query, task.id), at: 0)
-        terms = Array(terms.prefix(6))
-    }
-
-    func clear() { terms.removeAll() }
-}
-
+/// One search over tasks, lists, tags, templates and trackers. With `smart` it changes the filter of that Smart List.
 struct SearchScreen: View {
     @Environment(Planner.self) private var model
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.scenePhase) private var phase
-    @FocusState private var focused: Bool
-    @State private var query = ""
-    @State private var folder = ""
-    @State private var tag = ""
-    @State private var priority = ""
-    @State private var status = ""
-    @State private var range: ClosedRange<Date>?
-    @State private var choosingDates = false
-    @State private var showHistory = false
-    @State private var history = RecentSearches.session
-    @State private var autoFocused = false
-    @State private var retriedFocus = false
-
-    private static let inbox = "__inbox__"
-    private var term: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var hasFilters: Bool {
-        !folder.isEmpty || !tag.isEmpty || !priority.isEmpty || !status.isEmpty || range != nil
+    var smart: SmartList?
+    @State private var desk: SearchDesk
+    @State private var naming = false
+    @State private var name = ""
+    init(smart: SmartList? = nil) {
+        self.smart = smart
+        _desk = State(initialValue: SearchDesk(smart?.filter ?? SearchFilter()))
     }
-
-    private var folders: [TaskFolder] {
-        model.state.folders.filter { !$0.isPrivate || model.state.unlocked }
-    }
-
-    private func matches(_ item: Item) -> Bool {
-        if !term.isEmpty && !item.title.localizedStandardContains(term)
-            && !item.notes.localizedStandardContains(term) { return false }
-        if !folder.isEmpty && (item.listId ?? Self.inbox) != folder { return false }
-        if !priority.isEmpty && priority != item.priority { return false }
-        if !tag.isEmpty && !item.tags.contains(tag) { return false }
-        if let range, !Self.dated(item, in: range) { return false }
-        switch status {
-        case "Ready": return item.ready
-        case "Blocked": return !item.done && !item.blockedBy.isEmpty
-        case "Open": return !item.done
-        case "Done": return item.done
-        case "Overdue": return !item.done && item.deadline?.overdue(at: model.now) == true
-        case "Unplanned": return item.deadline == nil && item.blocks.isEmpty
-        default: return true
-        }
-    }
-
-    /// 06 Search: date filter = deadline within the range, and (Phase 2) any work block on a day in the range.
-    /// A multi-day block matches when any of its days falls in the range.
-    static func dated(_ item: Item, in range: ClosedRange<Date>, calendar: Calendar = .autoupdatingCurrent) -> Bool {
-        if let due = item.deadline, range.contains(calendar.startOfDay(for: due.localDate)) { return true }
-        return item.blocks.contains { block in
-            let first = calendar.startOfDay(for: block.start.localDate)
-            let last = calendar.date(byAdding: .day, value: max(block.days, 1) - 1, to: first) ?? first
-            return first <= range.upperBound && last >= range.lowerBound
-        }
-    }
-
     var body: some View {
-        let tasks = model.state.visible
-        let results = tasks.filter(matches)
-        let byList = Dictionary(grouping: results) { $0.listId ?? Self.inbox }
-        let privateIDs = Set(model.state.folders.filter(\.isPrivate).map(\.id))
-        let publicTasks = tasks.filter { !privateIDs.contains($0.listId ?? "") }
-        let recent = history.visible(in: publicTasks)
         VStack(spacing: 0) {
             if model.selecting {
-                SelectionHeader(items: results).padding(.horizontal, 20)
+                SearchSelection(desk: desk).padding(.horizontal, 20)
             } else {
-                searchBar(results)
-                filters(tasks)
+                if let smart {
+                    PageBar(back: "Back", title: "Change filter") { SaveFilter(desk: desk, id: smart.id) }.padding(.horizontal, 20)
+                    Text(smart.name).font(.type(.bodyMd)).foregroundStyle(Color.muted).padding(.horizontal, 20).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                SearchField(desk: desk, takesFocus: smart == nil).padding(.horizontal, 20).padding(.vertical, 8)
+                SearchFilters(desk: desk)
             }
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 18) {
-                    if results.isEmpty {
-                        ContentUnavailableView {
-                            Label("No results", systemImage: "magnifyingglass")
-                        } description: {
-                            Text("Check the spelling or change your filters.")
-                        } actions: {
-                            if hasFilters {
-                                Button("Clear filters") { clearFilters() }
-                            }
-                        }
-                    } else {
-                        HStack {
-                            Text(summary(results.count, byList.count))
-                                .font(.bodyText(14)).foregroundStyle(Color.muted)
-                            Spacer()
-                            if !model.selecting {
-                                Button("Select") {
-                                    focused = false
-                                    model.selecting = true
-                                }.frame(minHeight: 44)
-                            }
-                        }
-                        if let inbox = byList[Self.inbox] {
-                            group("Inbox", color: .muted, items: inbox)
-                        }
-                        ForEach(folders) { list in
-                            if let items = byList[list.id] {
-                                group(list.name, color: .folder(list.color), items: items)
-                            }
-                        }
-                    }
-                    if !model.selecting {
-                        if !model.state.unlocked && !privateIDs.isEmpty {
-                            privateRow(privateIDs.count)
-                        }
-                        historyRows(recent)
-                    }
-                }
-                .padding(.horizontal, 20)
-                .padding(.bottom, 20)
-            }
-            .scrollDismissesKeyboard(.interactively)
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    if desk.blank { SearchStart(desk: desk, all: smart == nil) }
+                    else { SearchFindings(desk: desk, save: smart == nil ? { name = ""; naming = true } : nil) }
+                    OrbClearance()
+                }.padding(.horizontal, 20)
+            }.scrollDismissesKeyboard(.interactively)
         }
         .background(Color.paper)
-        .sheet(isPresented: $choosingDates) {
-            SearchRangePicker(range: $range, now: model.now, firstWeekday: model.state.settings.firstWeekday)
-                .presentationDetents([.medium, .large])
-                .presentationBackground(Color.paper)
-                .privacyShield(phase)
+        .background { SearchWork(desk: desk) }
+        .alert("Save as Smart List", isPresented: $naming) {
+            TextField("Name", text: $name)
+            Button("Save") { _ = model.saveSmart(name, desk.filter) }.disabled(name.clean.isEmpty)
+            Button("Cancel", role: .cancel) {}
         }
-        // The field must really own the keyboard when Search opens: the first keystrokes go to it.
-        .onAppear {
-            guard !autoFocused else { return }
-            autoFocused = true
-            if !model.selecting { focused = true }
-        }
-        .task {
-            // Fallback only: if the push transition dropped the request above, ask again once it has landed.
-            try? await Task.sleep(for: .milliseconds(400))
-            if !retriedFocus && !model.selecting && !focused && !choosingDates && query.isEmpty { focused = true }
-            retriedFocus = true
-        }
-        .onChange(of: model.selecting) { if model.selecting { focused = false } }
-        .onChange(of: results.map(\.id)) { _, ids in
-            guard model.selecting else { return }
-            model.selected.formIntersection(ids)
-            if ids.isEmpty { model.deselect() }
-        }
-        .onChange(of: model.path) { old, new in
-            if old.last == .search, new.count > old.count, phase == .active {
-                remember(results)
+    }
+}
+/// Asks again when the filter, the library or the minute changes. Apart from the rows, which only follow the answer.
+struct SearchWork: View {
+    private struct Asking: Hashable { let filter: SearchFilter; let change, minute: Int; let unlocked: Bool }
+    @Environment(Planner.self) private var model
+    let desk: SearchDesk
+    var body: some View {
+        Color.clear.accessibilityHidden(true)
+            .task(id: Asking(filter: desk.filter, change: model.changes, minute: Int(model.now.timeIntervalSince1970 / 60), unlocked: model.state.unlocked)) {
+                await desk.find(desk.filter, model)
             }
-        }
     }
-
-    private func summary(_ count: Int, _ groups: Int) -> String {
-        let result = count == 1 ? String(localized: "1 result") : String(localized: "\(count) results")
-        return groups == 1 ? String(localized: "\(result) in 1 list") :
-            String(localized: "\(result) in \(groups) lists")
+}
+private struct SaveFilter: View {
+    @Environment(Planner.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let desk: SearchDesk
+    let id: String
+    var body: some View {
+        BarButton(title: "Save") { if model.changeFilter(id, desk.filter) { dismiss() } }.disabled(desk.filter.isEmpty)
     }
-
-    private func searchBar(_ results: [Item]) -> some View {
-        HStack(spacing: 16) {
-            HStack(spacing: 10) {
-                Image(systemName: "magnifyingglass").foregroundStyle(Color.muted)
-                TextField("Search tasks and notes", text: $query)
-                    .focused($focused).submitLabel(.search).autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-                    .onSubmit { remember(results) }
-                    .accessibilityIdentifier("TaskSearch")
-                if !query.isEmpty {
-                    Button {
-                        query = ""
-                        focused = true
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .iconFont(22).foregroundStyle(Color.muted.opacity(0.75))
-                            .frame(width: 44, height: 44)
-                    }.accessibilityLabel("Clear search")
-                }
+}
+private struct SearchSelection: View {
+    @Environment(Planner.self) private var model
+    let desk: SearchDesk
+    var body: some View {
+        let found = desk.results(model).map { ($0.tasks + $0.unestimated).compactMap { model.tasksById[$0.id] } }
+        let items = desk.blank ? model.state.visible : found ?? []
+        SelectionHeader(items: items)
+            // What no longer fits after a change isn't selected any more.
+            .onChange(of: items.map(\.id)) { _, ids in
+                model.selected.formIntersection(ids)
+                if ids.isEmpty { model.deselect() }
             }
-            .padding(.leading, 16)
-            .frame(minHeight: 44)
-            .background(Color.tray, in: Capsule())
-            .overlay(Capsule().strokeBorder(focused ? Color.blueInk : Color.line, lineWidth: 1).allowsHitTesting(false))
-            Button("Cancel") { dismiss() }.frame(minHeight: 44)
-        }
-        .padding(.horizontal, 20).padding(.bottom, 12)
-    }
-
-    private func filters(_ tasks: [Item]) -> some View {
-        let tags = Set(tasks.flatMap(\.tags)).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
-        return ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                filter("Status", value: $status, choices: ["Open", "Done", "Blocked", "Ready", "Overdue", "Unplanned"].map { ($0, $0) })
-                filter("List", value: $folder, choices: [(Self.inbox, "Inbox")] + folders.map { ($0.id, $0.name) })
-                filter("Tag", value: $tag, choices: tags.map { ($0, $0) })
-                Button {
-                    focused = false
-                    choosingDates = true
-                } label: {
-                    let date = range.map { interval in
-                        interval.lowerBound.label("d MMM") + " – " + interval.upperBound.label("d MMM")
-                    }
-                    filterLabel(date ?? "Date", active: range != nil)
-                }
-                filter("Priority", value: $priority,
-                       choices: ["none", "low", "medium", "high"].map { ($0, $0.capitalized) })
-                if hasFilters { Button("Clear filters") { clearFilters() }.frame(minHeight: 44) }
-            }.padding(.horizontal, 20)
-        }
-    }
-
-    @ViewBuilder private func filter(_ label: String, value: Binding<String>, choices: [(String, String)]) -> some View {
-        let selected = choices.first { $0.0 == value.wrappedValue }?.1
-        if let selected {
-            Button { value.wrappedValue = "" } label: {
-                filterLabel("\(label): \(selected)", active: true, symbol: "xmark")
-            }
-            .accessibilityLabel("Clear \(label) filter, \(selected)")
-        } else {
-            Menu {
-                Picker(label, selection: value) {
-                    Text("Any").tag("")
-                    ForEach(choices, id: \.0) { key, text in Text(text).tag(key) }
-                }
-            } label: {
-                filterLabel(label, active: false)
-            }
-            .disabled(choices.isEmpty)
-        }
-    }
-
-    private func filterLabel(_ label: String, active: Bool, symbol: String = "chevron.down") -> some View {
-        HStack(spacing: 8) {
-            Text(label)
-            Image(systemName: symbol).iconFont(10, weight: .semibold)
-        }
-        .font(.bodyText(13, bold: true))
-        .foregroundStyle(active ? Color.blueInk : Color.ink)
-        .padding(.horizontal, 14).padding(.vertical, 9)
-        .background(active ? Color.wash : Color.sheet, in: Capsule())
-        .overlay(Capsule().strokeBorder(active ? Color.blueInk : Color.line, lineWidth: 0.7))
-        .frame(minHeight: 44).contentShape(Rectangle())
-    }
-
-    private func group(_ name: String, color: Color, items: [Item]) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                RoundedRectangle(cornerRadius: 2).fill(color).frame(width: 10, height: 10)
-                Text(name).sectionLabel()
-            }.padding(.leading, 2)
-            if items.count > 40 {
-                LazyVStack(spacing: 0) {
-                    ForEach(items) { item in
-                        if item.id != items.first?.id { Divider() }
-                        TaskLine(item: item, query: term)
-                    }
-                }.surface()
-            } else {
-                TaskGroup(items: items, query: term)
-            }
-        }
-    }
-
-    private func privateRow(_ count: Int) -> some View {
-        HStack {
-            Image(systemName: "lock")
-            Text(count == 1 ? "1 private list hidden" : "\(count) private lists hidden")
-            Spacer()
-            Button("Unlock") { Task { await model.unlock() } }
-                .foregroundStyle(Color.blueInk).frame(minHeight: 44)
-        }
-        .font(.bodyText(14)).foregroundStyle(Color.muted)
-        .padding(.vertical, 6)
-        .overlay(alignment: .top) { Divider() }
-    }
-
-    private func historyRows(_ recent: [String]) -> some View {
-        DisclosureGroup("Recent searches", isExpanded: $showHistory) {
-            if recent.isEmpty { Text("No recent searches").foregroundStyle(Color.muted) }
-            ForEach(recent, id: \.self) { text in
-                Button {
-                    query = text
-                    clearFilters()
-                    showHistory = false
-                } label: {
-                    Label(text, systemImage: "clock.arrow.circlepath")
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                }
-            }
-            if !recent.isEmpty { Button("Clear recent searches") { history.clear() }.frame(minHeight: 44) }
-        }
-        .font(.bodyText(15)).padding(.vertical, 12)
-        .overlay(alignment: .top) { Divider() }
-    }
-
-    private func remember(_ results: [Item]) {
-        guard !term.isEmpty, !model.state.unlocked, let match = results.first,
-              model.state.folder(match.listId)?.isPrivate != true else { return }
-        history.save(term, matching: match)
-    }
-
-    private func clearFilters() {
-        status = ""
-        priority = ""
-        folder = ""
-        tag = ""
-        range = nil
     }
 }
 
-private struct SearchRangePicker: View {
+// MARK: The words
+
+private struct SearchField: View {
+    @Environment(Planner.self) private var model
     @Environment(\.dismiss) private var dismiss
-    @Binding var range: ClosedRange<Date>?
+    @Bindable var desk: SearchDesk
+    let takesFocus: Bool
+    @FocusState private var focused: Bool
+    @State private var asked = false
+    var body: some View {
+        HStack(spacing: 16) {
+            HStack(spacing: 10) {
+                Image(systemName: "magnifyingglass").foregroundStyle(Color.muted).accessibilityHidden(true)
+                TextField("Search tasks and notes", text: $desk.filter.query)
+                    .focused($focused).submitLabel(.search).autocorrectionDisabled()
+                    .textInputAutocapitalization(.never).accessibilityIdentifier("TaskSearch")
+                if !desk.filter.query.isEmpty {
+                    Button { desk.filter.query = ""; focused = true } label: {
+                        Image(systemName: "xmark.circle.fill").iconFont(22).foregroundStyle(Color.muted.opacity(0.75)).frame(width: 44, height: 44)
+                    }.accessibilityLabel("Clear search")
+                }
+            }
+            .padding(.leading, 16).frame(minHeight: 44).background(Color.tray, in: Capsule())
+            .overlay(Capsule().strokeBorder(focused ? Color.blueInk : Color.line, lineWidth: 1).allowsHitTesting(false))
+            if takesFocus { Button("Cancel") { dismiss() }.frame(minHeight: 44) }
+        }
+        // The field must really own the keyboard when Search opens: the first keystrokes go to it.
+        .onAppear { if takesFocus, !asked, !model.selecting { focused = true } }
+        .task {
+            guard takesFocus, !asked else { return }
+            asked = true
+            // Only when the push transition dropped the request above: ask again once it has landed.
+            try? await Task.sleep(for: .milliseconds(400))
+            if !focused, desk.filter.isEmpty, !model.selecting, model.modal == nil, model.path.last == .search { focused = true }
+        }
+    }
+}
+
+// MARK: Filters
+
+private struct SearchFilters: View {
+    @Environment(Planner.self) private var model
+    @Bindable var desk: SearchDesk
+    @State private var choosingDates = false
+    @State private var askingTime = false
+    @State private var time = ""
+    @Environment(\.scenePhase) private var phase
+    var body: some View {
+        let filter = desk.filter
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                choice("Status", Planner.statuses.first { $0.0 == filter.status }?.1, clear: { desk.filter.status = nil }) {
+                    ForEach(Planner.statuses, id: \.0) { id, name in Button(name) { desk.filter.status = id } }
+                }
+                choice("List", filter.listId.map(model.listName), clear: { desk.filter.listId = nil }) {
+                    Button("Inbox") { desk.filter.listId = SearchFilter.inbox }
+                    ForEach(model.state.folders.filter { !$0.isPrivate || model.state.unlocked }) { list in Button(list.name) { desk.filter.listId = list.id } }
+                }
+                choice("Tag", filter.tag.map { "#" + $0 }, clear: { desk.filter.tag = nil }) { TagChoices { desk.filter.tag = $0 } }
+                choice("Date", Planner.dates(filter), clear: { dates() }) {
+                    ForEach([1, 7, 30], id: \.self) { days in Button(Planner.nextDays(days)) { dates(days: days) } }
+                    Button("Choose dates…") { choosingDates = true }
+                }
+                choice("Priority", filter.priority?.capitalized, clear: { desk.filter.priority = nil }) {
+                    ForEach(["high", "medium", "low", "none"], id: \.self) { value in Button(value.capitalized) { desk.filter.priority = value } }
+                }
+                choice("Length", Planner.length(filter), clear: { length() }) {
+                    ForEach([15, 30, 45, 60, 120], id: \.self) { n in Button(n.durationLabel + " available") { length(minutes: n) }.accessibilityLabel("\(n.durationLabel) available".inWords) }
+                    Button("Other time…") { time = ""; askingTime = true }
+                    Divider()
+                    Button("Length is set") { length(estimated: true) }
+                    Button("No length yet") { length(estimated: false) }
+                }
+                if filter.narrows { Button("Clear filters") { desk.filter = SearchFilter(query: filter.query) }.frame(minHeight: 44) }
+            }.padding(.horizontal, 20)
+        }.padding(.bottom, 8)
+            .alert("How much time do you have?", isPresented: $askingTime) {
+                TextField("Minutes", text: $time).numberKeys(decimal: false)
+                Button("Show") { if let minutes = minutesTyped(time) { length(minutes: minutes) } }.disabled(minutesTyped(time) == nil)
+                Button("Cancel", role: .cancel) {}
+            } message: { Text("Enter 1 to 1440 minutes.") }
+            .sheet(isPresented: $choosingDates) {
+                SearchDates(filter: $desk.filter, now: model.now, firstWeekday: model.state.settings.firstWeekday)
+                    .presentationDetents([.medium, .large]).presentationBackground(Color.paper).privacyShield(phase)
+            }
+    }
+    private func dates(days: Int? = nil) { desk.filter.days = days; desk.filter.start = nil; desk.filter.end = nil }
+    private func length(minutes: Int? = nil, estimated: Bool? = nil) { desk.filter.minutes = minutes; desk.filter.estimated = estimated }
+
+    /// The menu stays where it is once something is chosen: one that goes away while it closes leaves its animation unfinished.
+    private func choice(_ label: String, _ chosen: String?, clear: @escaping () -> Void, @ViewBuilder options: () -> some View) -> some View {
+        HStack(spacing: 0) {
+            Menu(content: options) {
+                HStack(spacing: 8) {
+                    Text(chosen.map { label == "Date" || label == "Length" ? $0 : "\(label): \($0)" } ?? label)
+                    if chosen == nil { Image(systemName: "chevron.down").iconFont(10, weight: .semibold) }
+                }.padding(.leading, 14).padding(.trailing, chosen == nil ? 14 : 2).frame(minHeight: 44).contentShape(Rectangle())
+            }.accessibilityLabel(chosen.map { "\(label): \($0.inWords)" } ?? label)
+            if let chosen {
+                Button(action: clear) { Image(systemName: "xmark").iconFont(10, weight: .semibold).frame(minWidth: 40, minHeight: 44).contentShape(Rectangle()) }
+                    .accessibilityLabel("Clear \(label) filter, \(chosen.inWords)")
+            }
+        }
+        .font(.bodyText(13, bold: true)).foregroundStyle(chosen == nil ? Color.ink : Color.blueInk)
+        .background(chosen == nil ? Color.sheet : Color.wash, in: Capsule().inset(by: 4))
+        .overlay(Capsule().inset(by: 4).strokeBorder(chosen == nil ? Color.line : Color.blueInk, lineWidth: 0.7).allowsHitTesting(false))
+    }
+}
+/// Apart, so the tags of the whole library aren't gathered while someone types.
+private struct TagChoices: View {
+    @Environment(Planner.self) private var model
+    let choose: (String) -> Void
+    var body: some View {
+        let tags = Set(model.state.visible.flatMap(\.tags)).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        if tags.isEmpty { Text("None yet") }
+        ForEach(tags, id: \.self) { tag in Button("#" + tag) { choose(tag) } }
+    }
+}
+private struct SearchDates: View {
+    @Environment(\.dismiss) private var dismiss
+    @Binding var filter: SearchFilter
     @State private var from: Date
     @State private var through: Date
     private var calendar: Calendar
 
-    init(range: Binding<ClosedRange<Date>?>, now: Date, firstWeekday: Int) {
-        _range = range
-        _from = State(initialValue: range.wrappedValue?.lowerBound ?? now)
-        _through = State(initialValue: range.wrappedValue?.upperBound ?? now)
+    init(filter: Binding<SearchFilter>, now: Date, firstWeekday: Int) {
+        _filter = filter
+        _from = State(initialValue: filter.wrappedValue.start?.planDate ?? now)
+        _through = State(initialValue: filter.wrappedValue.end?.planDate ?? now)
         calendar = .autoupdatingCurrent
         if firstWeekday > 0 { calendar.firstWeekday = firstWeekday }
     }
-
     var body: some View {
         VStack(spacing: 20) {
             HStack {
                 Button("Cancel") { dismiss() }
                 Spacer()
-                Text("Dates").font(.head(20))
+                Text("Dates").font(.head(20)).accessibilityAddTraits(.isHeader)
                 Spacer()
                 Button("Apply") {
-                    range = calendar.startOfDay(for: from)...calendar.startOfDay(for: through)
+                    filter.days = nil
+                    filter.start = Dates.day(from)
+                    filter.end = Dates.day(through)
                     dismiss()
                 }
-            }
-            DatePicker("From", selection: $from, displayedComponents: .date)
-                .onChange(of: from) { if through < from { through = from } }
+            }.frame(minHeight: 44)
+            DatePicker("From", selection: $from, displayedComponents: .date).onChange(of: from) { if through < from { through = from } }
             DatePicker("Through", selection: $through, in: from..., displayedComponents: .date)
             Text("Shows tasks with a deadline or a work block in this range.")
                 .font(.bodyText(14)).foregroundStyle(Color.muted).frame(maxWidth: .infinity, alignment: .leading)
-            Button("Clear date filter") {
-                range = nil
-                dismiss()
-            }.frame(minHeight: 44)
         }
-        .padding(20)
-        .environment(\.calendar, calendar)
-        .tint(Color.blueInk)
+        .padding(20).environment(\.calendar, calendar).tint(Color.blueInk)
+    }
+}
+
+// MARK: Before anything is asked
+
+/// What was opened from here last, and every task by its list.
+private struct SearchStart: View {
+    private struct Reading: Hashable { let change: Int; let unlocked: Bool }
+    @Environment(Planner.self) private var model
+    let desk: SearchDesk
+    let all: Bool
+    @State private var recent = [RecentItem]()
+    var body: some View {
+        if !model.selecting, !recent.isEmpty {
+            HStack {
+                Text("Recent").sectionLabel()
+                Spacer()
+                Button { recent = []; model.forgetRecent() } label: { Text("Clear").font(.type(.labelLg)).foregroundStyle(Color.blueInk).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle()) }
+                    .accessibilityLabel("Clear recent")
+            }
+            VStack(spacing: 0) {
+                ForEach(recent, id: \.key) { item in
+                    if item.key != recent.first?.key { Divider() }
+                    PageLink(title: item.kind == "tag" ? "#" + item.name : item.name, icon: SearchKind.icon(item.kind)) {
+                        if item.kind == "tag" { desk.filter = SearchFilter(tag: item.id) } else { model.path.append(SearchKind.page(item.kind, item.id)) }
+                    }
+                }
+            }.surface()
+        }
+        HiddenLists()
+        Color.clear.frame(height: 0).task(id: Reading(change: model.changes, unlocked: model.state.unlocked)) { recent = await model.readRecent() }
+        if all { tasks }
+        else { Text("Find tasks by their words, or choose a filter.").foregroundStyle(Color.muted).padding(.vertical, 12) }
+    }
+    @ViewBuilder private var tasks: some View {
+        let byList = Dictionary(grouping: model.state.visible) { $0.listId ?? SearchFilter.inbox }
+        if byList.isEmpty {
+            Text("Find tasks, lists, tags, templates and trackers by their words, or choose a filter.").foregroundStyle(Color.muted).padding(.vertical, 12)
+        } else if !model.selecting {
+            HStack {
+                Text("All tasks").sectionText()
+                Spacer()
+                Button("Select") { model.selecting = true }.frame(minHeight: 44).font(.type(.labelLg)).foregroundStyle(Color.blueInk)
+            }.padding(.top, 8)
+        }
+        if let inbox = byList[SearchFilter.inbox] { group("Inbox", .muted, inbox) }
+        ForEach(model.state.folders) { list in if let items = byList[list.id] { group(list.name, .folder(list.color), items) } }
+    }
+    @ViewBuilder private func group(_ name: String, _ color: Color, _ items: [Item]) -> some View {
+        HStack(spacing: 8) {
+            RoundedRectangle(cornerRadius: 2).fill(color).frame(width: 10, height: 10).accessibilityHidden(true)
+            Text(name).sectionLabel()
+        }.padding(.leading, 2).padding(.top, 12).padding(.bottom, 8)
+        ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+            TaskLine(item: item).rowSurface(first: index == 0, last: index == items.count - 1)
+        }
+    }
+}
+private enum SearchKind {
+    static func icon(_ kind: String) -> String {
+        switch kind {
+        case "list": "folder"
+        case "tag": "number"
+        case "template": "doc.on.doc"
+        case "tracker": "chart.line.uptrend.xyaxis"
+        default: "checkmark.circle"
+        }
+    }
+    static func page(_ kind: String, _ id: String) -> Page {
+        switch kind {
+        case "list": .folder(id)
+        case "template": .template(id)
+        case "tracker": .tracker(id)
+        default: .item(id)
+        }
+    }
+}
+private struct HiddenLists: View {
+    @Environment(Planner.self) private var model
+    var body: some View {
+        let count = model.state.unlocked || model.selecting ? 0 : model.state.folders.count(where: \.isPrivate)
+        if count > 0 {
+            HStack {
+                Image(systemName: "lock").accessibilityHidden(true)
+                Text(counted(count, "private list") + " hidden")
+                Spacer()
+                Button("Unlock") { Task { await model.unlock() } }.foregroundStyle(Color.blueInk).frame(minWidth: 44, minHeight: 44)
+            }.font(.bodyText(14)).foregroundStyle(Color.muted).padding(.top, 8)
+        }
+    }
+}
+
+// MARK: What was found
+
+/// What was found, by kind. Tasks keep the order of the answer; those with the same way to them stand under it once.
+struct SearchFindings: View {
+    @Environment(Planner.self) private var model
+    let desk: SearchDesk
+    /// Offers to keep the filter as a Smart List.
+    var save: (() -> Void)?
+    /// A Smart List holds tasks and nothing else.
+    var onlyTasks = false
+    var body: some View {
+        if let found = desk.results(model), let filter = desk.answer?.filter {
+            let tasks = found.tasks.filter { model.tasksById[$0.id] != nil }, unknown = found.unestimated.filter { model.tasksById[$0.id] != nil }
+            let total = tasks.count + unknown.count + (onlyTasks ? 0 : found.lists.count + found.tags.count + found.templates.count + found.trackers.count)
+            if total == 0 { nothing(filter) }
+            else if !model.selecting {
+                ViewThatFits(in: .horizontal) {
+                    HStack { sum(total); Spacer(minLength: 12); buttons(!tasks.isEmpty) }
+                    VStack(alignment: .leading, spacing: 0) { sum(total); buttons(!tasks.isEmpty) }
+                }
+            }
+            rows(filter.minutes.map { "Fits in " + $0.durationLabel } ?? "Tasks", tasks, filter)
+            rows("No length yet", unknown, filter, measure: true)
+            if !onlyTasks && !model.selecting {
+                lines("Lists", "list", found.lists.map { ($0, model.listName($0)) }, filter)
+                lines("Tags", "tag", found.tags.map { ($0, "#" + $0) }, filter)
+                lines("Templates", "template", found.templates.map { ($0.id, $0.name) }, filter)
+                lines("Trackers", "tracker", found.trackers.compactMap { id in model.state.tracking.item(id).map { (id, model.state.tracking.displayName($0)) } }, filter)
+                HiddenLists()
+            }
+        } else { Text("Searching…").font(.bodyText(14)).foregroundStyle(Color.muted).padding(.vertical, 12) }
+    }
+    private func sum(_ total: Int) -> some View { Text(counted(total, "result")).font(.bodyText(14)).foregroundStyle(Color.muted).padding(.vertical, 12) }
+    private func buttons(_ selects: Bool) -> some View {
+        HStack(spacing: 20) {
+            if let save { Button("Save as Smart List", action: save).frame(minHeight: 44).foregroundStyle(Color.blueInk) }
+            if selects { Button("Select") { model.selecting = true }.frame(minHeight: 44) }
+        }.font(.type(.labelLg)).foregroundStyle(Color.blueInk)
+    }
+    private func nothing(_ filter: SearchFilter) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Nothing found").font(.type(.titleMd))
+            Text(onlyTasks ? "Tasks appear here when they fit: \(model.words(filter))." : "Try fewer words or filters.").foregroundStyle(Color.muted)
+            if !onlyTasks { Button("Clear search") { desk.filter = SearchFilter() }.frame(minHeight: 44).foregroundStyle(Color.blueInk) }
+            if let save, filter.narrows { Button("Save as Smart List", action: save).frame(minHeight: 44).foregroundStyle(Color.blueInk) }
+        }.foregroundStyle(Color.ink).padding(.vertical, 16)
+    }
+    private func open(_ kind: String, _ id: String, _ filter: SearchFilter) {
+        Task { await model.remember(kind, id, filter.query) }
+        if kind == "tag" { desk.filter = SearchFilter(tag: id) } else { model.path.append(SearchKind.page(kind, id)) }
+    }
+    @ViewBuilder private func rows(_ title: String, _ hits: [SearchHit], _ filter: SearchFilter, measure: Bool = false) -> some View {
+        if !hits.isEmpty {
+            LengthText("\(title) · \(hits.count)").sectionLabel().padding(.top, 8)
+            ForEach(Array(hits.enumerated()), id: \.element.id) { index, hit in
+                if let item = model.tasksById[hit.id] {
+                    let first = index == 0 || !together(hits[index - 1], hit), last = index == hits.count - 1 || !together(hit, hits[index + 1])
+                    if first { Text(model.way(hit)).font(.bodyText(13)).foregroundStyle(Color.muted).padding(.top, 10).padding(.bottom, 6).accessibilityAddTraits(.isHeader) }
+                    HStack(spacing: 0) {
+                        TaskLine(item: item, query: filter.query, extra: LineExtra(open: { open("task", item.id, filter) }))
+                        if measure && !model.selecting {
+                            Button { model.modal = .length(item.id) } label: { Image(systemName: "hourglass").iconFont(17).foregroundStyle(Color.blueInk).frame(width: 48, height: 48).contentShape(Rectangle()) }
+                                .buttonStyle(.borderless).accessibilityLabel("Set the length of \(item.title)")
+                        }
+                    }.rowSurface(first: first, last: last)
+                }
+            }
+        }
+    }
+    /// In the same place, so the way there is said once.
+    private func together(_ a: SearchHit, _ b: SearchHit) -> Bool { a.parents == b.parents && model.tasksById[a.id]?.listId == model.tasksById[b.id]?.listId }
+    @ViewBuilder private func lines(_ title: String, _ kind: String, _ found: [(id: String, name: String)], _ filter: SearchFilter) -> some View {
+        if !found.isEmpty {
+            Text("\(title) · \(found.count)").sectionLabel().padding(.top, 18).padding(.bottom, 8)
+            VStack(spacing: 0) {
+                ForEach(found, id: \.id) { id, name in
+                    if id != found.first?.id { Divider() }
+                    PageLink(title: name, icon: SearchKind.icon(kind)) { open(kind, id, filter) }
+                }
+            }.surface()
+        }
+    }
+}
+
+// MARK: How long a task takes
+
+struct LengthRow: View {
+    @Environment(Planner.self) private var model
+    let item: Item
+    var body: some View {
+        Button { model.modal = .length(item.id) } label: {
+            HStack {
+                Label("Length", systemImage: "hourglass").foregroundStyle(Color.ink)
+                Spacer(minLength: 12)
+                LengthText(item.estimateMin?.durationLabel ?? "Not set").foregroundStyle(item.estimateMin == nil ? Color.muted : Color.blueInk)
+                if !model.isArchived { Image(systemName: "chevron.right").iconFont(13, weight: .semibold).foregroundStyle(Color.muted).accessibilityHidden(true) }
+            }.padding(.horizontal, 14).frame(minHeight: 52).contentShape(Rectangle())
+        }.buttonStyle(.plain).surface().disabled(model.isArchived)
+    }
+}
+/// One tap for the usual lengths, or any other number of minutes.
+struct LengthSheet: View {
+    static let usual = [15, 30, 45, 60, 90, 120]
+    @Environment(Planner.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let id: String
+    @State private var typed = ""
+    var body: some View {
+        let item = model.tasksById[id], minutes = minutesTyped(typed)
+        EditorForm(title: "Length", enabled: minutes != nil, save: { model.setLength(id, minutes) }, changed: !typed.isEmpty, isPrivate: !model.state.isPublic([id])) {
+            Section {
+                Text(item?.title ?? "").font(.type(.titleMd))
+                MinuteChoices(usual: Self.usual, chosen: item?.estimateMin) { if model.setLength(id, $0) { dismiss() } }
+            } header: { Text("How long will it take?") }
+            Section { MinuteField(typed: $typed) }
+            if item?.estimateMin != nil { Button("Remove length", role: .destructive) { if model.setLength(id, nil) { dismiss() } }.foregroundStyle(Color.signal) }
+        }.presentationDetents([.medium, .large])
+    }
+}
+struct MinuteChoices: View {
+    let usual: [Int]
+    let chosen: Int?
+    let choose: (Int) -> Void
+    var body: some View {
+        Wrap {
+            ForEach(usual, id: \.self) { n in
+                Button { choose(n) } label: { Text(n.durationLabel).chip(active: chosen == n).frame(minHeight: 44).contentShape(Rectangle()) }
+                    .buttonStyle(.borderless).accessibilityLabel(n.durationLabel.inWords).accessibilityAddTraits(chosen == n ? .isSelected : [])
+            }
+        }
+    }
+}
+struct MinuteField: View {
+    @Binding var typed: String
+    @FocusState private var focused: Bool
+    var body: some View {
+        HStack {
+            Text("Other length")
+            TextField("Minutes", text: $typed).numberKeys(decimal: false).multilineTextAlignment(.trailing).focused($focused).accessibilityLabel("Minutes")
+        }
+        // What stands there is replaced by what is typed: a tap beside the number would put the new digits in front of it.
+        .onChange(of: focused) {
+            guard focused, !typed.isEmpty else { return }
+            Task { UIApplication.shared.sendAction(#selector(UIResponder.selectAll(_:)), to: nil, from: nil, for: nil) }
+        }
+        if !typed.isEmpty, minutesTyped(typed) == nil { Text("Enter 1 to 1440 minutes.").font(.type(.bodySm)).foregroundStyle(Color.signal) }
     }
 }

@@ -243,18 +243,16 @@ struct BlockedDialog: View {
                 Text(action.reason(model.state)).multilineTextAlignment(.center)
                 Text("The override is saved in your history.").font(.bodyText(14)).foregroundStyle(Color.muted).multilineTextAlignment(.center)
                 Divider()
+                if let task = action.blocker(model.state) {
+                    Button { model.view(task.id) } label: { Text("View prerequisite").tonalButton() }.accessibilityHint("Opens \(task.title)")
+                    Button { model.work(on:task.id) } label: { Text("Work on prerequisite").tonalButton() }.accessibilityHint("Plans time for \(task.title)")
+                }
                 Button {
                     model.blockedAction = nil
                     if action.finishing { model.finish(action.ids,overrideBlocked:true) }
                     else { model.toggle(action.ids,complete:true,confirmed:true,occurrence:action.occurrence,overrideBlocked:true) }
                 } label: { Text("Complete anyway").fullButton() }
-                HStack {
-                    Button { model.blockedAction = nil } label: { Text("Cancel").frame(maxWidth:.infinity,minHeight:44).contentShape(Rectangle()) }
-                    if let task = action.blocker(model.state) {
-                        Button { model.view(task.id) } label: { Text("View").foregroundStyle(Color.blueInk).frame(maxWidth:.infinity,minHeight:44).contentShape(Rectangle()) }
-                            .accessibilityLabel("View \(task.title)")
-                    }
-                }
+                Button { model.blockedAction = nil } label: { Text("Cancel").frame(maxWidth:.infinity,minHeight:44).contentShape(Rectangle()) }
             }.padding(20).surface().frame(maxWidth:360).padding(24).accessibilityAddTraits(.isModal)
         }
     }
