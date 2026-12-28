@@ -164,6 +164,16 @@ internal class TemplateDraft(private val model: Planner, val source: Template, v
     private fun mayLink(from: String, to: String) =
         runCatching { Tree(plan().associateBy { it.id }).checkDependency(from, to, current().links) }.isSuccess
 
+    /** A step that was moved inside one it waits on, or around one, can't be saved. Opens the inner one, which is
+     * the one to move out again, and says which two they are. */
+    fun tangle(): String? {
+        val plan = plan().associateBy { it.id }
+        val tree = Tree(plan)
+        val link = current().links.firstOrNull { tree.related(it.from, it.to) } ?: return null
+        open(listOf(link.from, link.to).maxBy { id -> steps.first { it.key == id }.depth })
+        return "“${plan.getValue(link.to).title}” waits for “${plan.getValue(link.from).title}”. A task can’t wait on its own steps, or a step on its own task."
+    }
+
     // ---- The steps
 
     fun rename(id: String, title: String) { steps = steps.map { if (it.key == id) it.copy(title = title) else it } }
@@ -242,16 +252,20 @@ private fun Planner.templateToEdit(id: String): Pair<Template, Boolean>? {
         if (draft.changed) model.ask("Discard changes?", "What you changed in this template hasn’t been saved.", "Discard", action = ::close) else close()
     }
     fun save() {
-        if (id != NEW_TEMPLATE && !draft.changed || model.save("Template saved") { it.saveTemplate(codec.encodeToString(draft.template())) }) close()
+        val tangle = draft.tangle()
+        if (tangle != null) model.error = tangle
+        else if (id != NEW_TEMPLATE && !draft.changed || model.save("Template saved") { it.saveTemplate(codec.encodeToString(draft.template())) }) close()
     }
     val changed by remember(draft) { derivedStateOf { draft.changed } }
     BackHandler(changed && model.modal == null, ::leave)
     val steps = draft.steps
     val scroll = rememberLazyListState()
     var drag by remember { mutableStateOf<StepDrag?>(null) }
-    LaunchedEffect(draft.newest) {
-        val at = draft.steps.indexOfFirst { it.key == draft.newest }
-        if (at >= 0) scroll.scrollToItem(ABOVE_STEPS + at)
+    // The page follows the open step when it is new or moved out of sight.
+    val at = steps.indexOfFirst { it.key == draft.open }
+    LaunchedEffect(draft.open, at) {
+        withFrameNanos {}
+        if (at >= 0 && scroll.layoutInfo.visibleItemsInfo.none { it.key == draft.open }) scroll.scrollToItem(ABOVE_STEPS + at)
     }
     Column(Modifier.fillMaxSize()) {
         Header(title, ::leave) { TextButton(::save) { Text("Save") } }

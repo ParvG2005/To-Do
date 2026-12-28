@@ -34,7 +34,7 @@ class TemplateEditorTest : CoreScreenTest() {
     private fun trip(): String = keep(Template("", "Trip", listOf(
         Task("root", "Trip"), Task("pack", "Pack", parentId = "root"), Task("clothes", "Clothes", parentId = "pack"),
         Task("charger", "Charger", parentId = "pack"),
-        Task("tickets", "Tickets", parentId = "root", priority = "high", deadline = Deadline("2027-03-06"),
+        Task("tickets", "Tickets", notes = "Window seats if there are any", parentId = "root", priority = "high", deadline = Deadline("2027-03-06"),
             blocks = listOf(WorkBlock("b", "2027-03-04", "18:00", durationMin = 30)), alerts = listOf(Alert("a", "block", "b", offsetMin = -10))),
         Task("hotel", "Hotel", parentId = "root")), listOf(Dependency("tickets", "hotel")), "2027-03-01"))
 
@@ -158,6 +158,28 @@ class TemplateEditorTest : CoreScreenTest() {
         press("Move out one level")
         save()
         assertEquals(listOf("Trip", "-Pack", "--Charger", "-Clothes", "-Tickets", "-Hotel"), outline(id))
+    }
+    @Test fun theInnerStepIsOpenedWhenAStepWaitsOnOneInsideIt() {
+        val id = keep(Template("", "Trip", listOf(Task("root", "Trip"), Task("a", "Pack", parentId = "root"), Task("b", "Lists", parentId = "root")),
+            listOf(Dependency("b", "a")), day))
+        edit(id)
+        step("Lists")
+        press("Move inside Pack")
+        press("Close step")
+        tap("Save")
+        seen("“Pack” waits for “Lists”.")
+        tap("OK")
+        press("Move out one level")
+        save()
+        assertEquals(listOf("Trip", "-Pack", "-Lists"), outline(id))
+    }
+    @Test fun thePageFollowsAStepThatMovesOutOfSight() {
+        val id = keep(Template("", "Thesis", listOf(Task("root", "Thesis"), Task("a", "Chapter", parentId = "root")) + (1..40).map {
+            Task("s$it", "Section $it", parentId = "a") }, emptyList(), day))
+        edit(id)
+        step("Section 1")
+        press("Move out one level")
+        find(hasContentDescription("Step name") and hasSetTextAction()).assertIsDisplayed()
     }
     @Test fun aStepIsDroppedOnAnotherOrInsideIt() {
         fun list(vararg rows: String) = rows.map { NewStep(it.trimStart('-'), it.trimStart('-'), it.takeWhile { c -> c == '-' }.length) }
@@ -312,9 +334,11 @@ class TemplateEditorTest : CoreScreenTest() {
         step("Hotel")
         // Hotel waits on Tickets, so it cannot become one of its steps.
         press("Move inside Tickets")
+        press("Close step")
         tap("Save")
-        seen("A task can’t wait on its own steps")
+        seen("“Hotel” waits for “Tickets”. A task can’t wait on its own steps")
         tap("OK")
+        // The step to correct is open.
         assertNull(model.destinations.tryReceive().getOrNull())
         press("Move out one level")
         assertEquals(listOf("Trip", "-Pack", "--Clothes", "--Charger", "-Tickets", "-Hotel"), outline(id))
@@ -395,11 +419,19 @@ class TemplateEditorTest : CoreScreenTest() {
         step("Tickets")
         for (label in listOf("Move up", "Move down", "Move inside Pack", "Move out one level", "Remove step"))
             find(hasContentDescription(label)).assertHeightIsAtLeast(androidx.compose.ui.unit.Dp(48f)).assertWidthIsAtLeast(androidx.compose.ui.unit.Dp(48f))
+        find(hasText("Waits on / Blocks"))
         val texts = ui.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult), true)
         for (i in texts.fetchSemanticsNodes().indices) {
             val found = mutableListOf<TextLayoutResult>()
             texts[i].performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(found) }
-            for (layout in found) assertFalse("“${layout.layoutInput.text}” is cut", layout.didOverflowHeight)
+            for (layout in found) {
+                val text = layout.layoutInput.text.text
+                assertFalse("“$text” is cut", layout.didOverflowHeight)
+                for (line in 0 until layout.lineCount) {
+                    val end = layout.getLineEnd(line)
+                    if (end in 1 until text.length) assertFalse("“$text” breaks inside a word", text[end - 1].isLetterOrDigit() && text[end].isLetterOrDigit())
+                }
+            }
         }
     }
 }

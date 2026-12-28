@@ -371,11 +371,18 @@ private val times=listOf(0 to "At the time",10 to "10 min before",30 to "30 min 
 /** A group that stays closed until it is needed. Closed, it still says what it holds. */
 @Composable private fun Group(form:Creation,title:String,icon:ImageVector,value:String?,content:@Composable ColumnScope.()->Unit) {
     val open=title in form.task.open
+    val stack=LocalDensity.current.fontScale>1.3f
     Row(Modifier.fillMaxWidth().expander(open){form.toggle(title)}.heightIn(min=52.dp).padding(horizontal=14.dp,vertical=8.dp),
         horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically) {
         Icon(icon,null,Modifier.iconSize(20.dp),tint=colors.secondary)
-        Text(title,Modifier.weight(1f),style=type.bodyLarge)
-        if(!value.isNullOrBlank())Text(value,Modifier.widthIn(max=140.dp),style=type.labelLarge,color=colors.primary,maxLines=1,overflow=TextOverflow.Ellipsis)
+        @Composable fun Value(modifier:Modifier) {
+            if(!value.isNullOrBlank())Text(value,modifier,style=type.labelLarge,color=colors.primary,maxLines=1,overflow=TextOverflow.Ellipsis)
+        }
+        Column(Modifier.weight(1f)) {
+            Text(title,style=type.bodyLarge)
+            if(stack)Value(Modifier)
+        }
+        if(!stack)Value(Modifier.widthIn(max=140.dp))
         Icon(if(open)Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,null,Modifier.iconSize(),tint=colors.secondary)
     }
     if(open)DateFields(content)
