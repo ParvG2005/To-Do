@@ -197,6 +197,8 @@ internal fun Rig.checkCaptureBlockJson() {
     val capture = codec.decodeFromString<ParsedCapture>(json)
     assertEquals("Team sync", capture.title, json)
     assertEquals("14:00", capture.block?.time, json)
+    val range = store.parseInList("Team sync tomorrow 2pm to 3:30pm", null)
+    assertTrue("\"durationMin\":90" in range && "\"title\":\"Team sync\"" in range, range)
 }
 
 /** The store cannot depend on the scheduler. Compare its queue inputs and every

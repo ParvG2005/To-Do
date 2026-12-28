@@ -99,6 +99,46 @@ class ParserFixturesTest {
         assertEquals("Take pill", pill.title); assertEquals(listOf("21:00"), pill.repeatRule?.times); assertEquals(-10, pill.alerts.single().offsetMin)
     }
 
+    /** “9am to 10am” is a time to work on it, like “9am for 60 min”. Only the capture bar reads ranges. */
+    @Test fun aStartAndEndTimeMakeABlock() {
+        val capture = DateParser(env, ranges = true)
+        for ((input, date, time, minutes) in listOf(
+            listOf("Gym 11am to 12pm", "2026-12-15", "11:00", 60),
+            listOf("Gym tomorrow 9am to 10am", "2026-12-16", "09:00", 60),
+            listOf("Gym tomorrow from 9am till 10:30am", "2026-12-16", "09:00", 90),
+            listOf("Gym 9-10am tomorrow", "2026-12-16", "09:00", 60),
+            listOf("Gym tomorrow 9 - 10 am", "2026-12-16", "09:00", 60),
+            listOf("Gym tomorrow at 9:30–11am", "2026-12-16", "09:30", 90),
+            listOf("Gym tomorrow 14:00-15:30", "2026-12-16", "14:00", 90),
+            listOf("Gym tomorrow 11-1pm", "2026-12-16", "11:00", 120),
+            listOf("Gym tomorrow 10am to noon", "2026-12-16", "10:00", 120),
+            listOf("Gym tomorrow 11pm to 1am", "2026-12-16", "23:00", 120),
+            listOf("Gym fri 5-6pm", "2026-12-18", "17:00", 60),
+        )) {
+            val c = capture.parse(input as String)
+            assertEquals("Gym", c.title, input)
+            assertNull(c.deadline, input)
+            assertEquals(listOf(date, time, minutes), c.block?.let { listOf(it.date, it.time, it.durationMin) }, input)
+        }
+        for (input in listOf("Gym 9-10am every Tue", "Gym every Tue 9am to 10am", "Gym every Tue 9-10am remind me 10 min before")) {
+            val c = capture.parse(input)
+            assertEquals("Gym", c.title, input)
+            assertEquals(listOf(3), c.repeatRule?.weekdays, input)
+            assertEquals("09:00", c.block?.time, input); assertEquals(60, c.block?.durationMin, input)
+        }
+    }
+
+    @Test fun numbersThatAreNotATimeRangeStay() {
+        val capture = DateParser(env, ranges = true)
+        for (literal in listOf("Read pages 9-10", "Read chapters 3 to 5", "Move standup from 9am to 10am", "Shift gym 5pm to 6pm",
+            "Party 9pm to 9pm", "Trip 5pm to 3pm", "Pay rent 5/1 9-10am", "Order 12-9-10am", "9am to 10am")) {
+            val c = capture.parse(literal)
+            assertEquals(literal, c.title, literal)
+            assertNull(c.deadline, literal); assertNull(c.block, literal); assertNull(c.repeatRule, literal)
+        }
+        assertEquals("Gym tomorrow 9am to 10am", parser.parse("Gym tomorrow 9am to 10am").title, "ranges are off unless asked for")
+    }
+
     @Test fun commonWaysToWriteADay() {
         for ((input, title, due) in listOf(
             Triple("Doctor day after tomorrow 5pm", "Doctor", "2026-12-17 17:00"),

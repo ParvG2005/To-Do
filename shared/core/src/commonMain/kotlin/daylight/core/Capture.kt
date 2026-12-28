@@ -31,9 +31,47 @@ private val partOfDay = Regex("(?:morning|afternoon|evening|night)\\b.*", RegexO
 private val dailyWord = Regex("^(.*\\S)\\s+(?:everyday|daily)((?:\\s+(?:at\\s+)?$timePart)?(?:\\s+for\\s+\\d+\\s*(?:min|m|h|hour|hours))?)$", RegexOption.IGNORE_CASE)
 private val nthOfMonth = Regex("\\s+(?:on\\s+)?(?:the\\s+)?(\\d{1,2}$nth)\\s+of\\s+every\\s+month\\b", RegexOption.IGNORE_CASE)
 private val timeAfterEvery = Regex("^(.*\\S)(\\s+every\\s+\\S.*?),?\\s+(?:at\\s+)?($timePart(?:\\s+for\\s+\\d+\\s*(?:min|m|h|hour|hours))?)$", RegexOption.IGNORE_CASE)
+private val timeRange = Regex("(?<![\\w/.:–—-])(?:(from|at)\\s+)?($timePart|(?:1[0-2]|0?[1-9])(?::[0-5]\\d)?)\\s*(?:-|–|—|\\bto\\b|\\btill\\b|\\buntil\\b)\\s*($timePart)(?![\\w:])", RegexOption.IGNORE_CASE)
+private val rangeEnd = Regex("\\d\\s*[-–—]\\s*$timePart(?![\\w:])", RegexOption.IGNORE_CASE)
+private val repeatWords = Regex("\\s+(?:every\\s+\\S.*|everyday|daily)$", RegexOption.IGNORE_CASE)
+/** “Move standup from 9am to 10am” names an old and a new time, not when to work on it. */
+private val changesTime = Regex("^(?:move|shift|change|reschedule|push|postpone|delay)\\b", RegexOption.IGNORE_CASE)
 
-class DateParser(private val env: Environment) {
-    fun parse(input: String): ParsedCapture = parseReminder(input, env, ::parseBase) ?: parseBase(input)
+/** With [ranges], “9am to 10am” is read as “9am for 60 min”. The assistant reads requests without it. */
+class DateParser(private val env: Environment, private val ranges: Boolean = false) {
+    fun parse(input: String): ParsedCapture = parseReminder(input, env, ::parseRange) ?: parseRange(input)
+
+    private fun parseRange(input: String): ParsedCapture {
+        if (!ranges) return parseBase(input)
+        val typed = input.trim()
+        val keep = ParsedCapture(typed)
+        val range = timeRange.find(typed) ?: return if (rangeEnd.containsMatchIn(typed)) keep else parseBase(typed)
+        if (changesTime.containsMatchIn(typed)) return keep
+        val (connector, from, to) = range.destructured
+        val (start, minutes) = span(from.lowercase(), to.lowercase()) ?: return keep
+        val rest = typed.substring(range.range.last + 1)
+        val repeat = repeatWords.find(rest)?.value.orEmpty()
+        val time = LocalTime.fromSecondOfDay(start * 60).toString().take(5)
+        val at = if (connector.isEmpty()) "" else "at "
+        val read = parseBase(typed.take(range.range.first).trim() + " $at$time" + rest.removeSuffix(repeat).trimEnd() + " for $minutes min" + repeat)
+        return if (read.block == null) keep else read
+    }
+
+    /** Start of day in minutes, and length. “11-1pm” leaves am or pm open, so the shorter reading wins: 11 AM. */
+    private fun span(from: String, to: String): Pair<Int, Int>? {
+        val end = minuteOfDay(to)
+        val open = !from.endsWith("m") && from != "noon" && to.endsWith("m")
+        if (!open && from != "noon" && !from.endsWith("m") && ':' !in from) return null
+        return (if (open) listOf(from + "am", from + "pm") else listOf(from)).map(::minuteOfDay)
+            .map { it to (end - it).mod(1440) }.filter { (start, length) -> length > 0 && (start < end || length <= 720) }
+            .minByOrNull { it.second }
+    }
+
+    private fun minuteOfDay(text: String): Int {
+        if (text == "noon") return 720
+        val (hour, minute) = text.trimEnd('a', 'p', 'm', ' ').split(':').map { it.toInt() } + 0
+        return if (text.endsWith("m")) hour % 12 * 60 + minute + (if ('p' in text) 720 else 0) else hour * 60 + minute
+    }
 
     /** “every Tue 7:30am” is read as “7:30am every Tue”, “daily” as “every day”, “1st of every month” as “every month on
      *  the 1st”. If that does not give a repeat with everything in it, the title stays as it was typed. */

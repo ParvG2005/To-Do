@@ -35,7 +35,7 @@ class DaylightStore @JvmOverloads internal constructor(
 ) {
     private val queries = db.recordsQueries
     private val unlocked = MutableStateFlow(false)
-    private val parser = DateParser(env)
+    private val parser = DateParser(env, ranges = true)
     private val assistant = AssistantSession(this)
 
     /** Reserve the writer before reading the state a mutation depends on. Read-only
