@@ -225,6 +225,7 @@ private fun LazyListScope.page(model: Planner, view: ProgressView, narrowed: Boo
         val said = when {
             p.planned.isNotEmpty() -> "${p.percent}% of what was planned" + if (p.partial) " so far" else ""
             ahead > 0 -> "Nothing planned has come up yet"
+            p.added.isNotEmpty() -> "Nothing was planned beforehand"
             else -> "Nothing was planned"
         }
         Row(Modifier.fillMaxWidth().then(if (p.planned.isEmpty()) Modifier.semantics(mergeDescendants = true) {} else Modifier.clickable(role = Role.Button) { open("planned") }).padding(14.dp),

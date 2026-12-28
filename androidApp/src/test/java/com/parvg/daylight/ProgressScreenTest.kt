@@ -250,4 +250,14 @@ class ProgressScreenTest : ScreenTest("2026-12-16T10:29:00Z") {
         val run = hasText("Morning run") and hasText("Mon 14 Dec") and hasClickAction()
         find(run and hasContentDescription("Done"))
     }
+
+    /** Work given to a day that has begun is not in the percentage, but it is not nothing either. */
+    @Test fun workAddedOnTheDayIsNotCalledNothing() {
+        save(CreateTask("Call mum", block = WorkBlock(date = "2026-12-16", time = "18:00", durationMin = 20)))
+        show("profile")
+        seen("1 added today")
+        tap("My progress", part = true)
+        seen("Nothing was planned beforehand")
+        assertTrue("1" in number("Added on the day"))
+    }
 }

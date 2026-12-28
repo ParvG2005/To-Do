@@ -134,7 +134,7 @@ private val firstSteps = listOf(
             }
             item {
                 Panel {
-                    PageLink("My progress", day?.let { if (it.planned.isEmpty()) "Nothing planned today" else "${it.done.size} of ${it.planned.size} done today" }) { model.open("progress") }
+                    PageLink("My progress", day?.let { if (it.planned.isEmpty() && it.added.isEmpty()) "Nothing planned today" else if (it.planned.isEmpty()) "${it.added.size} added today" else "${it.done.size} of ${it.planned.size} done today" }) { model.open("progress") }
                     HorizontalDivider(color = colors.outlineVariant)
                     PageLink("Goals", goals?.let(::goalsNote)) { model.open("goals") }
                     HorizontalDivider(color = colors.outlineVariant)
