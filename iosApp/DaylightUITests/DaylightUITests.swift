@@ -280,7 +280,7 @@ final class DaylightUITests: XCTestCase {
         tap(app.buttons["New tracker"])
         tap(app.buttons["Continue"])
         tap(app.buttons["Done"])
-        let log = app.buttons["Log Water"]
+        let log = app.buttons["Log 250 ml to Water"]
         tap(log)
         tap(app.buttons["Today"])
         XCTAssertTrue(app.staticTexts["Check-ins · 1"].firstMatch.waitForExistence(timeout:5))

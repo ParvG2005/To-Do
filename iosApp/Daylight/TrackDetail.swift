@@ -3,13 +3,17 @@ import Charts
 
 struct TrackDetail:View {
     @Environment(Planner.self) var model
+    @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.bottomBar) private var bar
     let id:String
     @State private var healthSheet = false
+    /// Any moment of the month whose days are shown.
+    @State private var month:Date?
     var body:some View {
         let book = model.state.tracking
         if let t = book.item(id),!t.locked,let p = book.stats(id) {
-            let entries = book.logs(id)
-            ScrollView {
+            let entries = book.logs(id), quick = model.quickLogs?.first { $0.trackerId == id }
+            ScrollViewReader { scroll in ScrollView {
                 VStack(alignment:.leading,spacing:18) {
                     HStack { NavBack(title:"Track"); Spacer()
                         if t.isPrivate { Label("Private",systemImage:"lock.open").font(.bodyText(13)).foregroundStyle(Color.muted) }
@@ -35,11 +39,17 @@ struct TrackDetail:View {
                                 .font(.bodyText(14)).foregroundStyle(Color.muted)
                         }
                     }
+                    if let quick, t.active, !quick.sheet { LogButtons(t:t,quick:quick) }
                     if t.starterKind == "period" { TrackCycle(t:t,p:p,entries:entries) }
                     else if t.starterKind == "medication" {
                         DoseRows(t:t)
                     }
-                    TrackChart(t:t,entries:entries)
+                    TrackChart(t:t,entries:entries) { key in
+                        if key.count > 7 { model.modal = .trackDay(id,key) }
+                        else if let first = (key + "-01").planDate { month = first; withAnimation(still ? nil : .default) { scroll.scrollTo("month",anchor:.center) } }
+                    }
+                    MonthHistory(t:t,month:Binding(get:{ month ?? model.now },set:{ month = $0 })).id("month")
+                    settings(t,quick)
                     HStack { Text("Recent").sectionLabel(); Spacer(); Text(String(entries.count)).sectionText() }
                     if entries.isEmpty { Text("No entries yet.").foregroundStyle(Color.muted).padding() }
                     else {
@@ -68,26 +78,28 @@ struct TrackDetail:View {
                             }
                         }.surface()
                     }
-                    VStack(spacing:0) {
-                        Button { model.path.append(.trackExcuses(id)) } label: { option("Excused days","calendar.badge.minus","") }
-                        Divider()
-                        Button { model.modal = .trackEdit(t) } label: { option("Reminder","bell",t.repeatRule.map { $0.description + " " + $0.times.map { $0.reminderTime(model.state.settings.timeFormat) }.joined(separator:", ") } ?? "Off") }
-                        if ["period","water","fitness","sleep"].contains(t.starterKind ?? "") {
-                            Divider()
-                            Button { healthSheet = true } label: { option("Apple Health","heart",t.healthRead || t.healthWrite ? "On" : "Off") }
-                        }
-                    }.surface()
-                }.padding(20)
+                }.padding(20).padding(.bottom,58)
             }.background(Color.paper)
-                .safeAreaInset(edge:.bottom) {
-                    HStack { Spacer()
-                        Button { model.trackLog(t) } label: {
-                            Label(t.starterKind == "fitness" ? "Log workout" : "Log " + t.name,systemImage:"plus").font(.bodyText(16,bold:true)).foregroundStyle(.white).padding(.horizontal,18).frame(minHeight:46).background(Color.action,in:Capsule())
-                        }
-                    }.padding(.horizontal,20).padding(.vertical,6)
+                .overlay(alignment:.bottomTrailing) {
+                    Button { model.trackLog(t) } label: {
+                        Label(t.starterKind == "fitness" ? "Log workout" : "Log " + t.name,systemImage:"plus").font(.bodyText(16,bold:true)).foregroundStyle(.white).padding(.horizontal,18).frame(minHeight:46).background(Color.action,in:Capsule())
+                    }.padding(.horizontal,20).padding(.bottom,bar+6).ignoresSafeArea(.keyboard)
                 }
+            }.task(id:model.changes) { await model.readQuickLogs() }
                 .sheet(isPresented:$healthSheet) { TrackHealthSheet(original:t) }
         } else { MissingRecord() }
+    }
+    private func settings(_ t:Tracker,_ quick:QuickTracker?) -> some View {
+        VStack(spacing:0) {
+            if let quick { ChoiceRows(t:t,quick:quick); Divider() }
+            Button { model.path.append(.trackExcuses(id)) } label: { option("Excused days","calendar.badge.minus","") }
+            Divider()
+            Button { model.modal = .trackEdit(t) } label: { option("Reminder","bell",t.repeatRule.map { $0.description + " " + $0.times.map { $0.reminderTime(model.state.settings.timeFormat) }.joined(separator:", ") } ?? "Off") }
+            if ["period","water","fitness","sleep"].contains(t.starterKind ?? "") {
+                Divider()
+                Button { healthSheet = true } label: { option("Apple Health","heart",t.healthRead || t.healthWrite ? "On" : "Off") }
+            }
+        }.surface()
     }
     func metric(_ name:String,_ value:String) -> some View {
         VStack(alignment:.leading,spacing:6) {
@@ -173,14 +185,18 @@ private struct TrackChart:View {
     @Environment(Planner.self) private var model
     let t:Tracker
     let entries:[TrackEntry]
+    /// Opens the date of a bar, or its month in a year.
+    let open:(String) -> Void
+    @Environment(\.dynamicTypeSize) private var textSize
     @State private var span = HistorySpan.week
     @State private var offset = 0
     @State private var selectedField:String
     @State private var option = ""
     @State private var selection:String?
-    init(t:Tracker, entries:[TrackEntry]) {
+    init(t:Tracker, entries:[TrackEntry], open:@escaping (String) -> Void) {
         self.t = t
         self.entries = entries
+        self.open = open
         let first = t.fields.first { !$0.hidden && ["number","scale","count","duration","derived"].contains($0.type) }
         _selectedField = State(initialValue:t.goal == nil ? first?.id ?? "" : t.goal?.fieldId ?? "")
     }
@@ -285,12 +301,12 @@ private struct TrackChart:View {
                 }.pickerStyle(.menu)
             }
             HStack {
-                Button { offset -= 1 } label: { Image(systemName:"chevron.left").frame(width:38,height:38) }.accessibilityLabel("Previous " + span.rawValue)
+                Button { offset -= 1 } label: { Image(systemName:"chevron.left").frame(width:44,height:44) }.accessibilityLabel("Previous " + span.rawValue)
                 Spacer()
                 Button { offset = 0 } label: { Text(span.heading(period)).font(.bodyText(15,bold:true)).foregroundStyle(Color.ink) }
                     .accessibilityHint("Return to this " + span.rawValue.lowercased())
                 Spacer()
-                Button { offset += 1 } label: { Image(systemName:"chevron.right").frame(width:38,height:38) }.disabled(offset >= 0).accessibilityLabel("Next " + span.rawValue)
+                Button { offset += 1 } label: { Image(systemName:"chevron.right").frame(width:44,height:44) }.disabled(offset >= 0).accessibilityLabel("Next " + span.rawValue)
             }
             if t.starterKind == "medication" {
                 let ratio = model.adherence(trackerID:t.id,start:period.start,end:period.end.daysLater(-1))
@@ -355,10 +371,18 @@ private struct TrackChart:View {
             }
             if let selection { RuleMark(x:.value("Selected",selection)).foregroundStyle(t.tint.opacity(0.4)) }
         }.chartXSelection(value:$selection)
+            // A tap opens the date; holding and moving reads the bars one after the other.
+            .chartGesture { chart in
+                SpatialTapGesture().onEnded { tap in
+                    guard let id = chart.value(atX:tap.location.x,as:String.self), id <= Dates.day(model.now) else { return }
+                    open(span == .year ? String(id.prefix(7)) : id)
+                }.exclusively(before:LongPressGesture(minimumDuration:0.3).sequenced(before:DragGesture(minimumDistance:0))
+                    .onChanged { if case let .second(_,drag?) = $0 { chart.selectXValue(at:drag.location.x) } }.onEnded { _ in selection = nil })
+            }
             .chartXAxis {
                 AxisMarks(values:labels) { axis in
                     if let id = axis.as(String.self),shown.contains(id),let point = data.first(where:{ $0.id == id }) {
-                        AxisValueLabel { Text(point.label).font(.bodyText(11,bold:true)).fixedSize() }
+                        AxisValueLabel { Text(span == .week && textSize.isAccessibilitySize ? String(point.label.prefix(1)) : point.label).font(.bodyText(11,bold:true)).fixedSize() }
                     }
                 }
             }

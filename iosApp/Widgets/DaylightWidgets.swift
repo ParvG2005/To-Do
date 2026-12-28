@@ -7,6 +7,7 @@ struct DaylightWidgets: WidgetBundle {
     var body: some Widget {
         TodayWidget()
         TrackerWidget()
+        NowNextWidget()
         if #available(iOS 18.0, *) { CaptureControl() }
     }
 }

@@ -18,6 +18,9 @@ import SwiftUI
         if testing && ProcessInfo.processInfo.arguments.contains("-ui-sample") && !files.fileExists(atPath:folder.appending(path:name).path) {
             SampleLibrary.build(folder.appending(path:name).path)
         }
+        if testing && ProcessInfo.processInfo.arguments.contains("-ui-trackers") && !files.fileExists(atPath:folder.appending(path:name).path) {
+            TrackerSample.build(folder.appending(path:name).path)
+        }
         // What an earlier run of a test saved can have happened days ago.
         if testing { LibraryAge.move(folder.appending(path:name).path,days:UserDefaults.standard.integer(forKey:"ui-age")) }
         #endif
@@ -108,6 +111,7 @@ struct RootScreen: View {
         // A sheet's keyboard would lift the page behind it, and the bar with it.
         .ignoresSafeArea(.keyboard,edges:model.path.last?.takesTyping == true ? [] : .bottom)
         .modifier(AssistantSurface(barHeight: barHeight, dock: captureDock))
+        .environment(\.bottomBar,barHeight)
         .frame(maxWidth:760).frame(maxWidth:.infinity)
         .background(Color.paper.ignoresSafeArea())
         .font(.bodyText()).foregroundStyle(Color.ink).tint(.blueInk)
@@ -132,6 +136,8 @@ struct RootScreen: View {
                 case .evening: EveningSheet()
                 case .trackEdit(let t): TrackEdit(original:t)
                 case .trackLog(let config): TrackLog(context:config)
+                case let .trackDay(id,date): TrackDaySheet(id:id,date:date)
+                case .trackAmounts(let id): AmountsSheet(id:id)
                 case .pickTemplate(let lists): TemplateSourcePicker(lists:lists)
                 case .editTemplate(let id): TemplateEditor(id:id)
                 case .editProfile: ProfileEditor()
@@ -167,6 +173,7 @@ struct RootScreen: View {
             if phase == .background { model.left() }
         }
         .modifier(SystemActions())
+        .asksBeforeLogging(model)
         .welcomes()
         .privacyShield(phase)
         .onReceive(NotificationCenter.default.publisher(for:.daylightShake)) { _ in

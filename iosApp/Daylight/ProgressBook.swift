@@ -43,7 +43,7 @@ struct ProgressAnswer: Decodable { var progress: ProgressReport?; var error: Str
         let answer = await _Concurrency.Task.detached(priority: .userInitiated, operation: ask).value
         // Private may have locked, or a newer question may have been answered, in the meantime.
         guard let answer, model.state.unlocked == unlocked, order > (kept[what]?.order ?? 0) else { return }
-        if kept[what] == nil, kept.count >= 12, let oldest = kept.min(by: { $0.value.order < $1.value.order }) { kept[oldest.key] = nil }
+        if kept[what] == nil, kept.count >= 12, let oldest = kept.filter({ $0.key != "quickLogs" }).min(by: { $0.value.order < $1.value.order }) { kept[oldest.key] = nil }
         kept[what] = Kept(stamp: stamp, unlocked: unlocked, order: order, answer: answer)
     }
     func forget() { kept = [:] }

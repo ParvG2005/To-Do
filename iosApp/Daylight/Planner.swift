@@ -168,7 +168,7 @@ enum Page: Hashable {
     }
 }
 enum Modal: Identifiable {
-    case trackStart, trackEdit(Tracker), trackLog(LogContext)
+    case trackStart, trackEdit(Tracker), trackLog(LogContext), trackDay(String,String), trackAmounts(String)
     case capture(String?, String?, Bool), folder(String?), schedule([String]), move([String]), tags([String])
     case deadline([String],occurrence:String? = nil), block(String,WorkBlock,String?), repeatTask(String), links(String,Bool)
     case postpone(PlanEvent), memory(Suggestion), catchUp
@@ -271,6 +271,8 @@ struct PlanFocus: Equatable {
     var toConfirm = [String]()
     var finishing: FinishQuestion?
     var askingUndo = false
+    /// A sensitive tracker waits for a yes before it is logged.
+    var logQuestion: LogQuestion?
     var selected: Set<String> = []
     var selecting = false
     /// The planned work that a finger holds.
@@ -376,6 +378,9 @@ struct PlanFocus: Equatable {
             blockedAction = nil
             finishing = nil
             toConfirm = []
+            logQuestion = nil
+            // Answers from before something became Private.
+            book.forget()
             if !keep || modal != nil { path = pages }
             message = nil
         }
@@ -389,15 +394,17 @@ struct PlanFocus: Equatable {
             payload["op"] = op
             let data = try JSONSerialization.data(withJSONObject: payload)
             guard let result = receive(store.execute(command: String(decoding: data, as: UTF8.self))) else { return false }
-            if op == "logEntry", let id = result.id,
-               let entry = state.tracking.entries.first(where:{ $0.id == id && $0.source == "manual" }),
-               let tracker = state.tracking.item(entry.trackerId),tracker.healthWrite {
-                _Concurrency.Task { await health.writeLatest(tracker,model:self,id:id) }
-            }
+            if op == "logEntry", let id = result.id { writeHealth(id) }
             show(result, toast, task: op == "createTask" ? result.id.flatMap { shows($0) ? nil : $0 } : nil)
             if ["moveTasks","deleteTasks","completeTasks","scheduleTasks","scheduleBlocks","tagTasks"].contains(op) { deselect() }
             return true
         } catch { self.error = error.localizedDescription; return false }
+    }
+    /// Passes a new entry on to Apple Health, for a tracker that writes there.
+    func writeHealth(_ id: String) {
+        guard let entry = state.tracking.entries.first(where:{ $0.id == id && $0.source == "manual" }),
+              let tracker = state.tracking.item(entry.trackerId),tracker.healthWrite else { return }
+        _Concurrency.Task { await health.writeLatest(tracker,model:self,id:id) }
     }
     /// Saves a detailed task, with everything under it, as one change. `view` offers to open it when it is out of sight.
     func create(_ fields: [String: Any], _ message: String, view: Bool) -> Bool {
