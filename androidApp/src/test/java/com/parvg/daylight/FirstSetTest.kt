@@ -11,7 +11,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import com.parvg.daylight.surfaces.*
 import com.parvg.daylight.track.quickLogged
 import daylight.core.*
@@ -535,7 +535,7 @@ class FirstSetTest {
         val bake = save(CreateTask("Bake", prerequisites = listOf("Buy flour")))
         show("inbox")
         ui.runOnIdle { model.toggle(listOf(bake), true) }
-        tap("View")
+        tap("View prerequisite")
         assertEquals("task/$flour", model.destinations.tryReceive().getOrNull())
         assertNull(model.confirmation)
         assertFalse(task("Bake").done)

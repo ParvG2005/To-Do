@@ -107,6 +107,9 @@ object DaylightAlerts {
         app: Context, event: AlarmEvent = AlarmEvent.UPDATE, intent: Intent? = null
     ): Boolean = withContext(Dispatchers.IO) {
         if (!app.service<UserManager>().isUserUnlocked) return@withContext false
+        // Its own notification and alarm: gone after a restart, and moved by the same events.
+        runCatching { FocusNotification.update(app); FocusNotification.changes.tryEmit(null) }
+            .onFailure { Log.w("DaylightAlerts", "Focus deferred (${it.javaClass.simpleName})") }
         lock.withLock {
             try {
                 if (intent != null && intent.action in setOf("complete", "snooze10", "snooze60", "quickLog"))

@@ -33,10 +33,14 @@ internal class AndroidProjection(database: DaylightDatabase) : () -> State {
     }
 }
 
+/** The largest row that can be read. One change is one row, so deleting a list of thousands of tasks passes Android's own
+ * 2 MB, and then no Undo worked any more. Memory is only taken as far as a row needs it. */
+private const val WINDOW = 64L * 1024 * 1024
+
 // Both facades use the same driver so writes in a widget invalidate foreground queries.
 // Do not open this database from a direct-boot-aware component.
 private class AndroidStores(context: Context) {
-    private val database = DaylightDatabase(AndroidSqliteDriver(DaylightDatabase.Schema, context, "daylight.db"))
+    private val database = DaylightDatabase(AndroidSqliteDriver(DaylightDatabase.Schema, context, "daylight.db", windowSizeBytes = WINDOW))
     private val environment = Environment(systemFirstWeekday = { Calendar.getInstance().firstDayOfWeek }, uptime = {
         // Without a boot count two starts of the phone can't be told apart, so the clock has to do.
         runCatching { Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT) }.getOrNull()
@@ -60,7 +64,7 @@ fun openLockedStore(context: Context): DaylightStore = stores(context).locked
 /** An independent in-memory SQLite database for fixed-clock Android snapshot tests. */
 @androidx.annotation.VisibleForTesting
 fun openTestStore(context: Context, env: Environment): DaylightStore {
-    val driver = AndroidSqliteDriver(DaylightDatabase.Schema, context.applicationContext, null)
+    val driver = AndroidSqliteDriver(DaylightDatabase.Schema, context.applicationContext, null, windowSizeBytes = WINDOW)
     return DaylightStore(DaylightDatabase(driver), env)
 }
 

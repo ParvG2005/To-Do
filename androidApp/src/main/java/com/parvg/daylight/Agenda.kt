@@ -305,6 +305,7 @@ private fun Planner.skip(event:PlanEvent) {
     if(moving && !e.done)MoveSheet(model,e){moving=false}
     DropdownMenu(shown,close,containerColor=colors.surface){
         DropdownMenuItem({Text(if(e.done)"Reopen" else "Complete")},{close();model.toggle(listOf(e.taskId),!e.done,occ)})
+        if(!e.done && !e.locked)DropdownMenuItem({Text("Start focus")},{close();model.focusOn(FocusStart(e.taskId,occ,e.block?.id,e.block?.durationMin?.takeIf{it<=1440}?:model.item(e.taskId)?.estimateMin))})
         if(e.block!=null)DropdownMenuItem({Text(if(e.done)"Change work time" else MOVE)},{close();if(e.done)model.sheet(workSheet(e)) else moving=true})
         if(e.kind=="deadline" && !e.done)DropdownMenuItem({Text("Change deadline")},{close();model.sheet("deadline/"+e.taskId+occ?.let{"/"+it}.orEmpty())})
         if(occ!=null && !e.done){

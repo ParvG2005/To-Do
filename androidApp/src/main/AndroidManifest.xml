@@ -62,6 +62,8 @@
         </activity>
         <receiver android:name="com.parvg.daylight.alerts.AlertReceiver"
             android:directBootAware="false" android:exported="false" />
+        <receiver android:name="com.parvg.daylight.alerts.FocusReceiver"
+            android:directBootAware="false" android:exported="false" />
         <receiver android:name="com.parvg.daylight.alerts.AlarmResetReceiver"
             android:directBootAware="false" android:exported="false">
             <intent-filter>

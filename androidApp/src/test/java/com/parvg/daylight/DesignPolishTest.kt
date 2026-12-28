@@ -8,12 +8,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.*
 import com.parvg.daylight.surfaces.*
@@ -299,6 +300,18 @@ class DesignPolishTest {
         handles[0].performTouchInput { down(center); advanceEventTime(1000); moveBy(Offset(0f, step / 2)); moveBy(Offset(0f, step / 2)); up() }
         ui.waitForIdle()
         assertEquals(listOf("Second", "First"), model.state.tasks.filter { it.listId == list }.sortedBy { it.order }.map { it.title })
+    }
+
+    /** The handle is at the end of the row, so a drag to the right has only the margin of the screen to do it in. */
+    @Test fun aRowGoesInsideWithTheRoomBesideItsHandle() {
+        val list = save(CreateList("College"))
+        for (name in listOf("First", "Second")) save(CreateTask(name, listId = list))
+        show("list/$list")
+        val handles = ui.onAllNodesWithContentDescription("Drag to reorder or nest", useUnmergedTree = true)
+        val step = top(handles[1]) - top(handles[0])
+        handles[1].performTouchInput { down(center); advanceEventTime(1000); repeat(2) { moveBy(Offset(24.dp.toPx() / 2, -step / 2)) }; up() }
+        ui.waitForIdle()
+        assertEquals(task("First").id, task("Second").parentId)
     }
 
     // ---- 6. Lengths of time

@@ -10,6 +10,8 @@ import androidx.compose.runtime.*
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.parvg.daylight.alerts.DaylightAlerts
+import com.parvg.daylight.alerts.FocusNotification
+import com.parvg.daylight.alerts.runningFocus
 import com.parvg.daylight.surfaces.SurfaceServices
 import daylight.store.androidSnapshot
 import daylight.store.androidPlan
@@ -45,8 +47,18 @@ class Planner @JvmOverloads constructor(val app:Application, val store:daylight.
     /** Grows with every change that was read, also with those a snapshot has no part in, such as goals. */
     internal var revision by mutableIntStateOf(0)
         private set
+    /** The Focus session of this phone. The library does not report it, so it is read again after everything that may move it. */
+    internal var session by mutableStateOf(store.runningFocus())
+        private set
+    /** The task that waits for the length of its session. */
+    internal var starting by mutableStateOf<FocusStart?>(null)
+    internal fun readFocus(){ session=store.runningFocus() }
     /** The last answers of the calls that read the whole library. */
     internal val book=ProgressBook()
+    /** What is folded away in each project and how far it was scrolled, for when it is opened again. */
+    internal val projects=mutableMapOf<String,ProjectPlace>()
+    /** Reads what a filter finds. It is called away from the main thread; tests put their own in its place. */
+    internal var finder:(SearchFilter)->SearchResults=store::found
     // Tests set a fixed clock.
     internal var clock:()->ZonedDateTime={ZonedDateTime.now()}
     var now by mutableStateOf(ZonedDateTime.now())
@@ -107,6 +119,7 @@ class Planner @JvmOverloads constructor(val app:Application, val store:daylight.
         refreshVersion++
         state=store.androidSnapshot()
         profile=store.profileView()
+        readFocus()
         revision++
         now=clock()
     }
@@ -118,9 +131,11 @@ class Planner @JvmOverloads constructor(val app:Application, val store:daylight.
             store.androidChanges().conflate().collectLatest {
                 val version=refreshVersion
                 val latest=withContext(Dispatchers.IO){store.androidSnapshot()}
-                if(version==refreshVersion && latest.unlocked==state.unlocked && latest!=state) {state=latest;revision++}
+                if(version==refreshVersion && latest.unlocked==state.unlocked && latest!=state) {state=latest;readFocus();revision++}
             }
         }
+        // The notification has buttons too, and the clock can change behind the app.
+        viewModelScope.launch { FocusNotification.changes.collect { finished->if(finished!=null)focusFinished(finished) else if(clock().zone!=now.zone)refresh() else readFocus() } }
     }
     fun open(route:String){ selection=emptySet(); destinations.trySend(route) }
     fun back(){ if(modal!=null)dismiss() else open("back") }
@@ -147,9 +162,9 @@ class Planner @JvmOverloads constructor(val app:Application, val store:daylight.
         modal=null;sharedTitle="";sharedLink="";dictated=null;selectedTime=null
     }
     /** Shows [text], with Undo for [change] and View for the task [view] when they are given. */
-    fun toast(text:String,change:Long?=null,view:String?=null) {
+    fun toast(text:String,change:Long?=null,view:String?=null,open:Pair<String,String>?=null) {
         noticeJob?.cancel()
-        message=Notice(text,change,view)
+        message=Notice(text,change,view,open)
         noticeJob=viewModelScope.launch { delay(noticeMillis(app));message=null }
     }
     // Changes that were made as one step, the last of them first.
@@ -162,8 +177,8 @@ class Planner @JvmOverloads constructor(val app:Application, val store:daylight.
         if(reply.ok) saved()
         toast(if(reply.ok)"Undone" else reply.problem)
     }
-    fun ask(title:String,message:String,button:String,other:Pair<String,()->Unit>?=null,action:()->Unit) {
-        confirmation=Confirmation(title,message,button,other,action)
+    fun ask(title:String,message:String,button:String,other:Pair<String,()->Unit>?=null,next:Pair<String,()->Unit>?=null,action:()->Unit) {
+        confirmation=Confirmation(title,message,button,other,action,next)
     }
     fun unlock(then:()->Unit={}) {
         if(!secure) {error=app.getString(R.string.no_lock);return}
@@ -181,8 +196,9 @@ class Planner @JvmOverloads constructor(val app:Application, val store:daylight.
         fun privateTracker(trackerId:String)=state.tracking?.trackers?.any{it.id==trackerId && it.isPrivate}==true
         if(modal==null) when(route.substringBefore('/')) {
             "lock" -> return true
+            "focus" -> return privateList(item(session?.taskId)?.listId)
             "list" -> return privateList(id)
-            "task" -> return privateList(item(id)?.listId)
+            "task","project" -> return privateList(item(id)?.listId)
             "tracker" -> return privateTracker(id)
         }
         return state.lists.any{it.isPrivate && it.deletedAt==null} || state.tracking?.trackers?.any{it.isPrivate && it.deletedAt==null}==true
@@ -195,11 +211,11 @@ class Planner @JvmOverloads constructor(val app:Application, val store:daylight.
         val keepSheet=modal?.let{!sheetIsPrivate(it)}==true
         val keepRoute=!routeIsPrivate(route)
         store.setUnlocked(false)
-        book.clear()
+        book.clear();projects.clear()
         if(!keepSheet)dismiss()
         unsaved=null
         editing=editing?.takeIf{!it.isPrivate}
-        confirmation=null;notice=null
+        confirmation=null;notice=null;starting=null
         selection=if(keepSheet)selection.filterNot(::taskIsPrivate).toSet() else emptySet()
         refresh()
         if(!keepRoute)open("today")
@@ -213,10 +229,14 @@ class Planner @JvmOverloads constructor(val app:Application, val store:daylight.
             // These list only what the locked snapshot returns, and drop typed or picked text themselves (OnRelock).
             "today","inbox","lists","plan","track","search","settings","capacity","notifications","health","pro",
             "backup","trash","archive","templates","tags","memory","profile","editProfile","goals","goal","progress" -> false
+            // Once locked the session has no name.
+            "focus" -> false
             // Its filter may name a tag or a list that is Private.
             "progressTasks" -> asked(id).let{(_,ask)->ask.tag!=null || ask.listId!=null && folder(ask.listId)?.isPrivate!=false}
             "list" -> folder(id)?.isPrivate!=false
-            "task" -> taskIsPrivate(id)
+            "task","project" -> taskIsPrivate(id)
+            "ready" -> id.split(',').any(::taskIsPrivate)
+            "smart","editSmart" -> smartIsPrivate(id)
             "tracker" -> trackerIsPrivate(id)
             "template" -> templateIsPrivate(id)
             "editTemplate" -> id!=NEW_TEMPLATE && templateIsPrivate(id)
@@ -254,7 +274,7 @@ class Planner @JvmOverloads constructor(val app:Application, val store:daylight.
     private fun report(reply:JsonObject,text:String?,view:String?=null) {
         // A change that left dependents with no open prerequisite says so instead of the plain message.
         val shown=readyNotice(reply)?:text
-        if(shown==null)notice=null else toast(shown,reply["change"]?.jsonPrimitive?.longOrNull,view)
+        if(shown==null)notice=null else toast(shown,reply["change"]?.jsonPrimitive?.longOrNull,view,readyRoute(reply))
     }
     fun send(command:Command,message:String?=null):Boolean {
         val reply=codec.parseToJsonElement(store.execute(codec.encodeToString<Command>(command))).jsonObject
@@ -323,7 +343,7 @@ class Planner @JvmOverloads constructor(val app:Application, val store:daylight.
         // The store names the tasks; the first one it names opens when it is one we can see.
         val first=waiting.firstOrNull{item(it)?.title==names.firstOrNull()}
         ask(WAITING,if(names.isEmpty())"The unfinished prerequisites will stay open." else "Still open · "+names.joinToString(", "),
-            "Complete anyway",first?.let{"View" to {open("task/"+it)}},action)
+            "Complete anyway",first?.let{"View prerequisite" to {open("task/"+it)}},first?.let{"Work on prerequisite" to {selectedDate=today;sheet("schedule/"+it)}},action)
     }
     /** These tasks and every step below them. */
     private fun branch(ids:List<String>):List<Task> {
@@ -426,6 +446,7 @@ class Planner @JvmOverloads constructor(val app:Application, val store:daylight.
                 val id=data.lastPathSegment
                 when(data.host){
                     "today","search" -> open(data.host!!)
+                    "focus" -> if(session==null)open("today") else if(route!="focus")open("focus")
                     "capture" -> sheet(if(data.getQueryParameter("mic")=="true")"dictate" else "capture")
                     "task" -> item(id)?.takeIf { folder(it.listId)?.isPrivate!=true }?.let { open("task/"+it.id) }
                     "log" -> if(state.tracking?.trackers?.any {it.id==id && !it.isPrivate && !it.archived && it.deletedAt==null}==true)sheet("trackLog/"+id)
@@ -444,15 +465,20 @@ internal fun readyNotice(reply:JsonObject):String? {
         else->"${titles.size} tasks are ready"
     }
 }
+/** Where the message about ready tasks leads: the task itself, or the list of them. */
+internal fun readyRoute(reply:JsonObject):Pair<String,String>? {
+    val ids=(reply["unblocked"] as? JsonArray).orEmpty().mapNotNull{(it as? JsonObject)?.get("id")?.jsonPrimitive?.contentOrNull}
+    return when(ids.size) { 0->null;1->"Open" to "task/"+ids.single();else->"Show" to "ready/"+ids.joinToString(",") }
+}
 /** Names of the open tasks a refused completion waits on, from its "waitingOn" list; empty when absent or malformed. */
 internal fun waitingOn(reply:JsonObject):List<String> = (reply["waitingOn"] as? JsonArray).orEmpty()
     .mapNotNull{(it as? JsonPrimitive)?.takeIf{name->name.isString && name.content.isNotBlank()}?.content}
 /** An open form: whether closing it would lose changes, and whether it is about something Private. */
 class FormDraft(val changed:()->Boolean,val isPrivate:()->Boolean)
-/** A question with its answer and, when [other] is given, one more way out. */
-data class Confirmation(val title:String,val message:String,val positive:String,val other:Pair<String,()->Unit>?,val action:()->Unit)
-/** A message: [change] is what its Undo reverses, [view] the task its View opens. */
-data class Notice(val text:String,val change:Long?=null,val view:String?=null)
+/** A question with its answer and, when [other] is given, one more way out. With [next] both come before the answer. */
+data class Confirmation(val title:String,val message:String,val positive:String,val other:Pair<String,()->Unit>?,val action:()->Unit,val next:Pair<String,()->Unit>?=null)
+/** A message: [change] is what its Undo reverses, [view] the task its View opens, [open] another button and its page. */
+data class Notice(val text:String,val change:Long?=null,val view:String?=null,val open:Pair<String,String>?=null)
 private const val WAITING="Complete anyway?"
 /** 8 seconds, or as long as the user's accessibility settings ask for, and at least 30 with a screen reader. */
 internal fun noticeMillis(context:Context):Long {

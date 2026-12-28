@@ -27,7 +27,8 @@ internal const val TASK = "task"
 internal const val URGENT = "urgent"
 internal const val TRACKER = "tracker"
 internal const val PRIVATE_TITLE = "Daylight reminder"
-internal val channels = mapOf(TASK to "Reminders", URGENT to "Urgent deadlines", TRACKER to "Tracker reminders")
+internal val channels = mapOf(TASK to "Reminders", URGENT to "Urgent deadlines", TRACKER to "Tracker reminders",
+    FOCUS to "Focus timer", FOCUS_END to "End of a focus timer")
 
 internal fun Delivery.channel() = when {
     category != "task" -> TRACKER
@@ -37,8 +38,11 @@ internal fun Delivery.channel() = when {
 
 internal fun registerChannels(manager: NotificationManager) {
     manager.createNotificationChannels(channels.map { (id, label) ->
-        NotificationChannel(id, label, if (id == URGENT) NotificationManager.IMPORTANCE_HIGH
-            else NotificationManager.IMPORTANCE_DEFAULT)
+        NotificationChannel(id, label, when (id) {
+            URGENT, FOCUS_END -> NotificationManager.IMPORTANCE_HIGH
+            FOCUS -> NotificationManager.IMPORTANCE_LOW
+            else -> NotificationManager.IMPORTANCE_DEFAULT
+        })
     })
 }
 
@@ -55,14 +59,16 @@ internal fun openAlert(context: Context, delivery: Delivery): Intent =
         .putExtra(DELIVERY, codec.encodeToString(delivery.copy(title = "")))
         .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
 
+internal fun noteColor(context: Context) = if ((context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+    android.content.res.Configuration.UI_MODE_NIGHT_YES) 0xff8c9bff.toInt() else 0xff2740e8.toInt()
+
 /** [quiet]: post to the shade without sound, vibration or heads-up (quiet hours, or banners off in front). */
 internal fun notification(context: Context, item: Delivery, quiet: Boolean = item.silent): Notification {
     val delivery = item.redacted()
     val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
     val open = PendingIntent.getActivity(context, 0, openAlert(context, delivery), flags)
     val icon = Icon.createWithResource(context, R.drawable.ic_notification)
-    val color = if ((context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
-        android.content.res.Configuration.UI_MODE_NIGHT_YES) 0xff8c9bff.toInt() else 0xff2740e8.toInt()
+    val color = noteColor(context)
     val builder = Notification.Builder(context, delivery.channel())
         .setContentTitle(delivery.title)
         .setSmallIcon(icon)
