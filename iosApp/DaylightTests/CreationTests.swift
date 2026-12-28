@@ -256,6 +256,15 @@ struct CreationTests {
             "Deadline set to Fri 8 Jan for all dates", "Deadline changed from Fri 8 Jan to Fri 15 Jan 5 PM for all dates"])
     }
 
+    @Test func theHistoryOfOneDateOfARepeatTellsWhenItsDeadlineCameBack() throws {
+        let app = try planner(), (id, dates) = try series(app)
+        #expect(app.setDeadline(id, nil, occurrence: dates[0], scope: "one"))
+        #expect(app.setDeadline(id, Due(date: day(app, 9)), occurrence: dates[0], scope: "one"))
+        let item = try #require(app.state.item(id)), lines = app.history(item).map(\.text)
+        #expect(lines.contains { $0.hasPrefix("Deadline removed, was") }, "\(lines)")
+        #expect(lines.contains { $0.hasPrefix("Deadline set to") }, "\(lines)")
+    }
+
     @Test func theHistoryNamesDatesThatStayTrueLater() throws {
         let app = try planner(), today = Due(date: day(app, 0), time: "23:00"), next = Due(date: day(app, 1), time: "23:00")
         func date(_ n: Int) -> String { app.now.daysLater(n).label("EEE d MMM") }

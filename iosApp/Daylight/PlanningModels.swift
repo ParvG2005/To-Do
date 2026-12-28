@@ -221,7 +221,7 @@ extension Planner {
     /// What happened to a task, newest first. The changes to the next date of a repeating one are its own.
     func history(_ item:Item) -> [(at:Int64,text:String)] {
         let next = item.repeatRule == nil ? nil : item.nextOccurrenceId.flatMap { store.occurrence(id:item.id,occurrenceId:$0) }
-        let own = (next?.deadlineMoves ?? []).map { DeadlineMove(at:$0.at,from:$0.from.map(Due.init),to:$0.to.map(Due.init)) }
+        let own = (next?.deadlineHistory ?? []).map { DeadlineMove(at:$0.at,from:$0.from.map(Due.init),to:$0.to.map(Due.init),scope:$0.scope) }
         let done = item.history.map { (at:$0.at,text:$0.overrideBlocked == true ? "Completed while blocked" : $0.done ? "Completed" : "Reopened") }
         return (done + (item.deadlineHistory + own).map { (at:$0.at,text:label($0)) }).sorted { $0.at > $1.at }
     }
