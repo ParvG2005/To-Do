@@ -30,7 +30,7 @@ class WalkthroughFixesTest {
         run(SetReady(stollen, true))
         val created = raw(CreateTask("Unrelated"))
         assertNull(created["unblocked"], "the key is absent when nothing became ready")
-        assertEquals(setOf("ok", "id", "error"), created.keys)
+        assertEquals(setOf("ok", "id", "error", "change"), created.keys)
 
         val first = raw(CompleteTasks(listOf(flour), true))
         assertTrue(first.getValue("ok").jsonPrimitive.boolean)

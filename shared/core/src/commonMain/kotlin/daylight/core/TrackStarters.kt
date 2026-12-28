@@ -1,5 +1,10 @@
 package daylight.core
 
+import kotlinx.serialization.Serializable
+
+/** A heading in the New tracker window and the starters under it. Never saved on a tracker. */
+@Serializable data class StarterGroup(val name: String, val icon: String, val kinds: List<String>)
+
 /** Starter IDs are scoped to one schema. Editing a copy never changes a previous tracker. */
 object TrackStarters {
     private fun field(id: String, name: String, type: String, unit: String = "", optional: Boolean = false,
@@ -14,6 +19,14 @@ object TrackStarters {
                         goal: TrackGoal? = null, privateByDefault: Boolean = false) =
         Tracker(name = name, fields = fields, starterKind = kind, icon = icon, color = color,
             isPrivate = privateByDefault, goal = goal)
+
+    /** Every starter except Custom, which is offered on its own as "Build your own". */
+    val groups = listOf(
+        StarterGroup("Health & body", "heart", listOf("water", "food", "sleep", "weight", "medication", "period")),
+        StarterGroup("Movement & mind", "figure.run", listOf("fitness", "meditation", "mood")),
+        StarterGroup("Learning & hobbies", "book", listOf("reading", "hobby")),
+        StarterGroup("Money", "creditcard", listOf("spending"))
+    )
 
     fun all(day: String) = listOf(
         starter("hobby", "Hobby", "paintpalette", "purple",

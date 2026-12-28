@@ -55,14 +55,52 @@ class PlanningEngine(
         }
         val completed = if (owner == null) task.completed else if (occ == null) {
             // A finished series counts as done; a paused one is only resting.
-            if (owner.repeatRule?.pausedOn(env.today()) != true &&
-                exceptions.values.any { it.taskId == owner.id && it.status == "done" }) task.total else 0
+            if (ended(owner) && exceptions.values.any { it.taskId == owner.id && it.status == "done" }) task.total else 0
         } else tree.branch(task.id).count { it.id in occ.completedSteps && tree.childrenOf(it.id).isEmpty() }
         val done = if (owner == null) task.done else completed == task.total
         return task.copy(blockedBy = if (done) emptyList() else blocked, warning = warning,
             reopenedPrerequisite = done && blocked.isNotEmpty(), nextOccurrenceId = occ?.id,
             done = done, completed = completed, missed = missed, blocks = blocks,
             deadline = if (task == owner && occ != null) occ.deadline else task.deadline)
+    }
+
+    /** A repeating task with no date left to do. Every date may have been done or skipped; a paused one is only resting. */
+    fun ended(task: Task) = next(task).first == null && task.repeatRule?.pausedOn(env.today()) != true
+
+    /** What is on now, what comes next today or tomorrow, and the work that was missed. Locked Private work keeps its
+     * place in time without a title and is never listed as missed. */
+    fun focus(unlocked: Boolean): TodayFocus {
+        val now = env.now().toEpochMilliseconds()
+        val today = env.today()
+        val events = plan(today, today.shift(1), null, null, unlocked).days.flatMap { it.events }.filter { !it.done && it.start.time != null }
+        val current = events.filter { e -> e.block?.let { it.epochMillis!! <= now && now < it.ends(zone) } == true }
+            .maxByOrNull { it.start.moment(zone) }
+        val next = events.filter { it.start.moment(zone) > now }.minByOrNull { it.start.moment(zone) }
+        return TodayFocus(current, next, if (unlocked) missedWork(now) else
+            missedWork(now).filter { lists[tasks.getValue(it.taskId).listId]?.isPrivate != true })
+    }
+
+    /** Work with every block in the past, unless its deadline has passed too: that one is Overdue already. A repeating
+     * task counts only by its latest date, so a newer session replaces an older miss. */
+    private fun missedWork(now: Long): List<PlanEvent> {
+        val today = env.today()
+        fun event(task: Task, occ: Occurrence?): PlanEvent? {
+            val blocks = occ?.blocks ?: task.blocks
+            val deadline = if (occ == null) task.deadline else occ.deadline
+            val last = blocks.maxByOrNull { it.ends(zone) }?.takeIf { it.ends(zone) <= now } ?: return null
+            if (deadline?.isOverdue(env.now(), zone) == true) return null
+            return PlanEvent(task.id, occ?.id, "block", last, last.start(), if (last.time == null) 0 else last.durationMin,
+                false, false, blocking(task, occ), 0, occ?.status ?: "open")
+        }
+        return tasks.values.filter { active(it) && (it.blocks.isNotEmpty() || it.versions.isNotEmpty()) }.mapNotNull { task ->
+            val rule = task.repeatRule
+            if (rule == null) return@mapNotNull if (task.done || task.blocks.isEmpty()) null else event(task, null)
+            if (rule.pausedOn(today)) return@mapNotNull null
+            series.between(task, today.shift(-31), today).filter { it.visible && it.blocks.isNotEmpty() }
+                .filter { o -> o.blocks.minOf { it.start().moment(zone) } <= now }
+                .maxByOrNull { o -> o.blocks.minOf { it.start().moment(zone) } }
+                ?.takeIf { it.active }?.let { event(task, it) }
+        }.sortedBy { it.start.moment(zone) }
     }
 
     fun plan(start: LocalDate, end: LocalDate, listId: String?, tag: String?, unlocked: Boolean): Plan {

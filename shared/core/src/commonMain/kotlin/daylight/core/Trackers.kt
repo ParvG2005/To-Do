@@ -61,5 +61,6 @@ import kotlinx.datetime.*
 @Serializable data class TrackDay(val day: String, val logged: Boolean, val met: Boolean?, val excused: Boolean = false)
 @Serializable data class TrackData(
     val trackers: List<Tracker>, val entries: List<TrackEntry>, val links: List<TrackLink>,
-    val excuses: List<Excuse>, val progress: List<TrackProgress>, val starters: List<Tracker>
+    val excuses: List<Excuse>, val progress: List<TrackProgress>, val starters: List<Tracker>,
+    val starterGroups: List<StarterGroup> = TrackStarters.groups
 )

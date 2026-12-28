@@ -307,6 +307,34 @@ internal class Editor(private val state: State, private val env: Environment, pr
         }
     }
 
+    /** Reminders and progress that follow from any change to tasks. */
+    private fun settle(before: Map<String, Task>, command: Command?, result: String?) {
+        state.updateAlertAnchors(before, command, result)
+        // Tree snapshots task values, so roll up progress only after anchors have updated the parent.
+        val tree = Tree(tasks)
+        val planner by lazy { state.planner(env) }
+        tree.recompute(tasks, now) { planner.ended(it) }
+        for (item in tasks.values.filter { it.deletedAt == null && it.parentId != null &&
+            (it.deadline != null || it.repeatRule != null || it.blocks.isNotEmpty()) }) {
+            require(tree.ancestors(item.id).none { tasks[it]?.repeatRule != null }) {
+                "Steps of a repeating task can’t have their own dates. Remove the date from “${item.title.short()}” first."
+            }
+        }
+    }
+
+    fun finish(ids: List<String>, overrideBlocked: Boolean) {
+        val before = tasks.toMap()
+        series.finish(roots(ids, Tree(tasks)), overrideBlocked)
+        settle(before, null, null)
+    }
+
+    fun catchUp(request: CatchUp): CaughtUp {
+        val before = tasks.toMap()
+        val result = CatchUpPlan(state, env, request, now, ::task).move()
+        settle(before, null, null)
+        return result
+    }
+
     fun applyCommand(c: Command): String? {
         val alertBefore = tasks.toMap()
         var result: String? = null
@@ -401,16 +429,7 @@ internal class Editor(private val state: State, private val env: Environment, pr
             is SetAlertDefaults -> state.preferences = state.preferences.copy(alertDefaults = c.validated())
             Undo, Redo -> error("Handled by journal")
         }
-        state.updateAlertAnchors(alertBefore, c, result)
-        // Tree snapshots task values, so roll up progress only after anchors have updated the parent.
-        val tree = Tree(tasks)
-        tree.recompute(tasks, now)
-        for (item in tasks.values.filter { it.deletedAt == null && it.parentId != null &&
-            (it.deadline != null || it.repeatRule != null || it.blocks.isNotEmpty()) }) {
-            require(tree.ancestors(item.id).none { tasks[it]?.repeatRule != null }) {
-                "Steps of a repeating task can’t have their own dates. Remove the date from “${item.title.short()}” first."
-            }
-        }
+        settle(alertBefore, c, result)
         when (c) {
             is CreateTask -> {
                 val captured = tasks.getValue(requireNotNull(result))

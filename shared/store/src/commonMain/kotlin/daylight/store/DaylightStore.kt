@@ -9,7 +9,9 @@ import kotlinx.datetime.daysUntil
 import kotlinx.coroutines.flow.*
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -185,37 +187,77 @@ class DaylightStore @JvmOverloads internal constructor(
         return codec.encodeToString(capture.copy(suggestions = suggestions))
     }
 
-    /** Returns {"ok","id","error"}. When the command left dependent tasks with no open prerequisite, the
-     * result also carries "unblocked":[{"id","title","readyToStart"}]; the key is absent otherwise. Locked
-     * Private tasks are never listed. When it was refused with "Complete anyway?", "waitingOn" names the open
-     * tasks in the way. */
-    fun execute(command: String): String = try {
+    /** Returns {"ok","id","error"}, plus "change" when something was saved: pass it to [undoChange] to reverse exactly
+     * this. When the command left dependent tasks with no open prerequisite, the result also carries
+     * "unblocked":[{"id","title","readyToStart"}]; the key is absent otherwise. Locked Private tasks are never listed.
+     * When it was refused with "Complete anyway?", "waitingOn" names the open tasks in the way. */
+    fun execute(command: String): String = respond {
         val json = codec.parseToJsonElement(command).jsonObject
         val typed = codec.decodeFromJsonElement(Command.serializer(), json)
         typed.validate()
-        var unblocked = emptyList<ReadyTask>()
-        val id = writeTransaction {
-            when (typed) {
-                Undo, Redo -> { rewind(typed == Redo); null }
-                else -> {
-                    val rows = readRows()
-                    val state = State(rows)
-                    val editor = Editor(state, env, unlocked.value)
-                    val waiting = state.blockedDependents()
-                    val id = editor.applyCommand(typed)
-                    unblocked = state.readyAfter(waiting, unlocked.value)
-                    if (typed is ImportHealth && typed.samples.isNotEmpty()) {
-                        db.healthQueries.record(typed.trackerId, env.now().toEpochMilliseconds())
-                    }
-                    if (typed is SaveTracker && !typed.tracker.healthRead) db.healthQueries.clear(typed.tracker.id)
-                    commit(rows, state.records(), editor, json.getValue("op").jsonPrimitive.content)
-                    id
-                }
+        if (typed == Undo || typed == Redo) { rewind(typed == Redo); Saved() }
+        else edit(json.getValue("op").jsonPrimitive.content) { editor ->
+            val id = editor.applyCommand(typed)
+            if (typed is ImportHealth && typed.samples.isNotEmpty()) {
+                db.healthQueries.record(typed.trackerId, env.now().toEpochMilliseconds())
             }
+            if (typed is SaveTracker && !typed.tracker.healthRead) db.healthQueries.clear(typed.tracker.id)
+            Saved(id)
         }
-        if (unblocked.isEmpty()) codec.encodeToString(Response(true, id))
-        else JsonObject(codec.encodeToJsonElement(Response(true, id)).jsonObject +
-            ("unblocked" to codec.encodeToJsonElement(unblocked))).toString()
+    }
+
+    // The calls below save like a command but are not one: every command is part of the assistant's trained schema.
+
+    /** Completes these tasks and ends the repeating steps inside them, as one change. Answers like [execute]. */
+    fun finish(ids: List<String>, overrideBlocked: Boolean): String = respond {
+        edit("finish") { it.finish(ids, overrideBlocked); Saved() }
+    }
+
+    /** Moves what fell behind to one date. [request] is a [CatchUp]; the answer also has "moved", "late" and "left". */
+    fun catchUp(request: String): String = respond {
+        val wanted = codec.decodeFromString<CatchUp>(request)
+        edit("catchUp") { Saved(more = codec.encodeToJsonElement(it.catchUp(wanted)).jsonObject) }
+    }
+
+    /** Reverses the change a result reported, and nothing else. Once a newer change is on top it does nothing. */
+    fun undoChange(change: Long): String = respond {
+        require(lastChange() == change) { "Something changed after that. Use Undo in the menu." }
+        rewind(false)
+        Saved()
+    }
+
+    /** The change Undo would reverse now, or null. */
+    fun lastChange(): Long? =
+        queries.lastChange(env.now().toEpochMilliseconds() - 30 * DAY).executeAsOneOrNull()
+
+    /** The [TodayFocus] as JSON: now, next and missed work. */
+    fun focus(): String = codec.encodeToString(focusValue())
+    internal fun focusValue(): TodayFocus = projectionState().planner(env).focus(unlocked.value)
+
+    /** A [Deadline] as JSON: when to start [minutes] of work so it fits before [deadline]. */
+    fun suggestWork(deadline: String?, minutes: Int): String =
+        codec.encodeToString(suggestWork(deadline?.let { codec.decodeFromString<Deadline>(it) }, minutes, env))
+
+    private class Saved(val id: String? = null, val more: Map<String, JsonElement> = emptyMap())
+
+    /** Runs one edit, saves it as one undo step and adds what became ready and the change number. */
+    private fun edit(label: String, block: (Editor) -> Saved): Saved {
+        val rows = readRows()
+        val state = State(rows)
+        val editor = Editor(state, env, unlocked.value)
+        val waiting = state.blockedDependents()
+        val saved = block(editor)
+        val ready = state.readyAfter(waiting, unlocked.value)
+        val change = commit(rows, state.records(), editor, label)
+        return Saved(saved.id, saved.more + buildMap {
+            if (ready.isNotEmpty()) put("unblocked", codec.encodeToJsonElement(ready))
+            if (change != null) put("change", JsonPrimitive(change))
+        })
+    }
+
+    private fun respond(block: () -> Saved): String = try {
+        val saved = writeTransaction(block)
+        JsonObject(codec.encodeToJsonElement(Response(true, saved.id)).jsonObject + saved.more).toString()
     } catch (e: WaitingTasks) {
         JsonObject(codec.encodeToJsonElement(Response(false, error = e.message)).jsonObject +
             ("waitingOn" to codec.encodeToJsonElement(waitingNames(e.ids)))).toString()
@@ -296,9 +338,10 @@ class DaylightStore @JvmOverloads internal constructor(
         }
     }
 
-    internal fun commit(before: Map<String, String>, after: Map<String, String>, editor: Editor, label: String) {
+    /** Saves what differs and returns its number for [undoChange]: null when nothing changed or it can't be undone. */
+    internal fun commit(before: Map<String, String>, after: Map<String, String>, editor: Editor, label: String): Long? {
         val changed = (before.keys + after.keys).filter { before[it] != after[it] }
-        if (changed.isEmpty()) return
+        if (changed.isEmpty()) return null
         val changes = changed.map { Change(it, before[it], after[it]) }
         changes.forEach { write(it.key, it.after) }
         invalidateAlerts(before, after)
@@ -311,10 +354,11 @@ class DaylightStore @JvmOverloads internal constructor(
                     }
                 }) queries.discard(op.seq)
             }
-        } else {
-            queries.discardRedo()
-            queries.appendOperation(env.now().toEpochMilliseconds(), label,
-                codec.encodeToString(Journal(changes, editor.privateAccess)))
+            return null
         }
+        queries.discardRedo()
+        queries.appendOperation(env.now().toEpochMilliseconds(), label,
+            codec.encodeToString(Journal(changes, editor.privateAccess)))
+        return lastChange()
     }
 }

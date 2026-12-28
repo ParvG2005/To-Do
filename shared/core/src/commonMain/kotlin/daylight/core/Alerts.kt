@@ -102,6 +102,9 @@ private val reminderSuffix = Regex(
     """(?i)\s+remind\s+me\s+(?:at\s+(.+?)|(\d{1,6})\s+(min|minutes?|hours?|days?)\s+before)$"""
 )
 
+/** "Wed 9am" and "9am tomorrow" name a day; "9am" takes the day of the task. */
+private val clockOnly = Regex("""(?i)^(?:\d{1,2}(?:[:.]\d{2})?\s*(?:am|pm)?|noon|midnight)$""")
+
 /** Remove the reminder first, before the date, duration and recurrence grammar. */
 internal fun parseReminder(input: String, env: Environment, parseBase: (String) -> ParsedCapture): ParsedCapture? {
     val text = input.trim()
@@ -118,6 +121,7 @@ internal fun parseReminder(input: String, env: Environment, parseBase: (String) 
         val time = at.time!!
         val blockTime = base.block?.time
         when {
+            rule == null && !clockOnly.matches(clock.trim()) -> Alert(epochMillis = at.epochMillis, zone = at.zone ?: env.zone().id)
             // A time typed with every… becomes an occurrence-start alert (01 Parser rules).
             blockTime != null -> Alert(anchor = "block", offsetMin = minutes(time) - minutes(blockTime))
             rule != null && rule.times.isEmpty() ->

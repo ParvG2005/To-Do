@@ -71,7 +71,7 @@ internal fun Task.copyAlertIds(original: Task, days: Int, zone: TimeZone): Task 
 }
 
 /** Only newly added anchors receive defaults. Removing an alert sticks through later edits. */
-internal fun State.updateAlertAnchors(before: Map<String, Task>, command: Command, result: String?) {
+internal fun State.updateAlertAnchors(before: Map<String, Task>, command: Command?, result: String?) {
     val defaults = preferences.alertDefaults
     for ((id, task) in tasks.toMap()) {
         val old = before[id]
@@ -101,7 +101,8 @@ internal fun State.updateAlertAnchors(before: Map<String, Task>, command: Comman
                     else Alert(a.id, "occurrence", time = clock.toString().take(5))
             }
         }
-        run {
+        // An empty list is a choice of no reminder, not a missing one.
+        if (custom == null || custom.isNotEmpty()) {
             val due = task.deadline
             if (due != null && old?.deadline == null && values.none { it.anchor == "deadline" }) {
                 if (due.time == null) defaults.dateTime?.let { values += Alert(alertId(), "deadline", time = it, isDefault = true) }

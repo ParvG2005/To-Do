@@ -62,4 +62,5 @@ fun openTestStore(context: Context, env: Environment): DaylightStore {
 fun DaylightStore.androidSnapshot() = snapshotValue()
 fun DaylightStore.androidPlan(start: String, end: String, listId: String?, tag: String?) =
     planValue(start, end, listId, tag)
+fun DaylightStore.androidFocus() = focusValue()
 fun DaylightStore.androidChanges() = invalidations()

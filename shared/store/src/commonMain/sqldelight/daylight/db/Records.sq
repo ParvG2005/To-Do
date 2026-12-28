@@ -50,6 +50,10 @@ INSERT INTO operation(created, label, changes) VALUES (?, ?, ?);
 history:
 SELECT * FROM operation WHERE created > ? ORDER BY seq DESC LIMIT 100;
 
+-- The change Undo would reverse, without loading what it touched.
+lastChange:
+SELECT seq FROM operation WHERE undone = 0 AND created > ? ORDER BY seq DESC LIMIT 1;
+
 allOperations:
 SELECT * FROM operation;
 

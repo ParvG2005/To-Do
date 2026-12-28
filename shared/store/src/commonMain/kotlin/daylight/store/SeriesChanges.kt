@@ -81,11 +81,37 @@ internal class SeriesChanges(private val state: State, private val env: Environm
         val zone = t.repeatRule?.zone?.let { TimeZone.of(it) } ?: env.zone()
         val start = if (c.status == "postponed") requireNotNull(c.start).validStart(zone) else occ.start
         val shift = LocalDate.parse(occ.start.date).daysUntil(LocalDate.parse(start.date))
-        val due = c.deadline?.resolved(zone) ?: occ.deadline?.let {
+        // Separate work time moves on its own; a date with only a deadline moves that deadline.
+        val due = c.deadline?.resolved(zone) ?: if (occ.blocks.isNotEmpty()) occ.deadline else occ.deadline?.let {
             it.copy(date = LocalDate.parse(it.date).shift(shift).toString()).validStart(zone)
         }
         state.exceptions[occ.id] = occ.copy(status = c.status, start = start, deadline = due,
             blocks = occ.blocks.map { it.shifted(shift, zone) })
+    }
+
+    /** Completes [roots] and ends every series inside them, so nothing in a finished project comes back. */
+    fun finish(roots: List<Task>, overrideBlocked: Boolean) {
+        val repeating = roots.flatMap { root -> tree.branch(root.id).filter { it.repeatRule != null && it.id != root.id } }
+        complete(CompleteTasks(roots.map { it.id }, true, overrideBlocked), roots)
+        for (step in repeating) end(tasks.getValue(step.id))
+    }
+
+    private fun end(t: Task) {
+        val rule = requireNotNull(t.repeatRule)
+        val zone = t.zone()
+        val start = LocalDate.parse(rule.startDate)
+        val today = env.today()
+        val last = Recurrence.expand(t.id, rule, start, maxOf(start, today), zone).maxOfOrNull { it.original.date } ?: rule.startDate
+        val ended = t.copy(repeatRule = rule.copy(until = last, count = null, pauses = rule.pauses.filter { it.end != null }))
+        tasks[t.id] = ended
+        // Whatever would still show as overdue, due today or postponed to later is skipped with it.
+        val open = series.between(ended, series.firstDay(ended).shift(-1), maxOf(start, today).shift(1)) +
+            state.exceptions.values.filter { it.taskId == t.id }
+        for (occ in open.distinctBy { it.id }.filter { it.active }) {
+            val late = occ.deadline?.isOverdue(env.now(), env.zone()) == true
+            if (late || occ.start.localDate(env.zone()) >= today || occ.deadline?.let { it.localDate(env.zone()) >= today } == true)
+                state.exceptions[occ.id] = occ.copy(status = "skipped")
+        }
     }
 
     private fun Task.split(occ: Occurrence): Task {

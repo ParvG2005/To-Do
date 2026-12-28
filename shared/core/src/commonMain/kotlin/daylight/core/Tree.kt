@@ -27,7 +27,10 @@ class Tree(private val tasks: Map<String, Task>) {
         }
     }
 
-    fun recompute(dest: MutableMap<String, Task>, at: Long) {
+    /** [ended] tells whether a repeating step has no date left. Its own record never holds "done", so a project
+     * with such a step could otherwise never be completed. */
+    fun recompute(dest: MutableMap<String, Task>, at: Long, ended: (Task) -> Boolean = { false }) {
+        fun finished(step: Task) = dest.getValue(step.id).let { if (it.repeatRule != null && ended(it)) it.total else it.completed }
         val ordered = children[null].orEmpty().toMutableList()
         var i = 0
         while (i < ordered.size) ordered.addAll(children[ordered[i++].id].orEmpty())
@@ -35,7 +38,7 @@ class Tree(private val tasks: Map<String, Task>) {
         for (item in ordered.asReversed()) {
             val steps = children[item.id].orEmpty()
             val total = if (steps.isEmpty()) 1 else steps.sumOf { dest.getValue(it.id).total }
-            val count = if (steps.isEmpty()) if (item.done) 1 else 0 else steps.sumOf { dest.getValue(it.id).completed }
+            val count = if (steps.isEmpty()) if (item.done) 1 else 0 else steps.sumOf(::finished)
             if (item.total != total || item.completed != count || item.done != (total == count)) {
                 dest[item.id] = item.mark(count == total, at).copy(total = total, completed = count)
             }
