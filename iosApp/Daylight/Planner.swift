@@ -79,6 +79,11 @@ enum Dates {
         return f
     }
     static func day(_ value: Date) -> String { format("yyyy-MM-dd").string(from: value) }
+    /// Days from one stored day to another.
+    static func between(_ from: String, _ to: String) -> Int? {
+        guard let a = from.planDate, let b = to.planDate else { return nil }
+        return Calendar.current.dateComponents([.day], from: a, to: b).day
+    }
     /// "7 – 13 Dec", or "28 Dec – 3 Jan" across two months.
     static func span(_ first: Date, _ last: Date) -> String {
         first.label(first.label("MMM") == last.label("MMM") ? "d" : "d MMM") + " – " + last.label("d MMM")
@@ -116,7 +121,13 @@ struct Suggestion: Decodable, Identifiable {
 struct CaptureResult: Decodable { var phrase: String?; var alerts = [TaskReminder](); let title: String; let deadline: Due?; var suggestions: [Suggestion]; var block: WorkBlock?; var repeatRule: RepeatRule? }
 struct DisplayOptions: Decodable {
     var alertDefaults = DefaultReminders()
+    struct WorkHours: Decodable, Equatable { let start, end: String }
+    /// Minutes for each weekday, Sunday first. A weekday (1 is Sunday) in `noCapacity` has none, and its number here is 0.
     var capacity = [120,360,360,360,360,360,120], pauseLearning = false
+    var noCapacity: [Int]?
+    /// When work may be suggested. nil is any time from 8 AM to 10 PM.
+    var workHours: WorkHours?
+    var capacities: [Int?] { capacity.enumerated().map { noCapacity?.contains($0+1) == true ? nil : $1 } }
     var appearance = "system", firstWeekday = 0, timeFormat = "system", lockDelay = 0
 }
 struct LibraryState: Decodable {
@@ -150,6 +161,7 @@ enum Modal: Identifiable {
     case capture(String?, String?, Bool), folder(String?), schedule([String]), move([String]), tags([String])
     case deadline([String],occurrence:String? = nil), block(String,WorkBlock,String?), repeatTask(String), links(String,Bool)
     case postpone(PlanEvent), memory(Suggestion), catchUp
+    case shift(PlanEvent), overlap(Clash,String), over(String), priorities, evening
     case template(Recipe), pickTemplate, edit(Item)
     var id: String { String(describing: self) }
 }
@@ -233,6 +245,8 @@ struct PlanFocus: Equatable {
         let text: String
         var change: Int64?
         var task: String?
+        /// Changes saved together with it, the last of them first. Undo reverses them all.
+        var also = [Int64]()
     }
     var message: Message?
     var toast: String? { message?.text }
@@ -243,6 +257,12 @@ struct PlanFocus: Equatable {
     var askingUndo = false
     var selected: Set<String> = []
     var selecting = false
+    /// The planned work that a finger holds.
+    let drag = BlockDrag()
+    /// The block that is dragged to another day of the week.
+    var carried: Carried?
+    /// The empty hour that was tapped, for the next New task sheet.
+    @ObservationIgnored var slot: (day: String, time: String)?
     var lock = PrivateLock()
     var speech = CaptureSpeech()
     let health = TrackHealth()
@@ -320,6 +340,9 @@ struct PlanFocus: Equatable {
             unsavedDraft = nil
             selected.removeAll()
             selecting = false
+            slot = nil
+            drag.cancel()
+            carried = nil
             blockedAction = nil
             finishing = nil
             toConfirm = []
@@ -352,6 +375,27 @@ struct PlanFocus: Equatable {
               let result = receive(store.createDetailed(task: String(decoding: data, as: UTF8.self))) else { return false }
         show(result, message, task: view ? result.id.flatMap { shows($0) ? nil : $0 } : nil)
         return true
+    }
+    /// Runs a store call that answers like `send` does.
+    @discardableResult func save(_ message: String?, _ call: (DaylightStore) -> String) -> Bool {
+        guard let result = receive(call(store)) else { return false }
+        show(result, message)
+        return true
+    }
+    /// Saves several changes as one step with one Undo. When one is refused, none stays.
+    func sendAll(_ op: String, _ all: [[String: Any]], _ message: String) -> Bool {
+        var made = [Int64]()
+        for fields in all {
+            guard let data = try? JSONSerialization.data(withJSONObject: fields.merging(["op": op]) { $1 }),
+                  let result = receive(store.execute(command: String(decoding: data, as: UTF8.self))) else {
+                for change in made { _ = store.undoChange(change: change) }
+                reload()
+                return false
+            }
+            if let change = result.change { made.insert(change, at: 0) }
+        }
+        show(Message(text: message, change: made.first, also: Array(made.dropFirst())))
+        return !made.isEmpty
     }
     /// Reads the answer to a save. nil when it was refused; `error` then says why.
     private func receive(_ response: String) -> Result? {
@@ -389,11 +433,15 @@ struct PlanFocus: Equatable {
 
     /// Undo on the message: reverses the save it reports, or does nothing and says why.
     func undoMessage() async {
-        guard let change = message?.change else { return }
-        var result = receive(store.undoChange(change: change))
-        if result == nil, error == "Unlock Private first", await unlock() {
-            error = nil
+        guard let message, let change = message.change else { return }
+        var result: Result?
+        for change in [change] + message.also {
             result = receive(store.undoChange(change: change))
+            if result == nil, error == "Unlock Private first", await unlock() {
+                error = nil
+                result = receive(store.undoChange(change: change))
+            }
+            if result == nil { break }
         }
         show(Message(text: result == nil ? error ?? "Unable to save changes." : "Undone"))
         error = nil
@@ -527,6 +575,11 @@ struct PlanFocus: Equatable {
         if case .folder(let id) = path.last { list = id }
         if case .item(let id) = path.last { list = state.item(id)?.listId; parent = id }
         modal = .capture(list, parent, mic)
+    }
+    /// New task on a day and time of the timeline.
+    func capture(on day: String, at time: String) {
+        slot = (day, time)
+        modal = .capture(nil, nil, false)
     }
     var theme: ColorScheme? { state.settings.appearance == "dark" ? .dark : state.settings.appearance == "light" ? .light : nil }
     var isArchived: Bool {

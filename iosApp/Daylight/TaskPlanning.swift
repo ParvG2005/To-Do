@@ -111,8 +111,10 @@ struct PostponeEditor: View {
             model.changeOccurrence(event,status:"postponed",start:Dates.due(date,timed:event.start.time != nil))
             return model.error == nil
         },changed:first != nil && date != first,isPrivate:!model.state.isPublic([event.taskId])) {
-            DatePicker("Move to",selection:$date,displayedComponents:event.start.time == nil ? [.date] : [.date,.hourAndMinute])
-                .clockFormat(model.state.settings.timeFormat)
+            Section {
+                DatePicker("Move to",selection:$date,displayedComponents:event.start.time == nil ? [.date] : [.date,.hourAndMinute])
+                    .clockFormat(model.state.settings.timeFormat)
+            } footer: { if let note = model.postponeNote(event) { Text(note) } }
         }.onAppear { date = Self.defaultDate(for:event.start.localDate,now:model.now); first = date }
         .presentationDetents([.medium])
     }
@@ -123,6 +125,13 @@ struct PostponeEditor: View {
         let tomorrow = calendar.date(byAdding:.day,value:1,to:today) ?? today
         let time = calendar.dateComponents([.hour,.minute],from:occurrence)
         return calendar.date(bySettingHour:time.hour ?? 0,minute:time.minute ?? 0,second:0,of:tomorrow) ?? tomorrow
+    }
+}
+extension Planner {
+    /// Separate work time moves on its own. A repeat with only a deadline moves that deadline.
+    func postponeNote(_ event:PlanEvent) -> String? {
+        guard let date = event.occurrenceId, let due = deadline(event.taskId,occurrence:date)?.deadline else { return nil }
+        return blocks(event.taskId,occurrence:date).isEmpty ? "The deadline moves with it." : "The deadline stays \(shortDay(due))."
     }
 }
 struct TaskPlanning: View {

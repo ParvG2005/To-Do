@@ -30,6 +30,8 @@ struct NewTask: Codable, Equatable {
     var suggestion: UsedSuggestion?
     /// The day shown in Plan when the sheet was opened.
     var day: String?
+    /// The empty hour of the timeline that was tapped.
+    var hour: String?
     var dropDay = false
     /// Typed parts taken back with their ×.
     var dropDue = false, dropWork = false, dropRule = false
@@ -48,7 +50,7 @@ struct NewTask: Codable, Equatable {
     /// Something the person would miss. A list or a day filled in for them is not.
     var started: Bool {
         var typed = self
-        typed.listId = nil; typed.day = nil; typed.open = []
+        typed.listId = nil; typed.day = nil; typed.hour = nil; typed.open = []
         typed.dropDay = false; typed.dropDue = false; typed.dropWork = false; typed.dropRule = false; typed.asWork = false
         typed.title = title.clean; typed.notes = notes.clean; typed.tags = tags.clean; typed.links = links.clean
         typed.steps = steps.filter { !$0.title.clean.isEmpty }
@@ -85,7 +87,7 @@ struct NewTask: Codable, Equatable {
         var typedWork = parsed.block
         if let block = typedWork { typedWork?.date = there(block.date); typedWork?.epochMillis = nil }
         else if asWork, let typed { typedWork = WorkBlock(date: typed.date, time: typed.time, zone: typed.zone) }
-        let opened = day.flatMap { dropDay || typed?.date == $0 ? nil : WorkBlock(date: $0) }
+        let opened = day.flatMap { dropDay || hour == nil && typed?.date == $0 ? nil : WorkBlock(date: $0, time: hour, zone: hour.map { _ in TimeZone.current.identifier }) }
         let due = self.due ?? (dropDue || asWork ? nil : typed)
         let work = self.work ?? (dropWork ? nil : typedWork) ?? opened
         let rule = dropRule ? nil : self.rule ?? parsed.repeatRule
@@ -310,6 +312,8 @@ extension Planner {
         if let creating { return creating }
         var start = parent == nil ? unfinished() ?? NewTask(listId: list) : NewTask(listId: list)
         if parent == nil, start.day == nil, !start.started, tab == .plan, path.isEmpty, let planDay { start.day = Dates.day(planDay) }
+        if parent == nil, let slot { start.day = slot.day; start.hour = slot.time; start.dropDay = false }
+        slot = nil
         let form = Creation(self, parent: parent, start: start)
         creating = form
         return form
