@@ -22,7 +22,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.parvg.daylight.Planner
 import com.parvg.daylight.R
+import com.parvg.daylight.OnRelock
 import com.parvg.daylight.iconSize
+import com.parvg.daylight.kept
 import com.parvg.daylight.spoken
 import daylight.core.*
 import java.time.*
@@ -37,7 +39,8 @@ import com.parvg.daylight.alerts.DaylightAlerts
 import com.parvg.daylight.surfaces.HealthImportStatus
 import kotlin.math.roundToInt
 
-@Composable fun TrackerDetail(model:Planner,id:String) {
+@Composable fun TrackerDetail(model:Planner,id:String) = TrackerDetail(model,id,null,null)
+@Composable internal fun TrackerDetail(model:Planner,id:String,provided:Map<String,QuickLogView>?,providedMonth:TrackerMonth?) {
     val data=model.state.tracking
     val t=data?.trackers?.firstOrNull { it.id==id && it.deletedAt==null }
     var menu by remember { mutableStateOf(false) }
@@ -81,6 +84,12 @@ import kotlin.math.roundToInt
         }
         val p=data.stats(id)
         val excuses=remember(data.excuses,id) {data.excuses.filter { it.trackerId==null || it.trackerId==id }}
+        val quick=(provided ?: model.quickLogs() ?: return@Column)[id]
+        var month by rememberSaveable(id) { mutableStateOf(YearMonth.from(model.today)) }
+        var day by rememberSaveable(id) { mutableStateOf<LocalDate?>(null) }
+        val view=providedMonth ?: model.kept("trackerMonth" to (id to month)) { model.store.monthOf(id,month) ?: TrackerMonth(id,month.toString(),"",emptyList(),null) }
+        OnRelock(model) {day=null}
+        day?.let { DaySheet(model,t,it) {day=null} }
         Box(Modifier.fillMaxSize()) {
             LazyColumn(modifier=Modifier.fillMaxSize(),contentPadding=PaddingValues(start=20.dp,end=20.dp,top=8.dp,bottom=96.dp),
                 verticalArrangement=Arrangement.spacedBy(12.dp)) {
@@ -94,10 +103,12 @@ import kotlin.math.roundToInt
                     }
                 }
                 if(t.goal!=null) item { GoalSummary(t,p) }
+                if(quick!=null && t.active && !quick.sheet) item { LogButtons(model,t,quick) }
                 if(t.starterKind=="period") item { CycleSummary(model,t,p,entries) }
                 if(t.starterKind=="medication") item { DoseRows(model,t,p) }
-                item { HistoryChart(model,t,entries,excuses) }
-                if(t.active) item { DetailSettings(model,t,excuses) }
+                item { HistoryChart(model,t,entries,excuses) { date,year -> if(year) month=YearMonth.from(date) else day=date } }
+                item { MonthHistory(model,t,month,view,{month=it}) {day=it} }
+                if(t.active) item { DetailSettings(model,t,excuses,quick) }
                 item {
                     Row(verticalAlignment=Alignment.CenterVertically) {
                         TrackSection(stringResource(R.string.track_recent))
@@ -149,11 +160,12 @@ import kotlin.math.roundToInt
     }
 }
 
-@Composable private fun DetailSettings(model:Planner,t:Tracker,excuses:List<Excuse>) {
+@Composable private fun DetailSettings(model:Planner,t:Tracker,excuses:List<Excuse>,quick:QuickLogView?) {
     val context=LocalContext.current
     val alertState by DaylightAlerts.state.collectAsState()
     val reasons=remember(alertState,t) { t.alerts.mapNotNull { DaylightAlerts.reason(context,t.id,it.id,"tracker") }.distinct() }
     TrackBox {
+        if(quick!=null) ChoiceRows(model,t,quick)
         TrackLine(stringResource(R.string.track_excuses),modifier=Modifier.clickable {model.sheet("trackExcuse/${t.id}")}) {
             Hint(if(excuses.isEmpty()) "None" else "${excuses.size} saved")
             Icon(Icons.Rounded.ChevronRight,null,Modifier.iconSize(),tint=palette.secondary)

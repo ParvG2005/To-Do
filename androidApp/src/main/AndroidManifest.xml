@@ -117,5 +117,9 @@
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/surface_tracker_widget"/>
         </receiver>
+        <receiver android:name=".surfaces.NowNextReceiver" android:label="@string/surface_now" android:exported="false">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/surface_now_widget"/>
+        </receiver>
     </application>
 </manifest>

@@ -107,6 +107,23 @@ class SampleLibrary(app: Application) {
         ok(store.pinSmartList(codec.parseToJsonElement(store.smartLists()).jsonObject.getValue("smartLists").jsonArray[1].jsonObject.getValue("id").jsonPrimitive.content, true))
     }
 
+    /** More trackers, with a month that has every kind of day: met, missed, over, excused, logged and nothing. */
+    fun habits() {
+        val end = now
+        fun add(kind: String, change: Tracker.() -> Tracker = { this }) = save(SaveTracker(TrackStarters.all(day(1)).first { it.starterKind == kind }.copy(isPrivate = false).change()))
+        fun log(id: String, n: Int, field: String, amount: Int) = save(LogEntry(id, listOf(TrackValue(field, "$amount")), at = ZonedDateTime.parse("${day(n)}T08:30:00Z").toInstant().toEpochMilli()))
+        val water = store.readSnapshot().tracking!!.trackers.first { it.starterKind == "water" }.id
+        for ((n, amount) in listOf(1 to 8, 2 to 6, 3 to 9, 5 to 3, 6 to 8, 7 to 8, 8 to 5, 11 to 8, 12 to 10, 13 to 2, 14 to 8)) log(water, n, "amount", amount)
+        save(ExcuseDays(day(9), day(10), water))
+        ok(store.saveTrackerChoices(codec.encodeToString(TrackerChoicesInput(water, milestones = true))))
+        val coffee = add("water") { copy(name = "Coffee", color = "olive", icon = "leaf", fields = fields.map { it.copy(unit = "cups", displayUnit = "cups") }, goal = TrackGoal("day", 2.0, "amount", atMost = true)) }
+        for ((n, amount) in listOf(1 to 2, 2 to 1, 3 to 3, 4 to 2, 7 to 4, 8 to 1, 10 to 3, 14 to 2, 15 to 3)) log(coffee, n, "amount", amount)
+        val calm = add("meditation"); for (n in listOf(2, 3, 9, 14)) log(calm, n, "duration", 10)
+        ok(store.saveTrackerChoices(codec.encodeToString(TrackerChoicesInput(calm, favorite = true))))
+        add("reading"); add("medication") { copy(name = "Vitamin D", repeatRule = RepeatRule("daily", day(1), times = listOf("09:00", "21:00"))) }
+        now = end
+    }
+
     /** A Focus session: "running" and "paused" on a project with steps, "watch" and "over" on one task. Six minutes of 25 went by, or all of them. */
     fun session(state: String) {
         codec.parseToJsonElement(store.focusSession()).jsonObject["session"]?.let { it as? JsonObject }?.let { ok(store.finishFocus(it.getValue("id").jsonPrimitive.content)) }

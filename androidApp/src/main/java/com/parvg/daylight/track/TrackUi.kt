@@ -157,7 +157,8 @@ internal val Tracker.glyph get() = glyphs[icon] ?: Icons.Rounded.GridView
     Text(text,modifier.spoken(text),color=palette.secondary,style=fonts.bodySmall)
 }
 @Composable internal fun TrackLine(title:String, note:String?=null, modifier:Modifier=Modifier, trailing:@Composable ()->Unit={}) {
-    Row(modifier.fillMaxWidth().heightIn(min=52.dp).padding(horizontal=14.dp,vertical=6.dp),
+    val compact=com.parvg.daylight.LocalCompact.current
+    Row(modifier.fillMaxWidth().heightIn(min=if(compact)48.dp else 52.dp).padding(horizontal=14.dp,vertical=if(compact)3.dp else 6.dp),
         verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
         Column(Modifier.weight(1f)) {
             Text(title,style=fonts.titleMedium)
@@ -189,13 +190,17 @@ internal val Tracker.glyph get() = glyphs[icon] ?: Icons.Rounded.GridView
         dismissButton={ TextButton(onClose) { Text(stringResource(R.string.track_cancel)) } })
 }
 
+/** The part of the ring that is filled. It moves from where it stands to the new amount, also when a second log comes
+ * during the first, and is there at once when animations are off. */
+@Composable internal fun ringShare(total:Double,target:Double):State<Float> = androidx.compose.animation.core.animateFloatAsState(
+    if (target <= 0) 0f else (total / target).toFloat().coerceIn(0f,1f),label="Tracker progress")
+
 /** How far along the goal is, for the eye only: the value is always written beside it. [bold] adds a check once it is met. */
 @Composable internal fun ProgressRing(t:Tracker,p:TrackProgress,size:Int,bold:Boolean=false) {
     val target = t.goal?.target ?: return
     val base = palette.outlineVariant
     val accent = trackerColor(t.color)
-    val fraction by androidx.compose.animation.core.animateFloatAsState(
-        if (target <= 0) 0f else (p.total / target).toFloat().coerceIn(0f,1f),label="Tracker progress")
+    val fraction by ringShare(p.total,target)
     Box(Modifier.size(size.dp),contentAlignment=Alignment.Center) {
         Canvas(Modifier.fillMaxSize().padding(2.dp)) {
             val width = if (bold) 3.5.dp.toPx() else 2.dp.toPx()

@@ -81,7 +81,8 @@ internal sealed interface WidgetTracker {
 internal data class WidgetData(
     val appearance: String = "system",
     val today: WidgetDay = WidgetDay(),
-    val tracker: WidgetTracker = WidgetTracker.Missing
+    val tracker: WidgetTracker = WidgetTracker.Missing,
+    val now: WidgetNow = WidgetNow()
 )
 internal fun TrackData.choices() = trackers.filter { it.deletedAt == null && !it.archived && !it.isPrivate }
 
@@ -119,7 +120,7 @@ internal fun projectDay(snapshot: Snapshot, plan: Plan, zone: ZoneId, system24: 
     return WidgetDay(items, progress?.done?.size ?: 0, day.privateCount, progress?.planned?.size ?: 0)
 }
 
-internal fun readWidgets(context: Context, today: Boolean = false, trackerId: String? = null): WidgetData {
+internal fun readWidgets(context: Context, today: Boolean = false, trackerId: String? = null, now: Boolean = false): WidgetData {
     val store = openLockedStore(context)
     val snapshot = store.readSnapshot()
     val clock = SurfaceServices.environment.clock()
@@ -128,7 +129,8 @@ internal fun readWidgets(context: Context, today: Boolean = false, trackerId: St
         if (today) projectDay(snapshot, store.androidPlan(date, date, null, null),
             clock.zone, DateFormat.is24HourFormat(context), context.resources.configuration.locales[0],
             store.progressAnswer(ProgressRequest("day", date)).view?.current) else WidgetDay(),
-        snapshot.tracking?.widgetTracker(trackerId) ?: WidgetTracker.Missing)
+        snapshot.tracking?.widgetTracker(trackerId) ?: WidgetTracker.Missing,
+        if (now) store.nowRows(ZonedDateTime.now(clock), DateFormat.is24HourFormat(context), context.resources.configuration.locales[0]) else WidgetNow())
 }
 
 internal val selected = stringPreferencesKey("tracker")
@@ -193,6 +195,8 @@ internal suspend fun updateWidgets(context: Context) {
     update(TodayReceiver::class.java, TodayWidget())
     update(TrackerReceiver::class.java, TrackerWidget())
     update(CaptureReceiver::class.java, CaptureWidget())
+    update(NowNextReceiver::class.java, NowNextWidget())
+    if (nowWidgets(context).isNotEmpty()) scheduleNow(context)
     if (active) scheduleMidnight(context)
 }
 
@@ -206,8 +210,13 @@ class WidgetMidnightWorker(context: Context, parameters: WorkerParameters) : Cor
 class WidgetClockReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action in setOf(Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED)) {
-            WorkManager.getInstance(context).enqueueUniqueWork("Daylight.WidgetClock", ExistingWorkPolicy.REPLACE,
-                OneTimeWorkRequestBuilder<WidgetMidnightWorker>().build())
+            refreshWidgets(context)
         }
     }
+}
+
+/** Makes every widget again, from a place that can't wait for it. */
+internal fun refreshWidgets(context: Context) {
+    WorkManager.getInstance(context).enqueueUniqueWork("Daylight.WidgetClock", ExistingWorkPolicy.REPLACE,
+        OneTimeWorkRequestBuilder<WidgetMidnightWorker>().build())
 }

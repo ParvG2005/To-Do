@@ -66,7 +66,7 @@ private val sections=mapOf("settings" to "Settings","memory" to "Memory","capaci
     }
 }
 
-@Composable private fun SettingsLink(model:Planner,route:String,title:String,note:String?=null) {
+@Composable internal fun SettingsLink(model:Planner,route:String,title:String,note:String?=null) {
     TrackLine(title,note,Modifier.clickable {model.open(route)}) {
         Icon(Icons.Rounded.ChevronRight,null,Modifier.iconSize(),tint=colors.secondary)
     }
@@ -129,6 +129,8 @@ private fun Planner.version():String {
         ChooseSetting("Time format",prefs.timeFormat,listOf("system" to "System","12" to "12-hour","24" to "24-hour")) {
             model.send(Settings(timeFormat=it))
         }
+        HorizontalDivider(color=colors.outlineVariant)
+        SettingsLink(model,"preferences","Preferences","Opening tab, order of Today, hours and swipes")
     }
     TrackSection("Planning and privacy")
     TrackBox {
@@ -161,27 +163,35 @@ private fun Planner.version():String {
 }
 
 @Composable private fun RoutineSwitch(model:Planner,name:String,title:String,note:String) {
-    var on by remember { mutableStateOf(model.routine(name)) }
-    TrackLine(title,note) {
-        Switch(on,{on=it;model.setRoutine(name,it)},Modifier.semantics { contentDescription=title })
+    val (week,weekend)=model.prefs.weekday.has(name) to model.prefs.weekend.has(name)
+    TrackLine(title,if(week==weekend)note else if(week)"Weekdays only" else "Weekends only") {
+        Switch(week || weekend,{model.setRoutine(name,it)},Modifier.semantics { contentDescription=title })
     }
+}
+
+private fun Planner.saveHours(start:String?,end:String?) { save(if(start==null)"Working hours off" else "Working hours saved") {it.saveWorkHours(start,end)} }
+private fun Planner.saveHours(on:Boolean)=saveHours(if(on)"09:00" else null,if(on)"18:00" else null)
+@Composable private fun WorkTimes(model:Planner) {
+    val hours=model.state.settings.workHours?:return
+    HorizontalDivider(color=colors.outlineVariant)
+    PickTime("Start",hours.start,model) {model.saveHours(it.take(5),hours.end)}
+    HorizontalDivider(color=colors.outlineVariant)
+    PickTime("End",hours.end,model) {model.saveHours(hours.start,it.take(5))}
+}
+/** The same setting as in Daily capacity, for Preferences. */
+@Composable internal fun WorkingHours(model:Planner) {
+    Toggle("Working hours","Times are suggested only in these hours",model.state.settings.workHours!=null) {model.saveHours(it)}
+    WorkTimes(model)
 }
 
 @Composable private fun CapacityEditor(model:Planner) {
     val prefs=model.state.settings
-    val hours=prefs.workHours
-    fun saveHours(start:String?,end:String?) { model.save(if(start==null)"Working hours off" else "Working hours saved") {it.saveWorkHours(start,end)} }
     TrackSection("Working hours")
     TrackBox {
         TrackLine("Suggest times only in working hours") {
-            Switch(hours!=null,{saveHours(if(it)"09:00" else null,if(it)"18:00" else null)},Modifier.semantics { contentDescription="Working hours" })
+            Switch(prefs.workHours!=null,{model.saveHours(it)},Modifier.semantics { contentDescription="Working hours" })
         }
-        if(hours!=null) {
-            HorizontalDivider(color=colors.outlineVariant)
-            PickTime("Start",hours.start,model) {saveHours(it.take(5),hours.end)}
-            HorizontalDivider(color=colors.outlineVariant)
-            PickTime("End",hours.end,model) {saveHours(hours.start,it.take(5))}
-        }
+        WorkTimes(model)
     }
     TrackSection("Time for planned work")
     val first=model.weekStart().value%7

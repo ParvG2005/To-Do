@@ -105,7 +105,7 @@ private val fonts = Typography(
     Text(title,modifier.semantics{heading()},style=type.labelLarge,color=colors.secondary)
 @Composable fun Section(title:String, trailing:String?=null) {
     // Read as one heading, with its count.
-    Row(Modifier.fillMaxWidth().semantics(mergeDescendants=true){}.padding(vertical=10.dp),verticalAlignment=Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().semantics(mergeDescendants=true){}.padding(vertical=if(LocalCompact.current)6.dp else 10.dp),verticalAlignment=Alignment.CenterVertically) {
         SectionLabel(title,Modifier.weight(1f))
         if(trailing!=null) Text(trailing,style=type.labelLarge,color=colors.secondary)
     }
@@ -115,7 +115,7 @@ private val fonts = Typography(
         .border(1.dp,colors.outlineVariant,shape),content=content)
 }
 @Composable fun Line(title:String,value:String?=null,icon:ImageVector?=null,alert:Boolean=false,onClick:()->Unit) {
-    Row(Modifier.fillMaxWidth().clickable(onClick=onClick).heightIn(min=52.dp).padding(horizontal=14.dp,vertical=10.dp),
+    Row(Modifier.fillMaxWidth().clickable(onClick=onClick).heightIn(min=if(LocalCompact.current)48.dp else 52.dp).padding(horizontal=14.dp,vertical=if(LocalCompact.current)4.dp else 10.dp),
         horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically) {
         if(icon!=null) Icon(icon,null,Modifier.iconSize(20.dp),tint=colors.secondary)
         Text(title,Modifier.weight(1f),style=type.bodyLarge,color=if(alert)colors.error else colors.onSurface)

@@ -71,7 +71,8 @@ internal fun DrawScope.hatch(color:Color) {
 
 private data class Bar(val date:LocalDate,val value:Double?,val excused:Boolean)
 
-@Composable internal fun HistoryChart(model:Planner,t:Tracker,entries:List<TrackEntry>,excuses:List<Excuse>) {
+@Composable internal fun HistoryChart(model:Planner,t:Tracker,entries:List<TrackEntry>,excuses:List<Excuse>,
+    /** Called with the date of a bar, or the first of its month. */ open:(LocalDate,Boolean)->Unit) {
     val today=model.now.toLocalDate()
     var span by rememberSaveable(t.id) { mutableStateOf("Week") }
     var shift by rememberSaveable(t.id) { mutableIntStateOf(0) }
@@ -171,7 +172,7 @@ private data class Bar(val date:LocalDate,val value:Double?,val excused:Boolean)
                 bars.forEachIndexed { index,b ->
                     Column(Modifier.weight(1f).semantics(mergeDescendants=true) {
                         contentDescription=values[index]; selected=focus==index
-                    }.clickable {focus=index},horizontalAlignment=Alignment.CenterHorizontally) {
+                    }.clickable(onClickLabel=if(year) "Show this month" else "Open entries") {focus=index;if(b.date<=today) open(b.date,year)},horizontalAlignment=Alignment.CenterHorizontally) {
                         Canvas(Modifier.fillMaxWidth().height(132.dp).padding(top=8.dp)) {
                             val inset=if(line) 4.dp.toPx() else 0f
                             fun y(amount:Double) = inset+(size.height-2*inset)*((high-amount)/(high-low)).toFloat()

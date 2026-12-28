@@ -11,6 +11,9 @@
     <string name="surface_today_description">See upcoming tasks, complete them or capture a new one.</string>
     <string name="surface_tracker_description">See progress and log an entry for one tracker.</string>
     <string name="surface_capture_description">Open Quick capture in Daylight.</string>
+    <string name="surface_now">Now &amp; Next</string>
+    <string name="surface_now_description">See what is planned now and next, and a running Focus session.</string>
+    <string name="surface_now_empty">Nothing planned next</string>
     <string name="surface_private">Private</string>
     <string name="surface_hidden">%1$d private</string>
     <string name="surface_done">%1$d of %2$d done</string>

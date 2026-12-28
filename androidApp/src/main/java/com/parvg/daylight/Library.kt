@@ -132,36 +132,51 @@ internal fun TaskLine(
     fun skip() {
         if (occurrence != null) model.send(EditOccurrence(task.id, occurrence, "skipped"), "Occurrence skipped")
     }
+    val right = model.prefs.swipeRight
+    val left = model.prefs.swipeLeft
+    fun act(what: String) = when (what) {
+        "complete" -> check()
+        "file" -> model.file(task.id)
+        "schedule" -> { model.selectedDate = model.today; model.sheet("schedule/" + task.id) }
+        "delete" -> { model.send(DeleteTasks(listOf(task.id)), "Moved to Recently Deleted"); Unit }
+        else -> Unit
+    }
     // The Inbox hint promises "Swipe right to file": there a right swipe of any length files.
-    val reach = if (inbox) limit * 1.5f else limit * 2.5f
-    val swipe = if (archived || selecting) Modifier else Modifier.pointerInput(task.id, task.done, limit, occurrence, inbox) {
+    val far = right == "file" && !inbox
+    val reach = if (right == "none") 0f else if (far) limit * 2.5f else limit * 1.5f
+    val back = if (left == "none" && occurrence == null) 0f else limit * 2
+    val swipe = if (archived || selecting) Modifier else Modifier.pointerInput(task.id, task.done, limit, occurrence, inbox, right, left) {
         detectHorizontalDragGestures(onDragCancel = { offset = 0f }, onDragEnd = {
             when {
-                !inbox && offset > limit * 2 -> check()
-                offset >= limit -> model.file(task.id)
+                far && offset > limit * 2 -> check()
+                offset >= limit -> act(right)
                 offset <= -limit * 1.8f && occurrence != null -> skip()
-                offset <= -limit -> { model.selectedDate = model.today; model.sheet("schedule/" + task.id) }
+                offset <= -limit -> act(left)
             }
             offset = 0f
         }) { change, dx ->
             change.consume()
-            offset = (offset + dx).coerceIn(-limit * 2, reach)
+            offset = (offset + dx).coerceIn(-back, reach)
         }
     }
     Box(Modifier.fillMaxWidth().clip(shape).then(swipe)) {
-        if (offset != 0f) Box(Modifier.matchParentSize().background(if (offset > 0 && (inbox || offset <= limit * 2)) fillBlue else colors.tertiary)
-            .padding(horizontal = 12.dp), contentAlignment = if (offset > 0) Alignment.CenterStart else Alignment.CenterEnd) {
-            Text(when {
-                offset <= -limit * 1.8f && occurrence != null -> "Skip"
-                offset < 0 -> "Schedule"
-                !inbox && offset > limit * 2 -> if (task.done) "Reopen" else "Complete"
-                else -> "File"
-            }, color = Color.White, style = type.labelLarge)
+        if (offset != 0f) {
+            val what = when {
+                offset < 0 && occurrence != null && (left == "none" || offset <= -limit * 1.8f) -> "skip"
+                offset < 0 -> left
+                far && offset > limit * 2 -> "complete"
+                else -> right
+            }
+            val first = offset > 0 && !(far && offset > limit * 2)
+            Box(Modifier.matchParentSize().background(swipeColor(what, first))
+                .padding(horizontal = 12.dp), contentAlignment = if (offset > 0) Alignment.CenterStart else Alignment.CenterEnd) {
+                Text(if (what == "skip") "Skip" else if (what == "complete" && task.done) "Reopen" else swipeNames.getValue(what), color = swipeInk(what, first), style = type.labelLarge)
+            }
         }
         Row(Modifier.fillMaxWidth().offset { IntOffset(offset.roundToInt(), 0) }
             .background(if (chosen || isTarget) colors.primaryContainer else colors.surface)
             .padding(start = (row.depth.coerceAtMost(4) * 14).dp)
-            .heightIn(min = 58.dp), verticalAlignment = Alignment.CenterVertically) {
+            .heightIn(min = if (LocalCompact.current) 48.dp else 58.dp), verticalAlignment = Alignment.CenterVertically) {
             if (row.depth > 0) Box(Modifier.width(1.dp).height(36.dp).background(colors.outlineVariant))
             val done = if (selecting) chosen else task.done
             val partial = !selecting && task.completed in 1 until task.total
@@ -193,7 +208,7 @@ internal fun TaskLine(
                     if (places != null && !archived) customActions = (listOfNotNull(addStep?.let { "Add step" to it }, branch?.let { "Show only this branch" to it }) + places())
                         .map { (name, run) -> CustomAccessibilityAction(name) { run(); true } }
                 }
-                .padding(vertical = 10.dp, horizontal = 2.dp), verticalArrangement = Arrangement.Center) {
+                .padding(vertical = if (LocalCompact.current) 4.dp else 10.dp, horizontal = 2.dp), verticalArrangement = Arrangement.Center) {
                 Text(highlight(task.title, query), style = type.bodyLarge,
                     color = if (blocked || task.done) colors.secondary else colors.onSurface,
                     textDecoration = if (task.done) TextDecoration.LineThrough else null)
@@ -331,9 +346,9 @@ fun LibraryScreen(model: Planner, id: String?) {
                     Chip("Ready", ready) { ready = true }
                     Spacer(Modifier.weight(1f))
                     Action(Icons.Rounded.Add, "Add task") { model.sheet("capture") }
-                } else if (rows.isNotEmpty()) {
+                } else if (rows.isNotEmpty()) model.prefs.swipeHint()?.let {
                     Icon(Icons.Rounded.Swipe, null, Modifier.iconSize(18.dp), tint = colors.secondary)
-                    Text("Swipe right to file · left to schedule", color = colors.secondary, style = type.bodySmall)
+                    Text(it, color = colors.secondary, style = type.bodySmall)
                 }
             }
         }

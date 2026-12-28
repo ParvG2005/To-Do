@@ -47,7 +47,7 @@ class TodayReceiver : DaylightReceiver() { override val glanceAppWidget: GlanceA
 class CaptureReceiver : DaylightReceiver() { override val glanceAppWidget: GlanceAppWidget = CaptureWidget() }
 class TrackerReceiver : DaylightReceiver() { override val glanceAppWidget: GlanceAppWidget = TrackerWidget() }
 
-internal enum class WidgetKind { TODAY, CAPTURE, TRACKER }
+internal enum class WidgetKind { TODAY, CAPTURE, TRACKER, NOW }
 
 internal abstract class DaylightWidget(private val kind: WidgetKind) : GlanceAppWidget() {
     override val sizeMode = SizeMode.Exact
@@ -55,7 +55,7 @@ internal abstract class DaylightWidget(private val kind: WidgetKind) : GlanceApp
         val platformId = GlanceAppWidgetManager(context).getAppWidgetId(id)
         val initial = getAppWidgetState<Preferences>(context, id)
         suspend fun load(trackerId: String?) = withContext(Dispatchers.IO) {
-            safely { readWidgets(context, kind == WidgetKind.TODAY, trackerId) } ?: WidgetData()
+            safely { readWidgets(context, kind == WidgetKind.TODAY, trackerId, kind == WidgetKind.NOW) } ?: WidgetData()
         }
         // Supply content on the first frame. Never persist titles, counts or progress in preferences.
         val firstFrame = load(initial[selected])
@@ -78,7 +78,8 @@ internal abstract class DaylightWidget(private val kind: WidgetKind) : GlanceApp
             WidgetTask("example-1", null, "Call with Priya", "10:30 AM"),
             WidgetTask("example-2", null, "Book train tickets", "1 PM"),
             WidgetTask("example-3", null, "Pay rent", "3 PM")
-        ), done = 2, planned = 5), tracker = WidgetTracker.Public("example", "Water", "water", "moss", 5.0, 8.0, true))
+        ), done = 2, planned = 5), tracker = WidgetTracker.Public("example", "Water", "water", "moss", 5.0, 8.0, true),
+            now = WidgetNow(listOf(WidgetRow("Now · until 11 AM", "Draft slides", "today"), WidgetRow("Next · 1:30 PM", "Call with Priya", "today"))))
         provideContent { WidgetContent(context, kind, preview, AppWidgetManager.INVALID_APPWIDGET_ID) }
     }
 }
@@ -114,20 +115,21 @@ internal fun WidgetContent(context: Context, kind: WidgetKind, data: WidgetData,
             WidgetKind.TODAY -> TodayContent(context, data.today, LocalSize.current.height >= 230.dp)
             WidgetKind.CAPTURE -> CaptureContent(context)
             WidgetKind.TRACKER -> TrackerContent(context, data.tracker, platformId, dark)
+            WidgetKind.NOW -> NowNextContent(context, data.now)
         }
     }
 }
 
 @Composable
-private fun base() = GlanceModifier.fillMaxSize().appWidgetBackground().background(GlanceTheme.colors.background)
+internal fun base() = GlanceModifier.fillMaxSize().appWidgetBackground().background(GlanceTheme.colors.background)
     .cornerRadius(android.R.dimen.system_app_widget_background_radius)
 
 @Composable
-private fun Glyph(icon: Int, color: ColorProvider, size: Int, label: String? = null, modifier: GlanceModifier = GlanceModifier) {
+internal fun Glyph(icon: Int, color: ColorProvider, size: Int, label: String? = null, modifier: GlanceModifier = GlanceModifier) {
     Image(ImageProvider(icon), label, modifier.size(size.dp), colorFilter = ColorFilter.tint(color))
 }
 
-private fun style(color: ColorProvider, size: Int, bold: Boolean = false) =
+internal fun style(color: ColorProvider, size: Int, bold: Boolean = false) =
     TextStyle(color, size.sp, if (bold) FontWeight.Bold else FontWeight.Normal)
 
 @Composable
@@ -280,7 +282,7 @@ internal suspend fun publishWidgetPreviews(context: Context) {
     val providers = AppWidgetManager.getInstance(context).installedProviders
         .filter { it.provider.packageName == context.packageName }.associateBy { it.provider.className }
     val manager = GlanceAppWidgetManager(context)
-    for (type in listOf(TodayReceiver::class, CaptureReceiver::class, TrackerReceiver::class)) {
+    for (type in listOf(TodayReceiver::class, CaptureReceiver::class, TrackerReceiver::class, NowNextReceiver::class)) {
         val provider = providers[type.java.name] ?: continue
         if (provider.generatedPreviewCategories and categories != 0) continue
         // If the launcher rate-limits this update, the next foreground pass will try again.

@@ -15,6 +15,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import daylight.core.*
+import kotlinx.serialization.json.encodeToJsonElement
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
@@ -27,8 +28,14 @@ internal const val EVENING = "evening"
 private const val PRIORITIES = 3
 private val Planner.kept get() = app.getSharedPreferences("today", 0)
 
-internal fun Planner.routine(name: String) = kept.getBoolean(name, false)
-internal fun Planner.setRoutine(name: String, on: Boolean) = kept.edit().putBoolean(name, on).apply()
+/** Whether [name] is on today. Weekdays and weekends are set apart in Preferences. */
+internal fun Planner.routine(name: String) = prefs.today.has(name)
+internal fun Routine.has(name: String) = if (name == MORNING) morning else evening
+/** Turns it on or off for every day. */
+internal fun Planner.setRoutine(name: String, on: Boolean) {
+    fun Routine.with() = codec.encodeToJsonElement(if (name == MORNING) copy(morning = on) else copy(evening = on))
+    prefer((if (name == MORNING) "Morning priorities " else "Evening wrap-up ") + if (on) "on" else "off", "weekday" to prefs.weekday.with(), "weekend" to prefs.weekend.with())
+}
 
 /** The tasks chosen for [date]. Any other day has none. */
 internal fun Planner.priorities(date: LocalDate): List<String> =
