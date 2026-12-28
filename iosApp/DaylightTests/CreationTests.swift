@@ -63,6 +63,16 @@ struct CreationTests {
         #expect(form.reading.work == nil && form.reading.due == nil)
     }
 
+    @Test func aTypedRepeatShowsItsTime() throws {
+        let app = try planner(), form = form(app, "Lab record every friday 5pm")
+        var rule = try #require(form.reading.rule)
+        #expect(app.label(rule) == "Every week · Fri · 5 PM")
+        rule.times = ["09:00", "17:30"]
+        #expect(app.label(rule) == "Every week · Fri · 9 AM, 5:30 PM")
+        rule.times = []
+        #expect(app.label(rule) == "Every week · Fri")
+    }
+
     @Test func hashtagsBecomeTagsAndLeaveTheTitle() throws {
         let app = try planner(), form = form(app, "Essay #os tomorrow")
         form.task.tags = "theory, os"
@@ -244,6 +254,13 @@ struct CreationTests {
             "Deadline changed from Fri 8 Jan to Fri 15 Jan 5 PM", "Deadline set to Fri 8 Jan for this and future dates",
             "Deadline removed, was Fri 15 Jan 5 PM", "Deadline removed for all dates, was Fri 8 Jan",
             "Deadline set to Fri 8 Jan for all dates", "Deadline changed from Fri 8 Jan to Fri 15 Jan 5 PM for all dates"])
+    }
+
+    @Test func theHistoryNamesDatesThatStayTrueLater() throws {
+        let app = try planner(), today = Due(date: day(app, 0), time: "23:00"), next = Due(date: day(app, 1), time: "23:00")
+        func date(_ n: Int) -> String { app.now.daysLater(n).label("EEE d MMM") }
+        #expect(app.label(DeadlineMove(at: 1, from: today, to: next)) == "Deadline changed from \(date(0)) 11 PM to \(date(1)) 11 PM")
+        #expect(app.label(DeadlineMove(at: 1, from: Due(date: day(app, -1)), to: nil)) == "Deadline removed, was \(date(-1))")
     }
 
     @Test func aDeadlineSaysWhenItIsSoonOverdueOrMissedByTheWork() throws {

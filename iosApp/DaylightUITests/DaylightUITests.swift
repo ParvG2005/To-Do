@@ -645,6 +645,7 @@ final class DaylightUITests: XCTestCase {
         tap(app.staticTexts["Lab record"].firstMatch)
         XCTAssertTrue(app.staticTexts["Due soon"].waitForExistence(timeout: 6), app.debugDescription)
         let deadline = app.buttons["Deadline"]
+        XCTAssertEqual(deadline.staticTexts["Due soon"].frame.minX, deadline.staticTexts["Today"].frame.minX, accuracy: 1, "It lines up with the date, not the flag")
         tap(deadline)
         let one = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Only ")).firstMatch
         XCTAssertTrue(one.waitForExistence(timeout: 6), app.debugDescription)

@@ -201,15 +201,21 @@ extension [TaskReminder] {
 extension Planner {
     /// "Fri 1 Jan 5 PM", or "Fri 1 Jan · End of day".
     func label(_ due:Due) -> String { due.label(now,state.settings.timeFormat) + (due.time == nil ? " · End of day" : "") }
+    /// "Every week · Fri · 5 PM".
+    func label(_ rule:RepeatRule) -> String {
+        ([rule.description] + (rule.times.isEmpty ? [] : [rule.times.map { $0.reminderTime(state.settings.timeFormat) }.joined(separator:", ")])).joined(separator:" · ")
+    }
     /// The same inside a sentence: "tomorrow 5 PM".
     func inline(_ due:Due) -> String {
         let label = due.label(now,state.settings.timeFormat)
         return label.hasPrefix("To") ? label.prefix(1).lowercased() + label.dropFirst() : label
     }
+    /// The history is read again on other days, so it names dates and never says today or tomorrow.
     func label(_ move:DeadlineMove) -> String {
+        func fixed(_ due:Due) -> String { due.localDate.label("EEE d MMM") + (due.time == nil ? "" : " " + Dates.clock(due.localDate,state.settings.timeFormat)) }
         let dates = move.scope == "future" ? " for this and future dates" : move.scope == "all" ? " for all dates" : ""
-        let from = move.from.map(inline) ?? ""
-        guard let to = move.to.map(inline) else { return "Deadline removed\(dates), was \(from)" }
+        let from = move.from.map(fixed) ?? ""
+        guard let to = move.to.map(fixed) else { return "Deadline removed\(dates), was \(from)" }
         return move.from == nil ? "Deadline set to \(to)\(dates)" : "Deadline changed from \(from) to \(to)\(dates)"
     }
     /// What happened to a task, newest first. The changes to the next date of a repeating one are its own.

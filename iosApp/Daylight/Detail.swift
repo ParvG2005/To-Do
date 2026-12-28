@@ -56,10 +56,12 @@ struct DetailScreen: View {
                         Button { model.modal = .deadline([id],occurrence:state?.occurrenceId) } label: {
                             HStack {
                                 Image(systemName:"flag")
-                                Text(state?.deadline?.label(model.now,model.state.settings.timeFormat) ?? "Set deadline")
+                                VStack(alignment:.leading,spacing:4) {
+                                    Text(state?.deadline?.label(model.now,model.state.settings.timeFormat) ?? "Set deadline")
+                                    if state?.overdue == true { Text("Overdue").font(.type(.labelLg)).foregroundStyle(Color.signal) }
+                                    else if state?.dueSoon == true { Text("Due soon").font(.type(.labelLg)).foregroundStyle(Color.ink) }
+                                }.multilineTextAlignment(.leading)
                                 Spacer()
-                                if state?.overdue == true { Text("Overdue").font(.type(.labelLg)).foregroundStyle(Color.signal) }
-                                else if state?.dueSoon == true { Text("Due soon").font(.type(.labelLg)).foregroundStyle(Color.ink) }
                                 if !model.isArchived { Image(systemName:"chevron.right") }
                             }.padding().surface()
                         }.disabled(model.isArchived).accessibilityLabel("Deadline")

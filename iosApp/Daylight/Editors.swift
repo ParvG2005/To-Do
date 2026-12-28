@@ -55,7 +55,7 @@ struct DeadlineEditor: View {
             Section {
                 VStack(alignment:.leading,spacing:4) {
                     Text(item?.title ?? "").font(.type(.titleMd))
-                    if let rule = item?.repeatRule { Label(rule.description,systemImage:"repeat").font(.type(.bodySm)).foregroundStyle(Color.muted) }
+                    if let rule = item?.repeatRule { Label(model.label(rule),systemImage:"repeat").font(.type(.bodySm)).foregroundStyle(Color.muted) }
                 }
             }
             Section {

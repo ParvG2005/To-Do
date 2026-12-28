@@ -282,7 +282,7 @@ private struct MainFields: View {
             FieldRow(title: "Remind me", icon: "bell", value: model.reminderValue(read), open: open == "Remind me", toggle: { toggle("Remind me") },
                      clear: read.alerts?.isEmpty == false ? { form.task.alerts = [] } : nil) { ReminderChoice(form: form, read: read) }
             Divider()
-            FieldRow(title: "Repeat", icon: "repeat", value: read.rule?.description, open: open == "Repeat", toggle: { toggle("Repeat") },
+            FieldRow(title: "Repeat", icon: "repeat", value: read.rule.map(model.label), open: open == "Repeat", toggle: { toggle("Repeat") },
                      clear: { form.task.setRule(nil); open = nil }) { RepeatChoice(form: form, read: read) }
         }.surface()
     }
@@ -479,7 +479,7 @@ private struct FewerFields: View {
             if form.parent == nil { chip("List", task.listId.map { model.state.folder($0)?.name ?? "Private" }, unset: "Inbox") }
             chip("Priority", task.priority == "none" ? nil : task.priority.capitalized)
             chip("Remind me", read.alerts?.isEmpty == false ? model.reminderValue(read) : nil)
-            chip("Repeat", read.rule?.description)
+            chip("Repeat", read.rule.map(model.label))
         }
         if let open, !["Deadline", "Work on it"].contains(open) {
             VStack(alignment: .leading, spacing: 12) {

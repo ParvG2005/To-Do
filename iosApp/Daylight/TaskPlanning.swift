@@ -153,7 +153,7 @@ struct TaskPlanning: View {
             Button { model.modal = .schedule([item.id]) } label: { Label("Add work block",systemImage:"plus").frame(maxWidth:.infinity,minHeight:48,alignment:.leading) }
             Divider()
             Button { model.modal = .repeatTask(item.id) } label: {
-                HStack { Label("Repeat",systemImage:"repeat"); Spacer(); Text(item.repeatRule.map { $0.paused(on:Dates.day(model.now)) ? "Paused" : $0.description } ?? "Never"); Image(systemName:"chevron.right") }.frame(minHeight:48)
+                HStack { Label("Repeat",systemImage:"repeat"); Spacer(); Text(item.repeatRule.map { $0.paused(on:Dates.day(model.now)) ? "Paused" : model.label($0) } ?? "Never"); Image(systemName:"chevron.right") }.frame(minHeight:48)
             }
             if let key = item.nextOccurrenceId {
                 let date = String(key.split(separator:"@").last?.prefix(10) ?? "")
