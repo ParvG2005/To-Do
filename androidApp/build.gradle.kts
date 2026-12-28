@@ -43,8 +43,8 @@ android {
         applicationId = "com.parvg.daylight.local"
         minSdk = 34
         targetSdk = 37
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        versionName = "1.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Testers get the assistant without the Pro demo: it is what this build is for.
         buildConfigField("boolean", "ASSISTANT_FOR_TESTERS", "true")

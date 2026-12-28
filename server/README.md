@@ -39,10 +39,12 @@ prompts, grammars, replies, headers, tokens or keys.
 ## Run it on the Mac
 
 ```sh
-FLASH_GGUF=/Users/parvg/Daylight-Training/ckpt1/1.7b-m11/f16-3010.gguf server/run-mac.sh
+FLASH_GGUF=/Users/parvg/Daylight-Training/ckpt1/1.7b-m15/f16-m15-1000.gguf \
+THINK_GGUF=/Users/parvg/Daylight-Training/ckpt1/4b-m14/think-f16-m14-811.gguf \
+  server/run-mac.sh
 ```
 
-(That path is the current local merge-11 Flash build. Point `FLASH_GGUF` at whichever GGUF you serve.)
+(Those paths are the current 16-bit builds: 1.7B merge 15 for Flash, 4B merge 14 for Think. Leave `THINK_GGUF` out to serve Flash alone.)
 
 On first run the script:
 
