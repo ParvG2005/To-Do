@@ -22,6 +22,7 @@ class LibraryScaleTest {
                 val recurring = i < 200
                 state.tasks[id] = Task(id, "Task $i", order = i,
                     repeatRule = rule.takeIf { recurring },
+                    blocks = if (i % 4 == 0) listOf(WorkBlock("b$i", day.shift(-(i % 30)).toString(), "09:00").resolved(kotlinx.datetime.TimeZone.UTC)) else emptyList(),
                     alerts = if (recurring) listOf(Alert("initial-$i","occurrence")) else emptyList())
             }
             val water = TrackStarters.all(day.toString()).single { it.starterKind == "water" }
@@ -40,6 +41,7 @@ class LibraryScaleTest {
             assertEquals(10_000,snapshot.value.tasks.size)
             assertEquals(1826,requireNotNull(snapshot.value.tracking).progress.single().streak)
             val today = measureTimedValue { rig.store.plan(day.toString(),day.toString(),null,null) }
+            val focus = measureTimedValue { rig.store.focus() }
             val week = measureTimedValue { rig.store.plan(day.toString(),day.shift(6).toString(),null,null) }
             val month = measureTimedValue { rig.store.plan("2026-12-01","2026-12-31",null,null) }
             val range = measureTimedValue { rig.store.plan(day.toString(),day.shift(91).toString(),null,null) }
@@ -49,7 +51,7 @@ class LibraryScaleTest {
             val restore = measureTimedValue { backupResult(rig.store.restoreBackup(archive.value,true)) }
             assertEquals(10_000,restore.value.tasks)
             assertEquals(1826,restore.value.entries)
-            val values = listOf("startup" to startup.duration,"snapshot" to snapshot.duration,"today" to today.duration,
+            val values = listOf("startup" to startup.duration,"snapshot" to snapshot.duration,"today" to today.duration, "focus" to focus.duration,
                 "week" to week.duration,"month" to month.duration,"custom" to range.duration,"alerts" to alerts.duration,
                 "export" to archive.duration,"restore" to restore.duration)
             println(values.joinToString { (key,value) -> "$key=${value.inWholeMilliseconds}ms" })

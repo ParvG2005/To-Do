@@ -202,6 +202,15 @@ class FirstSetTest {
         assertEquals(2, task(bills).missed)
     }
 
+    @Test fun catchingUpKeepsTheRepeatsOwnTimeZone() = scenario {
+        val rule = RepeatRule("daily", "2026-12-14", times = listOf("09:00"), zone = "Europe/London")
+        val call = run(CreateTask("London call", block = at("2026-12-14", "09:00").copy(zone = "Europe/London"), repeatRule = rule))
+        catchUp("2026-12-17", CatchUpItem(call, "$call@2026-12-14T09:00"))
+        val moved = store.occurrence(call, "$call@2026-12-14T09:00")!!
+        assertEquals("2026-12-17 09:00 Europe/London", moved.start.let { "${it.date} ${it.time} ${it.zone}" })
+        assertEquals("2026-12-17 09:00 Europe/London", moved.blocks.single().let { "${it.date} ${it.time} ${it.zone}" })
+    }
+
     // Deadlines
 
     @Test fun aDeadlineWithoutATimeMeansTheEndOfTheDay() {
