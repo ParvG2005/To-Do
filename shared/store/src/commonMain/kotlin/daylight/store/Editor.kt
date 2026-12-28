@@ -8,7 +8,7 @@ import kotlin.uuid.Uuid
 @OptIn(ExperimentalUuidApi::class)
 private fun freshId() = Uuid.random().toString()
 
-private fun List<String>.clean() = map { it.trim() }.filter { it.isNotBlank() }.distinctBy { it.lowercase() }
+internal fun List<String>.clean() = map { it.trim() }.filter { it.isNotBlank() }.distinctBy { it.lowercase() }
 
 internal class Editor(private val state: State, private val env: Environment, private val unlocked: Boolean) {
     private val tasks = state.tasks
@@ -21,19 +21,19 @@ internal class Editor(private val state: State, private val env: Environment, pr
     var privateAccess = false
         private set
 
-    private fun requireUnlocked() {
+    fun requireUnlocked() {
         require(unlocked) { "Unlock Private first" }
         privateAccess = true
     }
 
-    private fun list(id: String, allowArchived: Boolean = false): TaskList {
+    fun list(id: String, allowArchived: Boolean = false): TaskList {
         val list = requireNotNull(lists[id]) { "Unknown list" }
         if (list.isPrivate) requireUnlocked()
         require(list.deletedAt == null && (allowArchived || !list.archived)) { "List unavailable" }
         return list
     }
 
-    private fun task(id: String): Task {
+    fun task(id: String): Task {
         val item = requireNotNull(tasks[id]) { "Unknown task" }
         require(item.deletedAt == null) { "Task was deleted" }
         item.listId?.let { list(it) }
@@ -56,7 +56,7 @@ internal class Editor(private val state: State, private val env: Environment, pr
         return listId
     }
 
-    private fun insert(items: List<Task>, parent: String?, listId: String?, index: Int?) {
+    fun insert(items: List<Task>, parent: String?, listId: String?, index: Int?) {
         val movingIds = items.mapTo(mutableSetOf()) { it.id }
         val siblings = tasks.values.filter {
             it.parentId == parent && it.listId == listId && it.deletedAt == null && it.id !in movingIds
@@ -323,7 +323,8 @@ internal class Editor(private val state: State, private val env: Environment, pr
             }
             val copy = t.copy(id = mapping.getValue(t.id), listId = owner,
                 parentId = mapping[t.parentId], deadline = deadline, blocks = copyBlocks,
-                repeatRule = copyRule, versions = emptyList(), createdAt = now, deadlineMoves = emptyList())
+                repeatRule = copyRule, versions = emptyList(), createdAt = now, deadlineMoves = emptyList(),
+                sourceTemplate = template.id.takeIf { t.parentId == null })
             val fresh = copy.copyAlertIds(t, oldAnchor.daysUntil(anchor), env.zone())
             if (fresh.parentId == null) insert(listOf(fresh), null, owner, null)
             else tasks[fresh.id] = fresh
@@ -404,6 +405,14 @@ internal class Editor(private val state: State, private val env: Environment, pr
         val before = tasks.toMap()
         val result = CatchUpPlan(state, env, request, now, ::task).move()
         settle(before)
+        return result
+    }
+
+    /** Copies keep exactly the reminders their template shows, so they settle like [ApplyTemplate]. */
+    fun <T> templates(block: (TemplateEditor) -> T): T {
+        val before = tasks.toMap()
+        val result = block(TemplateEditor(state, env, unlocked, this))
+        settle(before, ApplyTemplate(""))
         return result
     }
 
