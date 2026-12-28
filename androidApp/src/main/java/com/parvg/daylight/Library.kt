@@ -232,7 +232,7 @@ private fun TaskLine(
                     if (folded) "Show steps" else "Hide steps", toggle)
             if (reorder != null && !archived)
                 Box(reorder.size(48.dp), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Rounded.DragIndicator, "Drag to reorder or nest", tint = colors.secondary)
+                    Grip("Drag to reorder or nest")
                 }
         }
     }
@@ -448,7 +448,6 @@ fun ListsScreen(model: Planner) {
     val lists = model.lists.filter { list -> filter.isBlank() || matches.any { it.listId == list.id } }
     Column {
         Header("Lists") {
-            Action(Icons.Rounded.Search, "Search") { model.open("search") }
             FilledIconButton(onClick = { model.sheet("newList") },
                 colors = IconButtonDefaults.filledIconButtonColors(containerColor = fillBlue, contentColor = Color.White)) {
                 Icon(Icons.Rounded.Add, "New list")
@@ -469,8 +468,7 @@ fun ListsScreen(model: Planner) {
                     for (tag in tags) Chip("#$tag", filter == "#$tag") { filter = if (filter == "#$tag") "" else "#$tag" }
                     Chip("Due this week", filter == "week") { filter = if (filter == "week") "" else "week" }
                 }
-                Section("Inbox")
-                Panel { Line("Inbox", "${matches.count { it.listId == null && it.parentId == null && !it.done }} open",
+                Panel(Modifier.padding(top = 8.dp)) { Line("Inbox", "${matches.count { it.listId == null && it.parentId == null && !it.done }} open",
                     Icons.Rounded.Inbox) { model.open("inbox") } }
                 Section("Lists", lists.size.toString())
                 if (lists.isEmpty()) {

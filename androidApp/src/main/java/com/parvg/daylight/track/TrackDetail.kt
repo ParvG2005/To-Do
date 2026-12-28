@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.parvg.daylight.Planner
 import com.parvg.daylight.R
+import com.parvg.daylight.spoken
 import daylight.core.*
 import java.time.*
 import java.time.format.DateTimeFormatter
@@ -128,15 +129,15 @@ import kotlin.math.roundToInt
         else -> " entries"
     }
     val label=(if(g.atMost) "At most " else "")+t.amount(g.target)+suffix+if(g.period=="custom") "" else " / ${g.period}"
-    Text(label,Modifier.background(palette.primaryContainer,CircleShape).padding(horizontal=12.dp,vertical=4.dp),
+    Text(label,Modifier.spoken(label).background(palette.primaryContainer,CircleShape).padding(horizontal=12.dp,vertical=4.dp),
         style=fonts.labelMedium,color=palette.primary)
     Spacer(Modifier.height(12.dp))
     TrackBox {
         Row(Modifier.padding(16.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(16.dp)) {
-            ProgressRing(t,p,70,false)
+            ProgressRing(t,p,70)
             Column(Modifier.weight(1f)) {
                 Hint(period)
-                Text(t.ratio(p),style=fonts.headlineSmall)
+                Text(t.ratio(p),Modifier.spoken(t.ratio(p)),style=fonts.headlineSmall)
                 if(g.period!="custom") {
                     val noun=if(p.streak==1) g.period else g.period+"s"
                     Hint("Current streak ${p.streak} $noun · Best ${p.best}")

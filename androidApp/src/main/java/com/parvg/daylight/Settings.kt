@@ -95,7 +95,7 @@ private fun Planner.version():String {
 @Composable private fun PreferencesHome(model:Planner) {
     val prefs=model.state.settings
     val alerts by DaylightAlerts.state.collectAsState()
-    TrackSection("Assistant")
+    TrackSection("General")
     TrackBox {
         SettingsLink(model, "pro", "Daylight Pro", if (model.pro.active) "Subscribed" else "Plan by asking")
         if (model.pro.assistantEnabled) {
@@ -104,24 +104,18 @@ private fun Planner.version():String {
                 Switch(!model.pro.hideOrb, { model.pro.setHidden(!it) }, Modifier.semantics { contentDescription = "Show Assistant orb" })
             }
         }
-    }
-    TrackSection("Notifications")
-    TrackBox {
+        HorizontalDivider(color=colors.outlineVariant)
         SettingsLink(model,"notifications","Notifications",when {
             !model.app.getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled() -> "Notifications are off"
             !model.app.getSystemService(android.app.AlarmManager::class.java).canScheduleExactAlarms() -> "Alerts may be a few minutes late"
             alerts.coverage!=null -> "Scheduled through ${runCatching{LocalDate.parse(alerts.coverage).format(DateTimeFormatter.ofPattern("EEE d MMM"))}.getOrDefault(alerts.coverage)}"
             else -> "Default alerts and delivery"
         })
-    }
-    TrackSection("Appearance")
-    TrackBox {
+        HorizontalDivider(color=colors.outlineVariant)
         ChooseSetting("Appearance",prefs.appearance,listOf("system" to "System","light" to "Light","dark" to "Dark")) {
             model.send(Settings(appearance=it))
         }
-    }
-    TrackSection("Calendar")
-    TrackBox {
+        HorizontalDivider(color=colors.outlineVariant)
         ChooseSetting("First day of week",prefs.firstWeekday,listOf(0 to "System")+weekdays.mapIndexed {i,s -> i+1 to s}) {
             model.send(Settings(firstWeekday=it))
         }
@@ -130,30 +124,26 @@ private fun Planner.version():String {
             model.send(Settings(timeFormat=it))
         }
     }
-    TrackSection("Planning")
+    TrackSection("Planning and privacy")
     TrackBox {
         SettingsLink(model,"capacity","Daily capacity")
         HorizontalDivider(color=colors.outlineVariant)
         SettingsLink(model,"memory","Memory",if(prefs.pauseLearning) "Learning paused" else null)
-    }
-    TrackSection("Privacy")
-    TrackBox {
+        HorizontalDivider(color=colors.outlineVariant)
         ChooseSetting("Private lock delay",prefs.lockDelay,listOf(0 to "Immediately",60 to "1 minute",300 to "5 minutes")) {
             model.send(Settings(lockDelay=it))
         }
         if(!model.secure) Hint("Set a screen lock to use Private.",Modifier.padding(14.dp))
         if(model.state.unlocked) TextButton({model.lock()}) { Text("Lock now") }
     }
-    TrackSection("Health")
-    TrackBox {SettingsLink(model,"health","Health Connect")}
-    TrackSection("Data")
+    TrackSection("Data and about")
     TrackBox {
+        SettingsLink(model,"health","Health Connect")
+        HorizontalDivider(color=colors.outlineVariant)
         SettingsLink(model,"backup","Export and restore")
         HorizontalDivider(color=colors.outlineVariant)
         SettingsLink(model,"trash","Recently Deleted","Kept for 30 days")
-    }
-    TrackSection("About")
-    TrackBox {
+        HorizontalDivider(color=colors.outlineVariant)
         TrackLine("Works offline · No account")
         HorizontalDivider(color=colors.outlineVariant)
         TrackLine("Version") {Hint(remember { model.version() })}

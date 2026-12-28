@@ -72,7 +72,7 @@ private val fonts = Typography(
         if(back!=null) Action(Icons.Rounded.ArrowBack,"Back",back)
         Column(Modifier.weight(1f)) {
             Text(title,style=type.headlineMedium)
-            if(subtitle!=null) Text(subtitle,style=type.bodySmall,color=colors.secondary)
+            if(subtitle!=null) Text(subtitle,Modifier.spoken(subtitle),style=type.bodySmall,color=colors.secondary)
         }
         actions()
     }
@@ -89,10 +89,14 @@ private val fonts = Typography(
         }
     }
 }
+/** The one style for a heading inside a screen. Write the text in sentence case; names typed by the user stay as they are. */
+@Composable fun SectionLabel(title:String,modifier:Modifier=Modifier) =
+    Text(title,modifier.semantics{heading()},style=type.labelLarge,color=colors.secondary)
 @Composable fun Section(title:String, trailing:String?=null) {
-    Row(Modifier.fillMaxWidth().padding(vertical=10.dp),verticalAlignment=Alignment.CenterVertically) {
-        Text(title.uppercase(),Modifier.weight(1f),style=type.labelMedium,color=colors.secondary)
-        if(trailing!=null) Text(trailing,style=type.labelMedium,color=colors.secondary)
+    // Read as one heading, with its count.
+    Row(Modifier.fillMaxWidth().semantics(mergeDescendants=true){}.padding(vertical=10.dp),verticalAlignment=Alignment.CenterVertically) {
+        SectionLabel(title,Modifier.weight(1f))
+        if(trailing!=null) Text(trailing,style=type.labelLarge,color=colors.secondary)
     }
 }
 @Composable fun Panel(modifier:Modifier=Modifier, recessed:Boolean=false,content:@Composable ColumnScope.()->Unit) {
@@ -104,7 +108,7 @@ private val fonts = Typography(
         horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically) {
         if(icon!=null) Icon(icon,null,Modifier.size(20.dp),tint=colors.secondary)
         Text(title,Modifier.weight(1f),style=type.bodyLarge,color=if(alert)colors.error else colors.onSurface)
-        if(!value.isNullOrEmpty()) Text(value,Modifier.widthIn(max=156.dp),style=type.bodySmall,color=colors.secondary)
+        if(!value.isNullOrEmpty()) Text(value,Modifier.widthIn(max=156.dp).spoken(value),style=type.bodySmall,color=colors.secondary)
         Icon(Icons.Rounded.ChevronRight,null,Modifier.size(18.dp),tint=colors.secondary)
     }
 }
@@ -114,7 +118,7 @@ private val fonts = Typography(
 }
 @Composable fun Chip(title:String,active:Boolean=false,onClick:()->Unit) {
     Box(Modifier.heightIn(min=48.dp).clip(CircleShape).clickable(onClick=onClick),contentAlignment=Alignment.Center) {
-        Text(title,Modifier.background(if(active)colors.primaryContainer else colors.surfaceVariant,CircleShape).padding(horizontal=14.dp,vertical=8.dp),
+        Text(title,Modifier.spoken(title).background(if(active)colors.primaryContainer else colors.surfaceVariant,CircleShape).padding(horizontal=14.dp,vertical=8.dp),
             style=type.labelLarge,color=if(active)colors.primary else colors.onSurface)
     }
 }
@@ -146,3 +150,23 @@ private val fonts = Typography(
 internal fun Modifier.expander(open:Boolean,change:()->Unit)=
     clickable(onClickLabel=if(open)"Collapse" else "Expand",role=Role.Button,onClick=change)
         .semantics{stateDescription=if(open)"Expanded" else "Collapsed"}
+/** The mark on something that can be dragged. Quiet, so the name beside it stands out. */
+@Composable internal fun Grip(description:String,size:Dp=20.dp)=
+    Icon(Icons.Rounded.DragHandle,description,Modifier.size(size),tint=colors.secondary.copy(alpha=.7f))
+
+/** The one style for a length of time: "45m", "1h", "1h 10m". Screen readers get [inWords]. */
+internal fun duration(minutes:Int):String=when {
+    minutes<60->"${minutes}m"
+    minutes%60==0->"${minutes/60}h"
+    else->"${minutes/60}h ${minutes%60}m"
+}
+private val lengths=Regex("""\b(?:(\d+)h(?: (\d+)m)?|(\d+)m)\b""")
+/** [text] with each length of time in full words: "1h 10m left" becomes "1 hour 10 minutes left". */
+internal fun inWords(text:String)=lengths.replace(text){found->
+    val (hours,rest,minutes)=found.destructured
+    listOf(hours to "hour",rest+minutes to "minute").filter{it.first.isNotEmpty()}
+        .joinToString(" "){(n,unit)->"$n $unit"+if(n=="1")"" else "s"}
+}
+/** Screen readers hear [said] where [text] is shown. */
+internal fun Modifier.spoken(text:String,said:String=inWords(text))=
+    if(said==text)this else semantics{contentDescription=said}

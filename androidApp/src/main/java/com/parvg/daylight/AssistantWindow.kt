@@ -195,8 +195,7 @@ internal class AssistantSession(private val model: Planner) {
                             .padding(horizontal = 14.dp, vertical = 10.dp), style = type.bodyMedium)
                     }
                     if (preview.cards.isNotEmpty()) {
-                        Text(changes(preview.cards.size).uppercase() + if (preview.destructive) " · NEEDS YOUR OK" else "",
-                            style = type.labelMedium, color = colors.secondary)
+                        SectionLabel(changes(preview.cards.size) + if (preview.destructive) " · Needs your OK" else "")
                         preview.cards.forEachIndexed { index, card ->
                             CardPreview(card, index, !session.busy) { session.drop(index) }
                         }
@@ -212,7 +211,7 @@ internal class AssistantSession(private val model: Planner) {
                         Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = type.bodyLarge)
                 }
                 if (preview == null || preview.outcome == "refuse") {
-                    Text("TRY", style = type.labelMedium, color = colors.secondary)
+                    SectionLabel("Try")
                     for (example in listOf("Remind me to drink water at 4 PM", "Log 2 glasses of water", "Block 30 min to rest today")) {
                         SuggestionChip({ session.input = example; send() }, { Text(example) }, enabled = !session.busy, shape = CircleShape)
                     }

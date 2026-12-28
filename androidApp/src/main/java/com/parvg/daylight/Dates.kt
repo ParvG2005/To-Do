@@ -47,7 +47,7 @@ internal fun Planner.newWork(deadline:Deadline?,minutes:Int=30)=
         Row(Modifier.weight(1f).expander(open,toggle).heightIn(min=52.dp).padding(start=14.dp,top=8.dp,bottom=8.dp,end=if(value==null)14.dp else 0.dp),
             horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically) {
             Icon(icon,null,Modifier.size(20.dp),tint=colors.secondary)
-            @Composable fun Value()=Text(value?:"None",style=if(value==null)type.bodySmall else type.labelLarge,
+            @Composable fun Value()=Text(value?:"None",Modifier.spoken(value.orEmpty()),style=if(value==null)type.bodySmall else type.labelLarge,
                 color=if(value==null)colors.secondary else colors.primary)
             Column(Modifier.weight(1f)) {
                 Text(title,style=type.bodyLarge)
@@ -102,7 +102,7 @@ private fun day(date:String)=LocalDate.parse(date).format(DateTimeFormatter.ofPa
         {DateBox("Starts",value.time?.let(model::time)?:"All day",it){pickTime(context,model,value.time?:"09:00"){time->move(time=time)}}})
     Option("All day",value.time==null){move(time=if(it)null else "09:00")}
     if(value.time!=null) {
-        Strip { listOf(15,30,45,60,90).forEach{m->Chip("$m min",value.durationMin==m){change(value.copy(durationMin=m))}} }
+        Strip { listOf(15,30,45,60,90).forEach{m->Chip(duration(m),value.durationMin==m){change(value.copy(durationMin=m))}} }
         Amount("Minutes",value.durationMin){change(value.copy(durationMin=it))}
     } else Amount("Days",value.days){change(value.copy(days=it))}
     if(late!=null)Text(late,style=type.bodySmall,color=colors.secondary)
