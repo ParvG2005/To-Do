@@ -62,8 +62,15 @@ internal object AssistantFit {
         val strong = tasks.filter { named(request, it.text("title")) || named(followed, it.text("title")) }
             .mapTo(mutableSetOf()) { it.text("id") }
         // Every task of a list the request covers whole stays: too many to fit means no prompt, not a partial list.
-        strong += AssistantWholeList.ids(root)
-        val meant = strong.toSet()
+        // "Move everything in Groceries to Friday" needs the tasks, not each one's reminders and blocks, so from level 2
+        // those stay only for tasks named on their own, or when the request is about them.
+        val details = AssistantWholeList.ids(root).let { whole ->
+            val asked = open.map { it.text("request") } + request
+            val single = strong.toSet()
+            strong += whole
+            mapOf("alerts" to AssistantWholeList.aboutAlerts(asked), "blocks" to AssistantWholeList.aboutBlocks(asked))
+                .mapValues { (_, about) -> if (about) single + whole else single }
+        }
         strong += tasks.filter { it.text("id") in strong }.map { it.text("parentId") }.filter { it.isNotEmpty() }
         strong += tasks.filter { it.text("parentId") in strong }.map { it.text("id") }
         val keep = tasks.filterIndexed { i, t -> t.text("id") in strong || i < keepTasks[n] }.mapTo(mutableSetOf()) { it.text("id") }
@@ -84,7 +91,7 @@ internal object AssistantFit {
                     "tasks" -> JsonArray(kept.map { slim(it, n) })
                     // From level 2 a parent, step or blocker shown only for reference keeps no reminders or blocks, and a
                     // series its first two occurrences: a named date or the one due comes first.
-                    "alerts", "blocks" -> JsonArray(rows(key).filter { it.text("taskId") in if (n >= 2) meant else ids })
+                    "alerts", "blocks" -> JsonArray(rows(key).filter { it.text("taskId") in if (n >= 2) details.getValue(key) else ids })
                     "occurrences" -> JsonArray(rows(key).filter { it.text("taskId") in ids }.groupBy { it.text("taskId") }
                         .flatMap { (_, group) -> if (n >= 2) group.take(2) else group })
                     "dependencies" -> JsonArray(rows(key).filter { it.text("from") in ids && it.text("to") in ids })
