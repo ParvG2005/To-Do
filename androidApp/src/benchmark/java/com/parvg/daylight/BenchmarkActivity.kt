@@ -17,6 +17,7 @@ import com.parvg.daylight.track.TrackerDetail
 import daylight.core.*
 import daylight.scheduler.AlarmEvent
 import daylight.store.openStore
+import daylight.store.skipName
 import java.time.LocalDate
 import java.time.ZoneOffset
 import java.util.concurrent.CountDownLatch
@@ -59,7 +60,7 @@ class BenchmarkActivity : ComponentActivity() {
     }
 
     private fun seed() {
-        openStore(this) // Create the regular SQLDelight schema in the benchmark sandbox.
+        openStore(this).skipName() // Create the regular SQLDelight schema in the benchmark sandbox, past the question about a name.
         val today = LocalDate.now()
         openOrCreateDatabase("daylight.db", MODE_PRIVATE, null).use { db ->
             db.beginTransaction()
