@@ -119,6 +119,13 @@ struct TemplateReader: @unchecked Sendable {
         }
         return TemplateView(entry: entry, preview: preview, rows: .init(preview.steps), unlocked: unlocked)
     }
+    /// The template itself, for the editor. Its keys are sorted, so the same template reads as the same text.
+    func text(_ id: String) -> (text: String, isPrivate: Bool)? {
+        let reply = Data(store.readTemplate(id: id).utf8)
+        guard let all = (try? JSONSerialization.jsonObject(with: reply)) as? [String: Any], let template = all["template"] as? [String: Any],
+              let data = try? JSONSerialization.data(withJSONObject: template, options: .sortedKeys) else { return nil }
+        return (String(decoding: data, as: UTF8.self), (all["entry"] as? [String: Any])?["isPrivate"] as? Bool ?? true)
+    }
     /// One that can't be read counts as Private.
     func isPrivate(_ id: String) -> Bool {
         struct Known: Decodable { let entry: TemplateEntry }
@@ -140,6 +147,10 @@ extension Planner {
     func view(_ use: TemplateUse) async -> TemplateView {
         let reader = templates, unlocked = state.unlocked
         return await _Concurrency.Task.detached(priority: .userInitiated) { reader.view(use, unlocked: unlocked) }.value
+    }
+    func templateText(_ id: String) async -> (text: String, isPrivate: Bool)? {
+        let reader = templates
+        return await _Concurrency.Task.detached(priority: .userInitiated) { reader.text(id) }.value
     }
 
     /// Adds a template as one change and opens the new task. A second copy is only added with `again`, so it is asked about.
@@ -189,12 +200,12 @@ extension Planner {
 
     /// "Every day from tomorrow 7 PM · 1h · until Sun 14 Feb", or "Fri 9 Jan 5 PM · 1h · due Mon 12 Jan".
     func whenText(_ step: TemplateStep) -> String { whenText(step.blocks, step.repeatRule, step.deadline) }
-    func whenText(_ blocks: [WorkBlock], _ rule: RepeatRule?, _ deadline: Due?) -> String {
+    func whenText(_ blocks: [WorkBlock], _ rule: RepeatRule?, _ deadline: Due?, _ days: TemplateDays? = nil) -> String {
         let first = blocks.first
         let length = first.flatMap { $0.time != nil ? $0.durationMin.durationLabel : $0.days > 1 ? "\($0.days) days" : nil }
-        let dates = rule.map { [label($0) + ($0.skipWeekends ? " except weekends" : "") + " from " + inline(first?.start ?? Due(date: $0.startDate))] }
-            ?? blocks.map { $0.start.label(now, state.settings.timeFormat) }
-        let ends = [length, rule?.until.map { "until " + inline(Due(date: $0)) }, deadline.map { (dates.isEmpty ? "Due " : "due ") + inline($0) }]
+        let dates = rule.map { [label($0) + ($0.skipWeekends ? " except weekends" : "") + " from " + inline(first?.start ?? Due(date: $0.startDate), days)] }
+            ?? blocks.map { name($0.start, days) }
+        let ends = [length, rule?.until.map { "until " + inline(Due(date: $0), days) }, deadline.map { (dates.isEmpty ? "Due " : "due ") + inline($0, days) }]
         return (dates + ends.compactMap(\.self)).joined(separator: " · ")
     }
     func overlapText(_ overlap: TemplateOverlap) -> String {

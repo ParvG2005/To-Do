@@ -110,6 +110,7 @@ struct RootScreen: View {
                 case .trackEdit(let t): TrackEdit(original:t)
                 case .trackLog(let config): TrackLog(context:config)
                 case .pickTemplate(let lists): TemplateSourcePicker(lists:lists)
+                case .editTemplate(let id): TemplateEditor(id:id)
                 default: ActionSheetContent(modal:modal)
                 }
             }.font(.bodyText()).foregroundStyle(Color.ink).tint(.blueInk)

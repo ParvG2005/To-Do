@@ -213,14 +213,14 @@ private struct FieldRow<Fields: View>: View {
         }.id(title)
     }
     private var clears: Bool { value != nil && clear != nil }
-    private var name: some View { Text(title).font(.type(.bodyLg)).foregroundStyle(Color.ink) }
+    private var name: some View { Text(title).font(.type(.bodyLg)).foregroundStyle(Color.ink).multilineTextAlignment(.leading) }
     @ViewBuilder private var shown: some View {
         if let value { Text(value).font(.type(.labelLg)).foregroundStyle(Color.blueInk).lineLimit(group ? 1 : 2).multilineTextAlignment(textSize.isAccessibilitySize ? .leading : .trailing) }
         else if !group { Text(unset).font(.type(.bodySm)).foregroundStyle(Color.muted) }
     }
 }
 /// Buttons in a row that wraps.
-private struct Wrap: Layout {
+struct Wrap: Layout {
     var spacing: CGFloat = 8
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let places = arrange(proposal.width ?? .infinity, subviews)
@@ -261,14 +261,14 @@ private func amount(_ n: Int, _ one: String) -> String { n == 1 ? "1 \(one)" : "
 // MARK: The first fields
 
 /// The fields people set most, labelled from the start. The first four stay above the keyboard.
-private struct MainFields: View {
+struct MainFields: View {
     @Environment(Planner.self) var model
     let form: Creation
     @Binding var open: String?
     var body: some View {
         let read = form.reading
         VStack(spacing: 0) {
-            if form.parent == nil {
+            if form.parent == nil && form.scene == nil {
                 FieldRow(title: "List", icon: "tray", value: form.task.listId.map { model.state.folder($0)?.name ?? "Private" }, unset: "Inbox", open: open == "List", toggle: { toggle("List") }) {
                     ListChoice(form: form) { open = nil }
                 }
@@ -279,7 +279,7 @@ private struct MainFields: View {
             FieldRow(title: "Priority", icon: "cellularbars", value: form.task.priority == "none" ? nil : form.task.priority.capitalized,
                      open: open == "Priority", toggle: { toggle("Priority") }) { PriorityChoice(form: form) { open = nil } }
             Divider()
-            FieldRow(title: "Remind me", icon: "bell", value: model.reminderValue(read), open: open == "Remind me", toggle: { toggle("Remind me") },
+            FieldRow(title: "Remind me", icon: "bell", value: model.reminderValue(read, form.scene), open: open == "Remind me", toggle: { toggle("Remind me") },
                      clear: read.alerts?.isEmpty == false ? { form.task.alerts = [] } : nil) { ReminderChoice(form: form, read: read) }
             Divider()
             FieldRow(title: "Repeat", icon: "repeat", value: read.rule.map(model.label), open: open == "Repeat", toggle: { toggle("Repeat") },
@@ -296,7 +296,7 @@ private struct DateRows: View {
     @Binding var open: String?
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            FieldRow(title: "Deadline", icon: "flag", value: read.due.map(model.label), open: open == "Deadline" && read.due != nil, toggle: {
+            FieldRow(title: "Deadline", icon: "flag", value: read.due.map { model.label($0, form.scene?.days) }, open: open == "Deadline" && read.due != nil, toggle: {
                 if read.due == nil { form.task.setDue(Dates.due(model.now, timed: false)); open = "Deadline" }
                 else { open = open == "Deadline" ? nil : "Deadline" }
             }, clear: { form.task.setDue(nil); if open == "Deadline" { open = nil } }) {
@@ -304,13 +304,13 @@ private struct DateRows: View {
             }
             if !form.task.asWork { swap }
             Divider()
-            FieldRow(title: "Work on it", icon: "clock", value: read.work.map(model.label), open: open == "Work on it" && read.work != nil, toggle: {
+            FieldRow(title: "Work on it", icon: "clock", value: read.work.map { model.label($0, form.scene?.days) }, open: open == "Work on it" && read.work != nil, toggle: {
                 if read.work == nil { form.task.setWork(model.suggestWork(before: read.due)); open = "Work on it" }
                 else { open = open == "Work on it" ? nil : "Work on it" }
             }, clear: { form.task.setWork(nil); if open == "Work on it" { open = nil } }) {
                 if let work = read.work { BlockFields(block: Binding(get: { form.reading.work ?? work }, set: { form.task.setWork($0) })) }
             }
-            if let work = read.work, read.due.map({ work.end > $0.closes }) == true { LateWork(block: work, due: read.due).padding(.leading, 48).padding(.bottom, 10) }
+            if let work = read.work, read.due.map({ work.end > $0.closes }) == true { LateWork(block: work, due: read.due, days: form.scene?.days).padding(.leading, 48).padding(.bottom, 10) }
             if form.task.asWork { swap }
         }
     }
@@ -368,7 +368,7 @@ private struct RepeatChoice: View {
             RepeatDays(rule: Binding(get: { form.reading.rule ?? rule }, set: { form.task.setRule($0) }))
             Button("Times, end and more") { editing = true }.link()
                 .sheet(isPresented: $editing) {
-                    RepeatEditor(title: read.title, initial: rule, anchor: start, isPrivate: form.isPrivate) { form.task.setRule($0); return true }
+                    RepeatEditor(title: form.scene?.title ?? read.title, initial: rule, anchor: start, isPrivate: form.isPrivate, pausable: form.scene == nil) { form.task.setRule($0); return true }
                 }
         }
     }
@@ -382,8 +382,12 @@ private struct RepeatChoice: View {
 
 private extension Planner {
     /// "10 min before deadline", "2 reminders", "Usual", or nil when none will come.
-    func reminderValue(_ read: Reading) -> String? {
-        let usual = !read.usual(state.settings.alertDefaults).isEmpty
+    func reminderValue(_ read: Reading, _ scene: StepScene? = nil) -> String? {
+        // A template says exactly which reminders its steps get.
+        let usual = scene == nil && !read.usual(state.settings.alertDefaults).isEmpty
+        if let days = scene?.days, read.alerts?.count == 1, let at = read.alerts?[0].epochMillis {
+            return name(Dates.due(Date(timeIntervalSince1970: Double(at) / 1000), timed: true), days)
+        }
         guard let alerts = read.alerts, !alerts.isEmpty else { return usual ? "Usual" : nil }
         return (alerts.count == 1 ? alerts[0].label(state.settings.timeFormat) : amount(alerts.count, "reminder")) + (usual ? " + usual" : "")
     }
@@ -396,10 +400,10 @@ private struct ReminderChoice: View {
     private var chosen: [TaskReminder] { read.alerts ?? [] }
     var body: some View {
         Wrap {
-            Choice("Usual", on: read.alerts == nil) { form.task.alerts = .none }
+            if form.scene == nil { Choice("Usual", on: read.alerts == nil) { form.task.alerts = .none } }
             Choice("None", on: read.alerts?.isEmpty == true) { form.task.alerts = [] }
         }
-        let usual = read.usual(model.state.settings.alertDefaults)
+        let usual = form.scene == nil ? read.usual(model.state.settings.alertDefaults) : []
         if !chosen.isEmpty && !usual.isEmpty {
             Text("The \(usual.joined(separator: " and the ")) \(usual.count == 1 ? "keeps its" : "keep their") usual reminder.")
                 .font(.type(.bodySm)).foregroundStyle(Color.muted)
@@ -578,7 +582,7 @@ private struct CreationSuggestions: View {
 // MARK: More fields
 
 /// Groups that stay closed until they are needed. Closed, each still says what it holds.
-private struct MoreFields: View {
+struct MoreFields: View {
     @Environment(Planner.self) var model
     @Bindable var form: Creation
     var focus: FocusState<CreationFocus?>.Binding
@@ -590,8 +594,10 @@ private struct MoreFields: View {
             group("Duration and more blocks", "timer", task.more.isEmpty ? read.work.flatMap { $0.time == nil ? nil : $0.durationMin.durationLabel }
                   : amount(task.more.count + (read.work == nil ? 0 : 1), "block")) { BlockList(form: form, read: read) }
             Divider()
-            group("Subtasks", "checklist", number(task.steps.filter { !$0.title.clean.isEmpty }.count)) { StepList(form: form, focus: focus) }
-            Divider()
+            if form.scene == nil {
+                group("Subtasks", "checklist", number(task.steps.filter { !$0.title.clean.isEmpty }.count)) { StepList(form: form, focus: focus) }
+                Divider()
+            }
             group("Tags", "tag", task.allTags.isEmpty ? nil : task.allTags.map { "#" + $0 }.joined(separator: ", ")) { tags }
             Divider()
             group("Links", "globe", number(task.allLinks.count)) {
@@ -599,8 +605,10 @@ private struct MoreFields: View {
             }
             Divider()
             group("Waits on / Blocks", "link", number(task.waitsOn.count + task.holdsUp.count)) { LinkedTasks(form: form) }
-            Divider()
-            group("Tracker", "chart.line.uptrend.xyaxis", model.trackerName(task)) { TrackerChoice(form: form) }
+            if form.scene == nil {
+                Divider()
+                group("Tracker", "chart.line.uptrend.xyaxis", model.trackerName(task)) { TrackerChoice(form: form) }
+            }
         }.surface()
     }
     private func number(_ n: Int) -> String? { n == 0 ? nil : String(n) }
@@ -646,12 +654,12 @@ private struct BlockList: View {
         }
         ForEach(Array(form.task.more.enumerated()), id: \.offset) { index, block in
             VStack(alignment: .leading, spacing: 0) {
-                FieldRow(title: "Time block \(index + 2)", icon: "clock", value: model.label(block), open: open == index, toggle: { open = open == index ? nil : index },
+                FieldRow(title: "Time block \(index + 2)", icon: "clock", value: model.label(block, form.scene?.days), open: open == index, toggle: { open = open == index ? nil : index },
                          clear: { form.task.more.remove(at: index); open = nil }) {
                     BlockFields(block: Binding(get: { form.task.more.indices.contains(index) ? form.task.more[index] : block },
                                                set: { if form.task.more.indices.contains(index) { form.task.more[index] = $0 } }))
                 }
-                if read.due.map({ block.end > $0.closes }) == true { LateWork(block: block, due: read.due).padding(.leading, 48).padding(.bottom, 10) }
+                if read.due.map({ block.end > $0.closes }) == true { LateWork(block: block, due: read.due, days: form.scene?.days).padding(.leading, 48).padding(.bottom, 10) }
             }.surface()
         }
         Button { add() } label: { Label("Add time block", systemImage: "plus").link() }
@@ -704,20 +712,20 @@ private struct LinkedTasks: View {
     private struct Side: Identifiable { let id: String; let ids: WritableKeyPath<NewTask, [String]> }
     @State private var adding: Side?
     var body: some View {
-        side("Waits on", \.waitsOn, "Add a task to wait on")
+        side("Waits on", \.waitsOn, form.scene == nil ? "Add a task to wait on" : "Add a step to wait on")
         if let missing = form.task.suggestion?.prerequisites.nonempty(model.state, parent: form.parent) {
             Text("No open task matches \(missing.quotedList).").font(.type(.bodySm)).foregroundStyle(Color.muted)
         }
-        side("Blocks", \.holdsUp, "Add a task this blocks")
+        side("Blocks", \.holdsUp, form.scene == nil ? "Add a task this blocks" : "Add a step this blocks")
             .sheet(item: $adding) { side in
-                TaskPicker(title: side.id, form: form) { form.task[keyPath: side.ids].append($0) }.font(.bodyText()).tint(.blueInk)
+                TaskPicker(title: side.id, before: side.ids == \.waitsOn, form: form) { form.task[keyPath: side.ids].append($0) }.font(.bodyText()).tint(.blueInk)
             }
     }
     private func side(_ title: String, _ ids: WritableKeyPath<NewTask, [String]>, _ button: String) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             Text(title).sectionLabel()
             ForEach(form.task[keyPath: ids], id: \.self) { id in
-                let name = model.state.item(id)?.title ?? "Private task"
+                let name = form.scene?.name(id) ?? model.state.item(id)?.title ?? "Private task"
                 HStack {
                     Text(name).foregroundStyle(Color.ink)
                     Spacer(minLength: 0)
@@ -741,14 +749,19 @@ private struct TaskPicker: View {
     @Environment(Planner.self) var model
     @Environment(\.dismiss) var dismiss
     let title: String
+    let before: Bool
     let form: Creation
     let choose: (String) -> Void
     @State private var query = ""
     var body: some View {
         NavigationStack {
-            let tasks = model.state.linkable(to: form.task, parent: form.parent, matching: query)
+            let steps = form.scene?.linkable(before: before, matching: query) ?? []
+            let tasks = form.scene == nil ? model.state.linkable(to: form.task, parent: form.parent, matching: query) : []
             List {
-                if tasks.isEmpty { Text("No matching tasks").foregroundStyle(Color.muted) }
+                ForEach(steps) { step in
+                    Button { choose(step.id); dismiss() } label: { Text(step.title).foregroundStyle(Color.ink).multilineTextAlignment(.leading) }
+                }
+                if steps.isEmpty && tasks.isEmpty { Text(form.scene == nil ? "No matching tasks" : "No matching steps").foregroundStyle(Color.muted) }
                 ForEach(tasks) { task in
                     Button { choose(task.id); dismiss() } label: {
                         VStack(alignment: .leading) {

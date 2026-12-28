@@ -74,4 +74,79 @@ final class TemplatesUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["No tasks yet"].waitForExistence(timeout: 6))
         tap(app.buttons["Cancel"])
     }
+
+    @MainActor
+    func testStepsAreEditedAcrossATurnAndLeavingAsks() {
+        let app = start()
+        open("Laundry", in: app)
+        tap(app.buttons["Template options"])
+        tap(app.buttons["Edit"])
+        let first = button(app, "Set it up once")
+        XCTAssertTrue(first.waitForExistence(timeout: 6))
+        XCTAssertTrue(first.label.contains("Due day"), "Dates count from the first day: \(first.label)")
+        tap(first)
+        let name = app.descendants(matching: .any)["StepName"].firstMatch
+        tap(name)
+        name.typeText("!")
+        XCTAssertFalse(app.buttons["Subtasks"].exists || app.buttons["Tracker"].exists)
+        // It repeats with the editor of any task, but there is nothing to pause yet.
+        tap(app.buttons["Repeat"])
+        tap(app.segmentedControls.buttons["Weekly"])
+        tap(app.buttons["Times, end and more"])
+        XCTAssertTrue(app.navigationBars.buttons["Done"].waitForExistence(timeout: 6))
+        app.swipeUp()
+        app.swipeUp()
+        XCTAssertTrue(app.buttons["Remove repeat"].waitForExistence(timeout: 6))
+        XCTAssertFalse(app.switches["Pause series"].exists)
+        tap(app.navigationBars.buttons["Cancel"])
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertTrue((name.value as? String ?? "").contains("!"), "Turning the phone keeps the open step")
+        XCUIDevice.shared.orientation = .portrait
+        XCTAssertTrue((name.value as? String ?? "").contains("!"))
+        tap(app.buttons["Cancel"])
+        tap(app.alerts.buttons["Keep editing"])
+        // Its own steps have dates, which a repeating task can't have. The refusal is said and nothing is lost.
+        tap(app.buttons["Save"])
+        tap(app.alerts.buttons["OK"])
+        tap(app.buttons["Remove repeat"])
+        tap(app.buttons["Save"])
+        XCTAssertTrue(app.staticTexts["Changed by you"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.staticTexts["Template saved"].exists)
+        // Without a change, leaving doesn't ask.
+        tap(app.buttons["Template options"])
+        tap(app.buttons["Edit"])
+        XCTAssertTrue(app.buttons["Save"].waitForExistence(timeout: 6))
+        tap(app.buttons["Cancel"])
+        XCTAssertTrue(app.buttons["AddTemplate"].waitForExistence(timeout: 6))
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+    }
+
+    @MainActor
+    func testANewTemplateIsTypedMovedAndDragged() {
+        let app = start()
+        tap(app.buttons["New template"])
+        tap(app.buttons["Start empty"])
+        let title = app.descendants(matching: .any)["Template Name"].firstMatch
+        tap(title)
+        title.typeText("Move house")
+        tap(app.buttons["Add step"])
+        // Return starts the next step.
+        for (step, end) in [("Boxes", "\n"), ("Van", "\n"), ("Keys", "")] {
+            let field = app.descendants(matching: .any)["StepName"].firstMatch
+            XCTAssertTrue(field.waitForExistence(timeout: 6))
+            RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+            field.typeText(step + end)
+        }
+        tap(app.buttons["Move inside Van"])
+        tap(app.buttons["Close step"])
+        XCTAssertEqual(button(app, "Keys").value as? String, "Collapsed, Level 2")
+        // The grip is for fingers only, so VoiceOver doesn't see it.
+        let keys = button(app, "Keys").frame, van = button(app, "Van").frame, origin = app.coordinate(withNormalizedOffset: .zero)
+        let grip = origin.withOffset(CGVector(dx: keys.maxX - 22, dy: keys.midY))
+        grip.press(forDuration: 1, thenDragTo: origin.withOffset(CGVector(dx: keys.maxX - 60, dy: button(app, "Boxes").frame.midY)), withVelocity: .slow, thenHoldForDuration: 0.6)
+        let moved = NSPredicate { _, _ in self.button(app, "Keys").frame.minY < self.button(app, "Van").frame.minY }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: moved, object: nil)], timeout: 5), .completed, "Keys goes inside Boxes, was at \(keys), Van at \(van)")
+        tap(app.buttons["Save"])
+        XCTAssertTrue(button(app, "Move house").waitForExistence(timeout: 6))
+    }
 }

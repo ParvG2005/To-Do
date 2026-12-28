@@ -166,6 +166,8 @@ struct Reading {
 @Observable @MainActor final class Creation {
     private let model: Planner
     let parent: String?
+    /// Set when the fields are those of a step in a template.
+    let scene: StepScene?
     var task: NewTask
     private(set) var parsed = CaptureResult(title: "", deadline: nil, suggestions: [])
     /// The title and list `parsed` was read from. Reading runs in the shared core on the main thread, so the sheet
@@ -181,8 +183,9 @@ struct Reading {
     /// Added or discarded: nothing more is saved from this sheet.
     private var closed = false
 
-    init(_ model: Planner, parent: String?, start: NewTask) {
+    init(_ model: Planner, parent: String?, start: NewTask, scene: StepScene? = nil) {
         self.model = model
+        self.scene = scene
         self.parent = parent
         task = start
         kept = start
@@ -205,10 +208,11 @@ struct Reading {
         return now.started && now != carried
     }
     /// A step is never the one draft: it belongs to the task it was opened from.
-    var keeps: Bool { parent == nil }
+    var keeps: Bool { parent == nil && scene == nil }
     var ready: Bool { !task.input.isEmpty && !closed }
     var isPrivate: Bool {
-        !model.state.isPublic([parent].compactMap(\.self) + task.waitsOn + task.holdsUp) || !model.state.isPublicList(task.listId)
+        if let scene { return scene.isPrivate }
+        return !model.state.isPublic([parent].compactMap(\.self) + task.waitsOn + task.holdsUp) || !model.state.isPublicList(task.listId)
             || task.tracker.map { model.state.tracking.item($0.trackerId)?.isPrivate != false } == true
     }
 

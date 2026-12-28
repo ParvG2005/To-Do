@@ -21,6 +21,8 @@ struct RepeatEditor: View {
     let initial:RepeatRule?
     let occurrence:String?
     let isPrivate:Bool
+    /// A step of a template repeats, but there is nothing to pause yet.
+    var pausable = true
     let save:(RepeatRule?,String)->Bool
     @State private var rule:RepeatRule
     @State private var first:RepeatRule
@@ -32,8 +34,9 @@ struct RepeatEditor: View {
         let start = initial ?? RepeatRule(startDate:Dates.day(anchor))
         _rule = State(initialValue:start); _first = State(initialValue:start)
     }
-    init(title:String,initial:RepeatRule?,anchor:Date,isPrivate:Bool = true,save:@escaping (RepeatRule?)->Bool) {
+    init(title:String,initial:RepeatRule?,anchor:Date,isPrivate:Bool = true,pausable:Bool = true,save:@escaping (RepeatRule?)->Bool) {
         self.init(title:title,initial:initial,anchor:anchor,occurrence:nil,isPrivate:isPrivate) { value,_ in save(value) }
+        self.pausable = pausable
     }
     /// Thirty days on from the start, or from today once the series is under way, so it never ends in the past.
     static func defaultEnd(start:Date,now:Date) -> String { Dates.day(max(start,now).daysLater(30)) }
@@ -85,7 +88,7 @@ struct RepeatEditor: View {
                     Toggle("Skip weekends",isOn:$rule.skipWeekends)
                     LabeledContent("Invalid dates",value:"Skipped")
                 }
-                Section("Pause") {
+                if pausable { Section("Pause") {
                     Toggle("Pause series",isOn:Binding(get:{paused},set:{ on in
                         if on { rule.pauses.append(.init(start:today)) }
                         else { rule.pauses = rule.pauses.compactMap { p in
@@ -99,7 +102,7 @@ struct RepeatEditor: View {
                             DatePicker("Resume on",selection:Binding(get:{end.daysLater(1)},set:{if rule.pauses.indices.contains(i) {rule.pauses[i].end = Dates.day($0.daysLater(-1))}}),in:model.now.daysLater(1)...,displayedComponents:.date)
                         }
                     }
-                }
+                } }
                 if initial != nil { Button("Remove repeat",role:.destructive) { submit(true) } }
             }.scrollContentBackground(.hidden).background(Color.paper)
             .safeAreaInset(edge:.bottom) { Label(preview,systemImage:"repeat").font(.bodyText(14,bold:true)).frame(maxWidth:.infinity,alignment:.leading).padding().background(Color.wash,in:RoundedRectangle(cornerRadius:12)).padding(.horizontal,18) }

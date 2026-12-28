@@ -135,6 +135,7 @@ struct TemplateOptions: View {
     let entry: TemplateEntry
     let rename: () -> Void
     var body: some View {
+        Button("Edit", systemImage: "pencil") { model.modal = .editTemplate(entry.id) }
         Button("Rename", systemImage: "character.cursor.ibeam", action: rename)
         Button("Duplicate", systemImage: "plus.square.on.square") { model.duplicate(entry) }
         if entry.customised { Button("Reset to original", systemImage: "arrow.counterclockwise") { model.reset(entry) } }
@@ -163,11 +164,12 @@ private struct TemplateRename: ViewModifier {
     }
 }
 
-/// A new template from something that exists.
+/// A new template, empty or from something that exists.
 private struct TemplateMaker: View {
     @Environment(Planner.self) private var model
     var body: some View {
         Menu {
+            Button("Start empty", systemImage: "square.and.pencil") { model.modal = .editTemplate("") }
             Button("From a task", systemImage: "checkmark.circle") { model.modal = .pickTemplate(lists: false) }
             Button("From a list", systemImage: "list.bullet") { model.modal = .pickTemplate(lists: true) }
         } label: { Image(systemName: "plus").foregroundStyle(.white).frame(width: 44, height: 44).background(Color.action, in: Circle()) }
