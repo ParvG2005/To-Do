@@ -9,7 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import com.parvg.daylight.alerts.appDetails
 import com.parvg.daylight.surfaces.*
 import daylight.core.*
@@ -415,7 +415,7 @@ class UsabilityFixesTest {
         assertNull(shadowOf(ui.activity).nextStartedActivityForResult)
         // Unlocking builds the export first and only then opens the picker.
         ui.runOnIdle { model.unlockSucceeded() }
-        ui.waitUntil(10000L) { shadowOf(ui.activity).peekNextStartedActivityForResult() != null }
+        ui.waitUntil(10000L) { ui.waitForIdle(); shadowOf(ui.activity).peekNextStartedActivityForResult() != null }
         assertEquals(Intent.ACTION_CREATE_DOCUMENT, shadowOf(ui.activity).nextStartedActivityForResult.intent.action)
         assertNull(model.error)
     }

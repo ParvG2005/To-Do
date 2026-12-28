@@ -20,7 +20,7 @@ import java.io.File
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [37], application = Application::class, qualifiers = "en-rUS-w411dp-h914dp-mdpi")
 class PicturesTest(private val shape: String, private val size: String, private val scale: Float, private val theme: String) {
-    @get:Rule val ui = androidx.compose.ui.test.junit4.createAndroidComposeRule<androidx.activity.ComponentActivity>()
+    @get:Rule val ui = androidx.compose.ui.test.junit4.v2.createAndroidComposeRule<androidx.activity.ComponentActivity>()
 
     @Test @OptIn(ExperimentalRoborazziApi::class) fun pages() {
         val folder = System.getenv("DAYLIGHT_PICTURES")
