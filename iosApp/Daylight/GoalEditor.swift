@@ -205,7 +205,7 @@ struct CountField: View {
     var body: some View {
         HStack {
             Text(label).accessibilityHidden(true)
-            TextField(label, text: $text, prompt: Text("0")).accessibilityLabel(label).keyboardType(.numberPad).multilineTextAlignment(.trailing).focused($typing)
+            TextField(label, text: $text, prompt: Text("0")).accessibilityLabel(label).numberKeys(decimal: false).multilineTextAlignment(.trailing).focused($typing)
                 .frame(minHeight: 44).selectsAll(typing)
             Stepper(label, value: Binding { value } set: { value = $0 }, in: range, step: step).labelsHidden()
         }
@@ -229,7 +229,7 @@ private struct AmountField: View {
         let unit = field?.displayUnit ?? "", label = unit.isEmpty ? "Amount" : "Amount in \(unit)"
         HStack {
             Text(label).accessibilityHidden(true)
-            TextField(label, text: $text, prompt: Text("0")).accessibilityLabel(label).keyboardType(.decimalPad).multilineTextAlignment(.trailing).focused($typing).frame(minHeight: 44).selectsAll(typing)
+            TextField(label, text: $text, prompt: Text("0")).accessibilityLabel(label).numberKeys(decimal: true).multilineTextAlignment(.trailing).focused($typing).frame(minHeight: 44).selectsAll(typing)
         }
         .onAppear {
             let shown = value ?? 1
@@ -240,6 +240,13 @@ private struct AmountField: View {
             let typed = Double(text.replacing(",", with: ".")) ?? 0
             value = field?.convert(typed, storing: true) ?? typed
         }
+    }
+}
+extension View {
+    /// The number pad, but on iPad the keyboard that starts with its digits. There the pad is a popover that turns into a keyboard
+    /// when a menu opens, which moves the sheet and closes the menu.
+    func numberKeys(decimal: Bool) -> some View {
+        keyboardType(UIDevice.current.userInterfaceIdiom == .pad ? .numbersAndPunctuation : decimal ? .decimalPad : .numberPad)
     }
 }
 private extension View {
