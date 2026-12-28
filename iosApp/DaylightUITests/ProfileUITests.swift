@@ -84,7 +84,9 @@ final class ProfileUITests: XCTestCase {
                     XCTAssertTrue(button.isHittable && screen.contains(button.frame), "\(tab) \(name) \(button.frame)")
                 }
                 let avatar = app.buttons["Profile"].firstMatch
-                XCTAssertTrue(avatar.frame.maxX > screen.maxX - 30 && avatar.frame.width >= 43.5 && avatar.frame.height >= 43.5, "\(tab) \(avatar.frame)")
+                // At the right, beside whatever the phone keeps free there: iPhone Duo has its camera and clock at that side.
+                let last = others.map { app.buttons[$0].firstMatch.frame.maxX }.max() ?? 0
+                XCTAssertTrue(avatar.frame.maxX >= last && avatar.frame.midX > screen.midX && avatar.frame.width >= 43.5 && avatar.frame.height >= 43.5, "\(tab) \(avatar.frame)")
                 avatar.tap()
                 XCTAssertTrue(app.staticTexts["Profile"].firstMatch.waitForExistence(timeout: 6))
                 tap(app.buttons[tab].firstMatch)
@@ -161,7 +163,10 @@ final class ProfileUITests: XCTestCase {
         tap(app.buttons["Profile"])
         tap(starting("Goals", in: app))
         tap(app.buttons["New goal"].firstMatch)
-        let target = app.textFields["Tasks"]
+        let target = app.textFields["Tasks"], bar = app.buttons["Save goal"]
+        XCTAssertTrue(target.waitForExistence(timeout: 6) && bar.waitForExistence(timeout: 6))
+        // On a short screen the field starts under the bar with "Save goal".
+        for _ in 0..<4 where target.frame.maxY > bar.frame.minY - 60 { app.collectionViews.firstMatch.swipeUp(velocity: .slow) }
         tap(target)
         target.typeText("8")
         tap(starting("List", in: app))
