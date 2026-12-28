@@ -91,8 +91,10 @@ final class DaylightUITests: XCTestCase {
     private func settle(_ element: XCUIElement, in app: XCUIApplication) {
         var last = CGRect.null
         for _ in 0..<20 {
-            let frame = element.frame
-            if frame == last && app.keyboards.firstMatch.exists { return }
+            let frame = element.frame, keys = app.keyboards.firstMatch
+            // Typing in a test sends the keyboard away for a second. A tap meant for the row above it then hits the space bar.
+            let back = keys.exists && keys.frame.minY >= frame.maxY && keys.frame.maxY <= app.frame.maxY + 1
+            if frame == last && back { return }
             last = frame
             RunLoop.current.run(until: Date().addingTimeInterval(0.5))
         }
@@ -504,7 +506,8 @@ final class DaylightUITests: XCTestCase {
     @MainActor
     func testNewTaskOpensWithItsFieldsShowing() throws {
         let app = start()
-        XCTAssertEqual(app.buttons["Capture"].firstMatch.label, "Capture…", "The pill has no second add button")
+        // A wide screen has a button beside the tabs in place of the pill.
+        XCTAssertTrue(["Capture…", "Capture"].contains(app.buttons["Capture"].firstMatch.label), "The pill has no second add button")
         _ = newTask(app)
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 6), "The title is focused at once")
         for (row, unset) in [("List", "Inbox"), ("Deadline", "None"), ("Work on it", "None"), ("Priority", "None"), ("Remind me", "None"), ("Repeat", "None")] {
