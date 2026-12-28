@@ -18,6 +18,7 @@ private struct CreationForm: View {
     @FocusState private var focus: CreationFocus?
     @State private var resume = false
     @State private var closing = false
+    @State private var returned = false
     /// The row that is open, among the first fields or the chips.
     @State private var open: String?
     @State private var height: CGFloat = 1000
@@ -99,11 +100,11 @@ private struct CreationForm: View {
     private var title: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 4) {
-                TextField("What do you need to do?", text: Binding(get: { form.task.title }, set: { form.task.type($0) }),
+                TextField("What do you need to do?", text: Binding(get: { form.task.title }, set: { returned = $0.isReturn(after: form.task.title); form.task.type($0) }),
                           prompt: Text("What do you need to do?").foregroundStyle(Color.muted), axis: .vertical)
                     .lineLimit(1...4).font(.type(.titleLg)).submitLabel(.done)
                     .focused($focus, equals: .title).accessibilityIdentifier("TaskTitle")
-                    .onChange(of: form.task.title) { old, new in typed(old, new) }
+                    .onChange(of: form.task.title) { _, new in typed(new) }
                 if model.speech.isAvailable {
                     Button { listen() } label: {
                         Image(systemName: model.speech.isListening ? "stop.circle.fill" : "mic").iconFont(18).foregroundStyle(Color.muted).frame(width: 44, height: 44)
@@ -115,11 +116,10 @@ private struct CreationForm: View {
         }
     }
     /// Return adds the task. The field has several lines for a long title, so Return reaches it as a line break.
-    private func typed(_ old: String, _ new: String) {
+    private func typed(_ new: String) {
         guard new.contains(where: \.isNewline) else { return }
-        let line = new.replacing(/[ \t]*\R+/, with: " ")
-        form.task.type(line.clean == old.clean ? old : line)
-        if line.clean == old.clean { add() }
+        form.task.type(returned ? new.filter { !$0.isNewline } : new.oneLine)
+        if returned { returned = false; add() }
     }
 
     private var buttons: some View {

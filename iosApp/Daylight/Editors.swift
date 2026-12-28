@@ -3,6 +3,13 @@ import SwiftUI
 extension String {
     var clean: String { trimmingCharacters(in:.whitespacesAndNewlines) }
     var wordsByComma: [String] { components(separatedBy:",").map(\.clean).filter { !$0.isEmpty } }
+    /// Pasted lines as one, for a name.
+    var oneLine: String { contains(where: \.isNewline) ? replacing(/[ \t]*\R+[ \t]*/, with: " ").clean : self }
+    /// Whether this is `old` after Return was pressed in a field of several lines, not text that came with line breaks.
+    /// Ask it in the setter of the field's binding: `onChange` may see the last letter and Return as one change.
+    func isReturn(after old: String) -> Bool {
+        contains(where: \.isNewline) && filter { !$0.isNewline } == old.filter { !$0.isNewline }
+    }
     var nonemptyLines: [String] { components(separatedBy:.newlines).map(\.clean).filter { !$0.isEmpty } }
 }
 struct DestinationPicker: View {

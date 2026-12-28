@@ -288,6 +288,8 @@ struct StepLink: Decodable, Hashable { let from, to: String }
 
     // MARK: The steps
 
+    /// The name as typed, also between two updates of the screen.
+    func name(_ id: String) -> String { steps.first { $0.id == id }?.title ?? "" }
     func rename(_ id: String, _ title: String) { if let at = steps.firstIndex(where: { $0.id == id }) { steps[at].title = title } }
     func arrange(_ next: [NewStep]) { steps = next }
     func move(_ move: StepMove, _ id: String) {

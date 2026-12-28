@@ -590,11 +590,11 @@ final class DaylightUITests: XCTestCase {
         tap(app.buttons["Undo"])
         XCTAssertTrue(app.staticTexts["Undone"].waitForExistence(timeout: 6))
         XCTAssertEqual(title.value as? String, "Buy soap")
-        // Return adds the task, as before.
-        title.typeText("\n")
+        // Return adds the task, also right after the last letter.
+        title.typeText(" bars\n")
         XCTAssertTrue(title.waitForNonExistence(timeout: 6))
         tap(app.buttons["Inbox"])
-        XCTAssertTrue(app.buttons["Complete Buy soap"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["Complete Buy soap bars"].waitForExistence(timeout: 6))
         XCTAssertFalse(app.buttons["Complete Wash clothes"].exists)
     }
 

@@ -237,17 +237,18 @@ private struct OpenStep: View {
     let page: ScrollViewProxy
     let remove: () -> Void
     @State private var open: String?
+    @State private var returned = false
     var body: some View {
         let row = steps[at], main = at == 0
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top, spacing: 0) {
                 VStack(alignment: .leading, spacing: 0) {
                     if main { Text("Main task").font(.type(.bodySm)).foregroundStyle(Color.muted).padding(.top, 8) }
-                    TextField("Step name", text: Binding(get: { row.title }, set: { draft.rename(row.id, $0) }),
+                    TextField("Step name", text: Binding(get: { row.title }, set: { returned = $0.isReturn(after: draft.name(row.id)); draft.rename(row.id, $0) }),
                               prompt: Text(main ? draft.title(row.id) ?? "" : "Step name").foregroundStyle(Color.muted), axis: .vertical)
                         .font(.type(.titleMd)).lineLimit(1...4).submitLabel(main ? .done : .next).focused(focus, equals: .step(row.id))
                         .frame(minHeight: 48).accessibilityLabel("Step name").accessibilityIdentifier("StepName")
-                        .onChange(of: row.title) { old, new in typed(old, new) }
+                        .onChange(of: row.title) { _, new in typed(new) }
                 }.padding(.leading, indent(row.depth))
                 Button { focus.wrappedValue = nil; draft.show(nil) } label: {
                     Image(systemName: "chevron.up").iconFont(13, weight: .semibold).foregroundStyle(Color.muted).frame(width: 44, height: 48).contentShape(Rectangle())
@@ -288,11 +289,12 @@ private struct OpenStep: View {
         }.disabled(!on).accessibilityLabel(label)
     }
     /// Return starts the next step. The field has several lines for a long name, so Return reaches it as a line break.
-    private func typed(_ old: String, _ new: String) {
+    private func typed(_ new: String) {
         guard new.contains(where: \.isNewline) else { return }
-        let line = new.replacing(/[ \t]*\R+/, with: " "), same = line.clean == old.clean
-        draft.rename(steps[at].id, same ? old : line)
-        guard same else { return }
-        if at == 0 { focus.wrappedValue = nil } else if !old.clean.isEmpty { draft.add(at: at, inside: false) }
+        let line = returned ? new.filter { !$0.isNewline } : new.oneLine
+        draft.rename(steps[at].id, line)
+        guard returned else { return }
+        returned = false
+        if at == 0 { focus.wrappedValue = nil } else if !line.clean.isEmpty { draft.add(at: at, inside: false) }
     }
 }

@@ -278,4 +278,14 @@ struct CreationTests {
         #expect(task.tree.map { $0["title"] as? String } == ["Pack", "Tickets"])
         #expect((task.tree.last?["steps"] as? [[String: Any]])?.map { $0["title"] as? String } == ["Seats"])
     }
+
+    /// Fields of several lines get Return as a line break. Every key is seen on its own, however fast they come.
+    @Test func returnIsToldFromPastedLines() {
+        #expect("Boxes\n".isReturn(after: "Boxes") && "Bo\nxes".isReturn(after: "Boxes") && "\n".isReturn(after: ""))
+        #expect("Boxes\n\n".isReturn(after: "Boxes\n"))
+        #expect(!"Boxes".isReturn(after: "Boxe") && !"Boxes\nV".isReturn(after: "Boxes\n"))
+        #expect(!"Boxes\nVan".isReturn(after: "") && !"Boxes Van\n".isReturn(after: "Boxes ") && !"Milk\n".isReturn(after: ""))
+        #expect("Boxes\r\n Van\n".oneLine == "Boxes Van")
+        #expect("Boxes ".oneLine == "Boxes ")
+    }
 }
