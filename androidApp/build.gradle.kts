@@ -1,6 +1,7 @@
 plugins {
     id("com.android.application")
     kotlin("plugin.compose")
+    kotlin("plugin.serialization")
     id("io.github.takahirom.roborazzi") version "1.82.0"
 }
 

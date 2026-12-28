@@ -145,6 +145,7 @@ open class MainActivity:FragmentActivity() {
         model.secure=getSystemService(android.app.KeyguardManager::class.java).isDeviceSecure
     }
     override fun onStop(){
+        model.creating?.keep()
         if(!isChangingConfigurations && model.state.unlocked){
             val timeout=model.state.settings.lockDelay*1000L
             model.lockAt=SystemClock.elapsedRealtime()+timeout
@@ -304,6 +305,9 @@ private val tabs=listOf("today","inbox","lists","plan","track")
         "inbox" -> LibraryScreen(model,null)
         "lists" -> ListsScreen(model)
         "search" -> SearchScreen(model)
+        "templates" -> TemplatesScreen(model)
+        "template" -> TemplateScreen(model,id)
+        "editTemplate" -> TemplateEditorScreen(model,id)
         "lock" -> PrivateScreen(model)
         else -> SettingsScreen(model,route)
     }

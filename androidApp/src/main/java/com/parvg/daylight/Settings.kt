@@ -38,6 +38,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.*
 import java.time.temporal.ChronoUnit
 import java.util.Base64
@@ -46,7 +47,7 @@ import java.text.DateFormatSymbols
 
 
 private val sections=mapOf("settings" to "Settings","memory" to "Memory","capacity" to "Daily capacity",
-    "templates" to "Templates","tags" to "Tags","archive" to "Archived","trash" to "Recently Deleted","backup" to "Export and restore")
+    "tags" to "Tags","archive" to "Archived","trash" to "Recently Deleted","backup" to "Export and restore")
 
 @Composable fun SettingsScreen(model:Planner,route:String) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=20.dp).imePadding(),
@@ -58,7 +59,6 @@ private val sections=mapOf("settings" to "Settings","memory" to "Memory","capaci
             "backup" -> BackupSettings(model)
             "trash" -> TrashSettings(model)
             "tags" -> TagsSettings(model)
-            "templates" -> TemplatesSettings(model)
             "memory" -> MemorySettings(model)
             else -> PreferencesHome(model)
         }
@@ -132,7 +132,11 @@ private fun Planner.version():String {
     }
     TrackSection("Planning and privacy")
     TrackBox {
-        SettingsLink(model,"capacity","Daily capacity")
+        SettingsLink(model,"capacity","Daily capacity",prefs.workHours?.let{"Working hours ${model.time(it.start)}–${model.time(it.end)}"})
+        HorizontalDivider(color=colors.outlineVariant)
+        RoutineSwitch(model,MORNING,"Morning priorities","Choose up to three tasks for the day")
+        HorizontalDivider(color=colors.outlineVariant)
+        RoutineSwitch(model,EVENING,"Evening wrap-up","See what is left and move what you choose")
         HorizontalDivider(color=colors.outlineVariant)
         SettingsLink(model,"memory","Memory",if(prefs.pauseLearning) "Learning paused" else null)
         HorizontalDivider(color=colors.outlineVariant)
@@ -156,18 +160,40 @@ private fun Planner.version():String {
     }
 }
 
+@Composable private fun RoutineSwitch(model:Planner,name:String,title:String,note:String) {
+    var on by remember { mutableStateOf(model.routine(name)) }
+    TrackLine(title,note) {
+        Switch(on,{on=it;model.setRoutine(name,it)},Modifier.semantics { contentDescription=title })
+    }
+}
+
 @Composable private fun CapacityEditor(model:Planner) {
     val prefs=model.state.settings
+    val hours=prefs.workHours
+    fun saveHours(start:String?,end:String?) { model.save(if(start==null)"Working hours off" else "Working hours saved") {it.saveWorkHours(start,end)} }
+    TrackSection("Working hours")
+    TrackBox {
+        TrackLine("Suggest times only in working hours") {
+            Switch(hours!=null,{saveHours(if(it)"09:00" else null,if(it)"18:00" else null)},Modifier.semantics { contentDescription="Working hours" })
+        }
+        if(hours!=null) {
+            HorizontalDivider(color=colors.outlineVariant)
+            PickTime("Start",hours.start,model) {saveHours(it.take(5),hours.end)}
+            HorizontalDivider(color=colors.outlineVariant)
+            PickTime("End",hours.end,model) {saveHours(hours.start,it.take(5))}
+        }
+    }
+    TrackSection("Time for planned work")
     val first=model.weekStart().value%7
-    var minutes by rememberSaveable {mutableStateOf(ArrayList(prefs.capacity.map {it.toString()}))}
-    Hint("Set the time available for planned work on each day. Enter minutes, or 0 for a day off.")
+    var minutes by rememberSaveable {mutableStateOf(ArrayList(prefs.capacities.map {it?.toString().orEmpty()}))}
+    Hint("Enter minutes for each day. Use 0 for a day off, or leave it empty for no limit.")
     TrackBox {
         repeat(7) { offset ->
             val i=(first+offset)%7
             Row(Modifier.fillMaxWidth().padding(12.dp),verticalAlignment=Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(weekdays[i],style=MaterialTheme.typography.titleMedium)
-                    Hint(minutes[i].toDoubleOrNull()?.duration() ?: "Enter minutes")
+                    Hint(when(val time=minutes[i].toIntOrNull()) {null->"Not set";0->"Day off";else->duration(time)})
                 }
                 TrackInput("Minutes",minutes[i],Modifier.width(120.dp),number=true) {value ->
                     if(value.length<=4 && value.all {it.isDigit()}) minutes=ArrayList(minutes).apply {set(i,value)}
@@ -175,10 +201,10 @@ private fun Planner.version():String {
             }
         }
     }
-    val valid=minutes.all {it.toIntOrNull() in 0..1440}
+    val valid=minutes.all {it.isEmpty() || it.toIntOrNull() in 0..1440}
     if(!valid) Text("Enter 0 to 1,440 minutes per day.",color=colors.error)
     TrackAction("Save capacity",valid) {
-        if(model.send(Settings(capacity=minutes.map {it.toInt()}),"Capacity updated")) model.back()
+        if(model.save("Capacity updated") {it.saveCapacity(codec.encodeToString(minutes.map {day->day.toIntOrNull()}))}) model.back()
     }
 }
 
@@ -497,56 +523,6 @@ private fun Planner.recentlyDeleted():List<DeletedItem> {
         TrackLine("Tags in private lists are hidden") {TextButton({model.unlock()}) {Text("Unlock")}}
     }
     rename?.let { old -> RenameItem("tag",old,{rename=null}) {model.send(RenameTag(old,it),"Tag renamed")} }
-}
-
-
-@Composable private fun TemplatesSettings(model:Planner) {
-    val templates=model.state.templates.sortedByDescending {it.lastUsedAt}
-    var rename by remember { mutableStateOf<TemplateSummary?>(null) }
-    var using by remember { mutableStateOf<TemplateSummary?>(null) }
-    OnRelock(model) {rename=null;using=null}
-    if(templates.isEmpty()) TrackBox {TrackLine("No templates yet","Open a task’s menu to save it and its steps as a template.") {
-        TextButton({model.open("lists")}) {Text("Go to Lists")}
-    }}
-    templates.forEach { item ->
-        TrackBox {
-            TrackLine(item.name,listOf("${item.count} "+if(item.count==1) "task" else "tasks").plus(item.sections).joinToString(" · "),
-                Modifier.clickable { using=item }) {
-                TextButton({using=item}) {Text("Use")}
-                Menu("Options for ${item.name}",listOf(
-                    "Rename" to {rename=item},
-                    "Delete" to {model.send(DeleteTemplate(item.id),"Template deleted");Unit}
-                ))
-            }
-        }
-    }
-    if(!model.state.unlocked && model.state.lists.any {it.isPrivate}) {
-        TextButton({model.unlock()}) {Text("Unlock private templates")}
-    }
-    rename?.let { item -> RenameItem("template",item.name,{rename=null}) {model.send(RenameTemplate(item.id,it),"Template renamed")} }
-    using?.let { item -> UseTemplate(model,item) {using=null} }
-}
-
-@Composable internal fun UseTemplate(model:Planner,item:TemplateSummary,close:()->Unit) {
-    var anchor by rememberSaveable(item.id) {mutableStateOf(model.today)}
-    var listId by rememberSaveable(item.id) {mutableStateOf("")}
-    val target=model.folder(listId)
-    AlertDialog(onDismissRequest=close,title={Text("Use ${item.name}")},
-        text={Column(Modifier.verticalScroll(rememberScrollState())) {
-            Hint("Dates and alerts move with the anchor date.")
-            TrackDate(model,anchor,"Anchor") {anchor=it}
-            ChooseSetting("List",listId,listOf("" to "Inbox")+model.lists.map {it.id to it.name}) {listId=it}
-        }},confirmButton={
-            TextButton({
-                val create={
-                    if(model.send(ApplyTemplate(item.id,target?.id,anchor.toString()),"Template applied")) {
-                        close()
-                        model.lastId?.let {model.open("task/$it")}
-                    }
-                }
-                if(target?.isPrivate==true) model.unlock(create) else create()
-            }) { Text("Create copy") }
-        },dismissButton={TextButton(close) {Text("Cancel")}})
 }
 
 

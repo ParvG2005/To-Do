@@ -5,6 +5,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.shape.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -76,7 +79,7 @@ internal fun postponeDefault(start:Deadline,today:LocalDate):Deadline {
     return start.copy(date=next.toString(),epochMillis=null)
 }
 
-@Composable internal fun RuleDialog(initial:RepeatRule?,close:()->Unit,model:Planner?=null,times:List<String> = emptyList(),save:(RepeatRule?)->Unit){
+@Composable internal fun RuleDialog(initial:RepeatRule?,close:()->Unit,model:Planner?=null,times:List<String> = emptyList(),pausable:Boolean=true,save:(RepeatRule?)->Unit){
     val context=LocalContext.current
     val today=model?.today?:LocalDate.now()
     val saver=remember { Saver<RepeatRule,String>(
@@ -142,7 +145,7 @@ internal fun postponeDefault(start:Deadline,today:LocalDate):Deadline {
             }
             rule.until?.let{end->PickDate("Ends",end,model){rule=rule.copy(until=it)}}
             if(rule.count!=null)NumberField("Occurrences",count){count=it}
-            if(initial!=null){
+            if(initial!=null && pausable){
                 val pause=rule.pauses.lastOrNull { it.end==null || it.end.orEmpty()>=today.toString() }
                 Option("Pause series",pause!=null){enabled->
                     rule=rule.copy(pauses=if(enabled)rule.pauses+PauseRange(today.toString()) else
@@ -175,25 +178,30 @@ internal fun postponeDefault(start:Deadline,today:LocalDate):Deadline {
     val ids=if(id=="bulk")model.selection.toList() else listOf(id)
     val kind=path.first()
     val due=kind=="deadline"
+    // The deadline of a repeat always belongs to one of its dates: the one on screen, or the next open one.
     val occurrence=path.getOrNull(if(kind=="schedule")3 else 2)?.takeIf{it.isNotBlank()}
+        ?:if(due && task?.repeatRule!=null)remember(id){model.deadline(id)?.occurrenceId} else null
+    val current=remember(id,occurrence,model.state){if(task==null)null else model.deadline(id,occurrence)?.deadline}
     val instance=remember(id,occurrence,model.state){occurrence?.let{model.store.occurrence(id,it)}}
     val block=(instance?.blocks?:task?.blocks)?.find{it.id==path.getOrNull(2)}
     val today=model.today.toString()
     // New work follows the deadline, unless another day was open when it was added.
     var value by timing(when(kind) {
-        "deadline"->task?.deadline?:Deadline(today)
+        "deadline"->current?:Deadline(instance?.start?.date?:today)
         "postpone"->instance?.start?.let{postponeDefault(it,model.today)}?:Deadline(today)
-        else->block?.start()?:if(model.selectedDate==model.today)model.newWork(task?.deadline).start()
+        else->block?.start()?:if(model.selectedDate==model.today)model.newWork(current).start()
             else Deadline(model.selectedDate.toString(),"09:00",model.now.zone.id)
     })
     var length by rememberSaveable{mutableStateOf(block?.durationMin?:30)}
     var days by rememberSaveable{mutableStateOf(block?.days?:1)}
     var scope by rememberSaveable{mutableStateOf(if(occurrence==null)"all" else if(kind=="repeat")"future" else "one")}
     fun submit(command:Command,message:String) { if(model.send(command,message)){model.dismiss();model.selection=emptySet()} }
-    Text(when(kind){"postpone"->"Postpone to";"deadline"->"Deadline";"repeat"->"Repeat";else->WORK_ON_IT},style=type.headlineMedium)
-    if(occurrence!=null && kind!="postpone"){
-        Strip { listOf("one" to "This one","future" to "This and future","all" to "All").filterNot{it.first=="one" && kind=="repeat"}.forEach{(key,title)->Chip(title,key==scope){scope=key}} }
+    fun saveDeadline(value:Deadline?,message:String) {
+        if(id=="bulk")submit(ScheduleTasks(ids,value),message)
+        else if(model.setDeadline(DeadlineChange(id,value,occurrence,scope),message)){model.dismiss();model.selection=emptySet()}
     }
+    Text(when(kind){"postpone"->"Postpone to";"deadline"->"Deadline";"repeat"->"Repeat";else->WORK_ON_IT},style=type.headlineMedium)
+    if(occurrence!=null && kind!="postpone")ApplyTo(instance?.start?.date?.takeIf{kind!="repeat"},scope){scope=it}
     if(kind=="repeat"){
         fun save(rule:RepeatRule?)=submit(SetRepeat(id,rule,occurrence,scope),"Repeat updated")
         // Nothing to review yet: go straight to the rule, and Cancel closes the sheet with it.
@@ -203,10 +211,14 @@ internal fun postponeDefault(start:Deadline,today:LocalDate):Deadline {
     val zone=value.zone?:model.now.zone.id
     val work=WorkBlock(block?.id.orEmpty(),value.date,value.time,value.zone,length,days)
     when(kind) {
-        "deadline"->DeadlineFields(model,value){value=it}
+        "deadline"->{
+            DeadlineFields(model,value){value=it}
+            if((instance?.blocks?:task?.blocks).orEmpty().any{model.endsLate(it,value)})
+                Text(model.lateNote(value),style=type.bodySmall,color=colors.secondary)
+        }
         "schedule"->{
-            val late=if(id=="bulk")ids.count{model.endsLate(work,model.item(it)?.deadline)} else if(model.endsLate(work,instance?.deadline?:task?.deadline))1 else 0
-            WorkFields(model,work,when{late==0->null;ids.size==1->ENDS_LATE;late==1->"1 ends after its deadline";else->"$late end after their deadlines"}) {
+            val late=if(id=="bulk")ids.count{model.endsLate(work,model.item(it)?.deadline)} else if(model.endsLate(work,current))1 else 0
+            WorkFields(model,work,when{late==0->null;ids.size==1->model.lateNote(current);late==1->"1 ends after its deadline";else->"$late end after their deadlines"}) {
                 value=it.start();length=it.durationMin;days=it.days
             }
         }
@@ -232,14 +244,30 @@ internal fun postponeDefault(start:Deadline,today:LocalDate):Deadline {
         val start=Deadline(value.date,value.time,zone.takeIf{value.time!=null})
         val b=work.copy(zone=start.zone,durationMin=if(start.time!=null)length else 30,days=if(start.time==null)days else 1)
         when {
-            due->submit(ScheduleTasks(ids,start),"Deadline updated")
+            due->saveDeadline(start,"Deadline updated")
             kind=="postpone"->submit(EditOccurrence(id,requireNotNull(occurrence),"postponed",start),"Postponed")
             block!=null->submit(EditBlock(id,b,occurrence,scope),"Work time updated")
             else->submit(ScheduleBlocks(ids,b),"Work time added")
         }
     }
-    if(due && (task?.deadline!=null || id=="bulk"))TextButton({submit(ScheduleTasks(ids),"Deadline removed")}){Text("Remove deadline",color=colors.error)}
+    if(due && (current!=null || id=="bulk" || occurrence!=null && scope!="one"))TextButton({saveDeadline(null,"Deadline removed")}){Text("Remove deadline",color=colors.error)}
     if(block!=null)TextButton({submit(DeleteBlock(id,block.id,occurrence,scope),"Work time removed")}){Text("Remove work time",color=colors.error)}
+}
+/** Which dates of a repeat a change is for. Without [date] the choice of one date is left out. */
+@Composable private fun ApplyTo(date:String?,scope:String,choose:(String)->Unit) {
+    Column(Modifier.fillMaxWidth().selectableGroup(),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+        SectionLabel("Apply to")
+        Panel {
+            listOfNotNull(date?.let{"one" to "Only "+LocalDate.parse(it).format(DateTimeFormatter.ofPattern("EEE d MMM"))},
+                "future" to "This and future dates","all" to "All dates").forEach { (key,label)->
+                Row(Modifier.fillMaxWidth().selectable(key==scope,role=Role.RadioButton){choose(key)}.heightIn(min=48.dp).padding(horizontal=14.dp),
+                    horizontalArrangement=Arrangement.spacedBy(12.dp),verticalAlignment=Alignment.CenterVertically) {
+                    RadioButton(key==scope,null)
+                    Text(label,style=type.bodyLarge)
+                }
+            }
+        }
+    }
 }
 /** A date the form is changing, kept across rotation. */
 @Composable private fun timing(initial:Deadline)=rememberSaveable(stateSaver=Saver<Deadline,String>(

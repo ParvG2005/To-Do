@@ -161,7 +161,17 @@ internal class SeriesChanges(private val state: State, private val env: Environm
     /** Gives the task [stored], in the form [deadline] returns. Repeats that were moved earlier follow. */
     fun moveDeadline(t: Task, stored: Deadline?) {
         if (t.repeatRule == null) tasks[t.id] = t.moveDeadline(stored, now)
-        else { tasks[t.id] = t; if (stored != t.deadline) reach(t, t.copy(deadline = stored)) }
+        else {
+            tasks[t.id] = t
+            if (stored == t.deadline) return
+            val occ = series.due(t).first
+            val changed = t.copy(deadline = stored)
+            reach(t, changed)
+            // Dates from before the series was last split keep the deadline they had.
+            val to = occ?.let { series.find(changed, it.id).deadline }
+            val touched = occ?.takeIf { to != it.deadline }
+            tasks[t.id] = changed.logged(t, touched, if (touched == null) stored else to, if (t.versions.isEmpty()) "all" else "future")
+        }
     }
 
     fun setDeadline(t: Task, c: DeadlineChange) {
@@ -182,7 +192,15 @@ internal class SeriesChanges(private val state: State, private val env: Environm
         fun from(rule: RepeatRule) = due?.copy(date = LocalDate.parse(rule.startDate).shift(days).toString())?.validStart(rule.zone?.let(TimeZone::of) ?: env.zone())
         val changed = if (c.scope == "future") t.split(occ!!).let { it.copy(deadline = from(it.repeatRule!!)) }
             else t.copy(deadline = from(rule), versions = t.versions.map { it.copy(deadline = from(it.rule)) })
-        reach(t, changed)
+        reach(t, changed.logged(t, occ, picked, c.scope))
+    }
+
+    /** Remembers that the deadline of several dates was changed on [occ] of [before]. */
+    private fun Task.logged(before: Task, occ: Occurrence?, to: Deadline?, scope: String): Task {
+        val from = if (occ != null) occ.deadline else before.deadline
+        val first = from == null && before.deadline == null && before.deadlineHistory.isEmpty()
+        return if (from == to || first) this
+            else copy(otherDeadlineMoves = (otherDeadlineMoves + DeadlineMove(now, from, to, scope)).trimmed())
     }
 
     private fun Deadline.within(zone: TimeZone) = epochMillis?.let {

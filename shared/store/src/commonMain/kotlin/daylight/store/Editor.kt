@@ -298,7 +298,7 @@ internal class Editor(private val state: State, private val env: Environment, pr
         val id = freshId()
         val anchor = root.deadline?.date ?: root.repeatRule?.startDate ?: env.today().toString()
         val saved = branch.map { it.copy(history = emptyList(), done = false, completed = 0, deadlineMoves = emptyList(),
-            blockMoves = emptyList(), earlierRules = emptyList(), sourceTemplate = null) }
+            otherDeadlineMoves = emptyList(), blockMoves = emptyList(), earlierRules = emptyList(), sourceTemplate = null) }
         state.templates[id] = Template(id, c.name?.trim() ?: root.title, saved,
             edges.values.filter { it.from in ids && it.to in ids }, anchor, root.listId?.takeIf { lists[it]?.isPrivate == true })
         return id

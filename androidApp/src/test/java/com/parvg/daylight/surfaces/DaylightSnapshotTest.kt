@@ -14,8 +14,15 @@ import com.github.takahirom.roborazzi.captureRoboImage
 import com.github.takahirom.roborazzi.fontScale
 import com.github.takahirom.roborazzi.size
 import com.parvg.daylight.DaylightTheme
+import com.parvg.daylight.NewStep
 import com.parvg.daylight.Planner
+import com.parvg.daylight.creation
 import com.parvg.daylight.TodayScreen
+import com.parvg.daylight.TemplateEditorScreen
+import com.parvg.daylight.TemplateScreen
+import com.parvg.daylight.TemplatesScreen
+import com.parvg.daylight.templateShelf
+import com.parvg.daylight.templateView
 import com.parvg.daylight.alerts.AlertStatus
 import com.parvg.daylight.alerts.Explain
 import com.parvg.daylight.alerts.ExplanationSheet
@@ -93,6 +100,8 @@ class DaylightSnapshotTest {
             save(CreateTask("Book train tickets", listId = list, block = block("13:00", 35), tags = listOf("travel")))
             save(CreateTask("Pay rent", listId = errands, block = block("15:00", 40)))
             val birthday = save(CreateTask("Mum’s birthday", repeatRule = RepeatRule("yearly", day)))
+            val lab = save(CreateTask("Lab record", listId = list, deadline = Deadline("2026-12-18", "17:00"),
+                repeatRule = RepeatRule("weekly", "2026-12-18", weekdays = listOf(6))))
             save(CreateTask("Call mum"))
             save(CreateTask("Pick a gift idea"))
             save(CreateTask("Send for review", prerequisites = listOf("Draft slides")))
@@ -129,12 +138,18 @@ class DaylightSnapshotTest {
                 "plan-month" to (2 to model.schedule(month, month.plusMonths(1).minusDays(1))),
                 "plan-custom" to (3 to model.schedule(model.today, model.today.plusDays(13)))
             )
+            // Read here, because these pages load in the background.
+            val library = model.templateShelf("", null)
+            val template = model.templateView(TemplateUse("placement-preparation"))
             val pages = calendar.keys + listOf("today", "inbox", "lists", "track", "settings", "search", "archive",
-                "trash", "backup", "memory", "health", "notifications", "templates", "tags", "capacity",
+                "trash", "backup", "memory", "health", "notifications", "templates", "template/placement-preparation", "editTemplate/placement-preparation", "tags", "capacity",
                 "list/$list", "task/$task", "tracker/$water", "lock", "picker")
             val sheets = listOf("exact-alerts", "allow-notifications", "capture", "newList", "editList/$list", "move", "bulkTags", "addStep/$task", "trackLog/$water", "trackNew", "trackEdit/$water",
-                "trackExcuse/$water", "schedule/$task", "deadline/$task", "repeat/$birthday", "alerts/$task", "edit/$task")
-            val routes = if (full) pages + sheets else listOf("today", "health", "picker")
+                "trackExcuse/$water", "schedule/$task", "deadline/$task", "deadline/$lab", "capture-filled", "capture-more", "capture-fewer", "repeat/$birthday", "alerts/$task", "edit/$task")
+            val chosen = System.getenv("DAYLIGHT_SNAPSHOT_ROUTES")?.split(',')
+            val names = mapOf("deadline/$lab" to "deadline-repeat")
+            fun name(route: String) = names[route] ?: route.substringBefore('/')
+            val routes = if (full) (pages + sheets).filter { chosen == null || name(it) in chosen } else listOf("today", "health", "picker")
             val selected = if (!full) devices.take(1) else devices.filter { profile == null || it.name == profile }
             assertTrue("Unknown DAYLIGHT_SNAPSHOT_PROFILE", selected.isNotEmpty())
             for (device in selected) for (theme in listOf("light", "dark")) {
@@ -152,10 +167,21 @@ class DaylightSnapshotTest {
                         }
                         val page = if (explanation != null) "notifications" else if (sheet) "today" else route
                         model.route = page
-                        val modalRoute = if (route == "bulkTags") "tags" else route
+                        val modalRoute = when (route) { "bulkTags" -> "tags"; "capture-filled", "capture-more", "capture-fewer" -> "capture"; else -> route }
                         model.selection = if (route == "move" || route == "bulkTags") setOf(task) else emptySet()
                         model.modal = modalRoute.takeIf { sheet }
-                        val name = route.substringBefore('/')
+                        model.creating = null
+                        if (route.startsWith("capture-")) model.creation("capture").apply {
+                            type("Operating systems assignment friday 5pm")
+                            parsed = codec.decodeFromString<ParsedCapture>(model.store.parseInList(this.task.input, list))
+                            this.task = this.task.copy(listId = list, priority = "high", work = block("18:00", 90),
+                                alerts = listOf(Alert(zone = "UTC", epochMillis = fixed.plusDays(1).withHour(9).withMinute(0).toInstant().toEpochMilli())))
+                            if (route == "capture-fewer") allFields = false
+                            if (route == "capture-more") this.task = this.task.copy(work = null, open = listOf("Subtasks", "Waits on / Blocks"),
+                                waitsOn = listOf(plants), steps = listOf(NewStep("a", "Numericals"), NewStep("b", "CPU scheduling", 1),
+                                    NewStep("c", "Round robin", 2), NewStep("d", "Write up")))
+                        }
+                        val name = name(route)
                         val base = System.getenv("DAYLIGHT_SNAPSHOT_DIR") ?: "src/test/snapshots"
                         val folder = "$base/${device.name}/$theme-${(scale * 100).toInt()}"
                         captureFrame("$folder/$name.png", options, sheet) {
@@ -168,6 +194,10 @@ class DaylightSnapshotTest {
                                                 else if (page == "today") TodayScreen(model, fixedDay)
                                                 else if (page == "notifications") NotificationSettingsScreen({}, model.state.settings,
                                                     AlertStatus(loaded = true, allowed = true, exact = false, hasAlerts = true, coverage = "2027-01-31"))
+                                                else if (page == "templates") TemplatesScreen(model, library)
+                                                else if (page.startsWith("template/")) TemplateScreen(model, page.substringAfter('/'), template)
+                                                else if (page.startsWith("editTemplate/")) TemplateEditorScreen(model, page.substringAfter('/'),
+                                                    TemplateLibrary.find(page.substringAfter('/'))!!.template to false)
                                                 else if (page in calendar) PlanScreen(model, calendar.getValue(page).first, calendar.getValue(page).second)
                                                 else Route(model, page)
                                             }
