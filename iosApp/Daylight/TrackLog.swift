@@ -13,6 +13,8 @@ struct TrackLog: View {
     @State private var firstWhen:Date
     @State private var firstValues:[String:TrackValue]
     @State private var confirm = false
+    /// The question about an entry that repeats one of the last few minutes.
+    @State private var again:String?
     /// Set while a new task is being made: takes what it should log, and nothing is saved yet.
     let pick:(([TrackValue]) -> Void)?
     init(context:LogContext,pick:(([TrackValue]) -> Void)? = nil) {
@@ -91,6 +93,10 @@ struct TrackLog: View {
                         if model.send("deleteEntry",["id":entry.id],toast:"Entry deleted") { dismiss() }
                     } }
                 }
+                .alert(t.name,isPresented:Binding(get:{ again != nil },set:{ if !$0 { again = nil } }),presenting:again) { _ in
+                    Button("Log again") { save(agreed:true) }
+                    Button("Cancel",role:.cancel) {}
+                } message: { Text($0) }
                 .alert("Add option",isPresented:Binding(get:{ adding != nil },set:{ if !$0 { adding = nil } })) {
                     TextField("Name",text:$option)
                     Button("Add") {
@@ -168,7 +174,7 @@ struct TrackLog: View {
         }
         return raw.compactMap(Double.init).reduce(0,+).formatted()
     }
-    func save() {
+    func save(agreed:Bool = false) {
         let input = t.fields.compactMap { field -> TrackValue? in
             guard !field.hidden,field.type != "derived",var value = values[field.id] else { return nil }
             if ["count","number","duration"].contains(field.type),let n = Double(value.value.replacingOccurrences(of:",",with:".")) {
@@ -178,6 +184,11 @@ struct TrackLog: View {
             }
             return value
         }
+        let at = context.entry?.date == when ? context.entry?.at : Int64(when.timeIntervalSince1970*1000)
+        if !agreed, !linking, context.entry == nil, let at, model.state.tracking.repeated(t,input,at:at,occurrence:context.occurrenceId) != nil {
+            again = t.starterKind == "medication" ? "You logged a dose a few minutes ago. Log another?" : "You logged the same a few minutes ago. Log it again?"
+            return
+        }
         if changed && !model.send("saveTracker",["tracker":t.payload]) { return }
         if let pick { pick(input); dismiss(); return }
         var args:[String:Any] = ["trackerId":t.id,"values":input.map(\.payload)]
@@ -185,7 +196,7 @@ struct TrackLog: View {
             args["taskId"] = taskId
             if model.send("linkTracker",args,toast:"Tracker linked") { dismiss() }
         } else {
-            args["at"] = context.entry?.date == when ? context.entry?.at : Int64(when.timeIntervalSince1970*1000)
+            args["at"] = at
             args["id"] = context.entry?.id
             args["occurrenceId"] = context.occurrenceId
             args["alertId"] = context.alertId

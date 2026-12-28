@@ -3,18 +3,14 @@ import SwiftUI
 struct TodayScreen: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(Planner.self) var model
-    /// 0 = never chosen, 1 = expanded, 2 = collapsed. Until the person chooses, a long pile starts collapsed.
-    @AppStorage("today.overdue.expanded") private var overdueChoice = 0
-    @AppStorage("today.missed.expanded") private var missedChoice = 0
     var body: some View {
         let report = model.report(model.now,model.now)
         let late = report.overdue
         let day = report.days.first
         let missed = model.focus.missed
-        let listed = sizeClass != .regular && !late.isEmpty
-        let scrolls = day.map { day in
+        let scrolls = model.folded("timeline") != true && day.map { day in
             DayContent.showsTimeline(day,today:true,behind:!late.isEmpty)
-                && Timeline.nowLine(DayContent.timed(day,today:true,now:model.now),on:day.date,now:model.now) != nil
+                && Timeline.nowLine(DayContent.timed(day,today:true,now:model.now),on:day.date,now:model.now,awake:model.prefs.awake) != nil
         } ?? false
         // The shared plan's definition (also used by Android): every deadline plus date-only occurrences.
         let due = report.due ?? day?.due ?? report.deadlines
@@ -40,31 +36,11 @@ struct TodayScreen: View {
                     Button { model.path.append(.settings) } label: { Image(systemName:"gearshape").font(.title3).frame(width:44,height:44) }.accessibilityLabel("Settings")
                 }
                 let behind = (late + missed).contains { !$0.locked }
-                if model.focus.current != nil || model.focus.next != nil || scrolls || behind {
-                    VStack(alignment:.leading,spacing:8) {
-                        FocusCard(focus:model.focus)
-                        Routines(day:day)
-                        if scrolls || behind {
-                            // Both on one line above the piles, so neither moves when a pile opens.
-                            let jump = Button { withAnimation { proxy.scrollTo(Timeline.nowAnchor,anchor:.center) } } label: {
-                                Label("Jump to now",systemImage:"arrow.down").font(.type(.labelLg)).foregroundStyle(Color.blueInk)
-                                    .frame(minHeight:44).contentShape(Rectangle())
-                            }
-                            ViewThatFits(in:.horizontal) {
-                                HStack { if scrolls { jump }; Spacer(minLength:12); if behind { catchUp } }
-                                VStack(alignment:.leading,spacing:4) { if scrolls { jump }; if behind { catchUp } }
-                            }
-                        }
-                    }
-                } else { Routines(day:day) }
-                if listed || !missed.isEmpty {
-                    VStack(alignment:.leading,spacing:8) {
-                        if listed { pile("Overdue",late,.signal,$overdueChoice) }
-                        if !missed.isEmpty { pile("Missed work",missed,.muted,$missedChoice) }
-                    }
+                ForEach(parts(late:late,day:day,jumps:scrolls || behind),id:\.first) { group in
+                    // What belongs together stands closer than the sections of the page.
+                    if group.count > 1 { VStack(alignment:.leading,spacing:8) { ForEach(group,id:\.self) { part($0,report,day,scrolls:scrolls,behind:behind,proxy) } } }
+                    else { ForEach(group,id:\.self) { part($0,report,day,scrolls:scrolls,behind:behind,proxy) } }
                 }
-                if let day { DayContent(day:day,today:true,overdue:late) }
-                UnscheduledTray(ids:model.focus.tray(report.unscheduled))
                 if day?.events.isEmpty != false && late.isEmpty && (day?.privateCount ?? 0) == 0 && report.unscheduled.isEmpty && missed.isEmpty && !model.state.tracking.progress.contains(where:{ $0.due }) {
                     VStack(spacing:16) {
                         Image(systemName:"sunrise").font(.system(size:32)).foregroundStyle(Color.blueInk).frame(width:64,height:64).background(Color.wash,in:Circle())
@@ -84,6 +60,50 @@ struct TodayScreen: View {
         }.background(Color.paper)
         }
     }
+    /// The sections of Today in the person's order, without the empty ones. Neighbours that belong together form one group.
+    private func parts(late:[PlanEvent],day:PlanDay?,jumps:Bool) -> [[String]] {
+        var order = model.prefs.sections.map(\.id).filter { id in
+            switch id {
+            case "next": model.focus.current != nil || model.focus.next != nil
+            case "routine": model.showsRoutines
+            case "overdue": !late.isEmpty
+            case "missed": !model.focus.missed.isEmpty
+            default: true
+            }
+        }
+        // Both on one line above the piles, so neither moves when a pile opens.
+        if jumps { order.insert("jump",at:order.firstIndex { $0 != "next" && $0 != "routine" } ?? order.count) }
+        let together = [["next","routine","jump"],["overdue","missed"]]
+        return order.reduce(into:[[String]]()) { groups,id in
+            if let last = groups.last?.last, together.contains(where:{ $0.contains(last) && $0.contains(id) }) { groups[groups.count-1].append(id) }
+            else { groups.append([id]) }
+        }
+    }
+    @ViewBuilder private func part(_ id:String,_ report:PlanReport,_ day:PlanDay?,scrolls:Bool,behind:Bool,_ proxy:ScrollViewProxy) -> some View {
+        switch id {
+        case "next":
+            if model.folded(id) != nil { FoldHeading(section:id,title:"Now and next") }
+            if model.folded(id) != true { FocusCard(focus:model.focus) }
+        case "routine":
+            if model.folded(id) != nil { FoldHeading(section:id,title:"Routines") }
+            if model.folded(id) != true { Routines(day:day) }
+        case "jump":
+            let jump = Button { withAnimation { proxy.scrollTo(Timeline.nowAnchor,anchor:.center) } } label: {
+                Label("Jump to now",systemImage:"arrow.down").font(.type(.labelLg)).foregroundStyle(Color.blueInk)
+                    .frame(minHeight:44).contentShape(Rectangle())
+            }
+            ViewThatFits(in:.horizontal) {
+                HStack { if scrolls { jump }; Spacer(minLength:12); if behind { catchUp } }
+                VStack(alignment:.leading,spacing:4) { if scrolls { jump }; if behind { catchUp } }
+            }
+        case "overdue":
+            if sizeClass != .regular { pile(id,"Overdue",report.overdue,.signal) }
+            else if let day { DayContent(day:day,today:true,overdue:report.overdue,only:id) }
+        case "missed": pile(id,"Missed work",model.focus.missed,.muted)
+        case "unscheduled": UnscheduledTray(ids:model.focus.tray(report.unscheduled),today:true)
+        default: if let day { DayContent(day:day,today:true,overdue:report.overdue,only:id) }
+        }
+    }
     private var catchUp: some View {
         Button { model.modal = .catchUp } label: {
             Label("Catch up",systemImage:"arrow.uturn.forward").font(.type(.labelLg)).foregroundStyle(Color.blueInk)
@@ -91,9 +111,10 @@ struct TodayScreen: View {
         }
     }
     /// Work that fell behind: a heading that opens and closes its rows.
-    @ViewBuilder private func pile(_ title:String, _ events:[PlanEvent], _ tint:Color, _ choice:Binding<Int>) -> some View {
-        let expanded = choice.wrappedValue == 0 ? events.count <= Self.overdueAutoCollapse : choice.wrappedValue == 1
-        Button { choice.wrappedValue = expanded ? 2 : 1 } label: {
+    @ViewBuilder private func pile(_ id:String, _ title:String, _ events:[PlanEvent], _ tint:Color) -> some View {
+        // Until the person chooses, a long pile starts collapsed.
+        let expanded = model.folded(id).map(!) ?? (events.count <= Self.overdueAutoCollapse)
+        Button { model.fold(id,expanded) } label: {
             HStack {
                 Text("\(title) · \(Text("\(events.count)").foregroundStyle(tint))")
                 Spacer()
@@ -280,7 +301,7 @@ extension TodayScreen {
 struct InboxScreen: View {
     @Environment(Planner.self) var model
     var body: some View {
-        let items = model.state.roots(nil).openFirst
+        let items = model.state.roots(nil).openFirst, gap:CGFloat = model.compact ? 2 : 4
         VStack(spacing:0) {
             if model.selecting { SelectionHeader(items:items).padding(.horizontal,20) }
             else {
@@ -301,8 +322,10 @@ struct InboxScreen: View {
             } else {
                 // Each row is its own card (like Today's overdue rows): a swipe slides the whole rounded card,
                 // so no square corner of a shared grouped section is exposed while the actions are open.
-                Text("Swipe right to file · Left to schedule").font(.bodyText(13)).foregroundStyle(Color.muted)
-                    .frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,20).padding(.bottom,4)
+                if let hint = model.prefs.swipeHint {
+                    Text(hint).font(.bodyText(13)).foregroundStyle(Color.muted)
+                        .frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,20).padding(.bottom,4)
+                }
                 List {
                     ForEach(items) { item in
                         let chosen = model.selecting && model.selected.contains(item.id)
@@ -310,17 +333,14 @@ struct InboxScreen: View {
                             .padding(.leading,6).padding(.trailing,4)
                             .swipeActions(edge:.leading,allowsFullSwipe:true) {
                                 // First action = full-swipe action: "Swipe right to file" files it.
-                                Button { model.modal = .move([item.id]) } label: { Label("File",systemImage:"folder") }.tint(.action)
-                                Button { model.toggle([item.id],complete:!item.done) } label: { Label(item.done ? "Reopen":"Complete",systemImage:"checkmark") }.tint(.moss)
+                                SwipeButtons(what:model.prefs.right,item:item,completes:true)
                             }
-                            .swipeActions(edge:.trailing) {
-                                Button { model.modal = .schedule([item.id]) } label: { Label("Schedule",systemImage:"calendar") }.tint(.moss)
-                            }
-                            .listRowInsets(EdgeInsets(top:4,leading:20,bottom:4,trailing:20))
+                            .swipeActions(edge:.trailing) { SwipeButtons(what:model.prefs.left,item:item) }
+                            .listRowInsets(EdgeInsets(top:gap,leading:20,bottom:gap,trailing:20))
                             .listRowSeparator(.hidden)
                             .listRowBackground(RoundedRectangle(cornerRadius:12).fill(chosen ? Color.wash : Color.sheet)
                                 .overlay(RoundedRectangle(cornerRadius:12).stroke(Color.line,lineWidth:0.7))
-                                .padding(.horizontal,20).padding(.vertical,4))
+                                .padding(.horizontal,20).padding(.vertical,gap))
                     }
                 }.listStyle(.plain).scrollContentBackground(.hidden)
             }
@@ -359,7 +379,7 @@ struct TaskLine: View {
                 Image(systemName:(model.selecting ? selected:item.done) ? "checkmark.circle.fill" : item.completed > 0 && !model.selecting ? "minus.circle" : "circle")
                     .iconFont(22,weight:.light)
                     .foregroundStyle(model.selecting && selected ? Color.blueInk : !model.selecting && item.done ? Color.moss : late ? Color.signal : Color.muted)
-                    .frame(width:44,height:48)
+                    .frame(width:44,height:model.compact ? 44 : 48)
             }.accessibilityLabel(model.selecting ? "Select \(item.title)" : item.done ? "Reopen \(item.title)" : "Complete \(item.title)")
                 .disabled(model.isArchived)
             Button {
@@ -377,13 +397,14 @@ struct TaskLine: View {
                         HStack(spacing:8) { metadata }
                         VStack(alignment:.leading,spacing:3) { metadata }
                     }.font(.bodyText(13)).foregroundStyle(Color.muted)
-                }.padding(.vertical,11).frame(maxWidth:.infinity,minHeight:56,alignment:.leading).contentShape(Rectangle())
+                }.padding(.vertical,model.compact ? 4 : 11).frame(maxWidth:.infinity,minHeight:model.compact ? 44 : 56,alignment:.leading).contentShape(Rectangle())
                 .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
             }
         }.opacity(item.blockedBy.isEmpty ? 1 : 0.72).buttonStyle(.borderless).padding(.trailing,8)
             .background(wash && model.selecting && selected ? Color.wash : Color.clear)
             .contextMenu {
                 if !model.isArchived && !model.selecting {
+                    Button(item.done ? "Reopen" : "Complete",systemImage:"checkmark") { model.swipe(.complete,item) }
                     Button("Add step", systemImage:"plus") { model.modal = .capture(item.listId,item.id,false) }
                     Button("File or nest",systemImage:"folder") { model.modal = .move([item.id]) }
                     if model.state.repeatingParent(item.id) == nil {

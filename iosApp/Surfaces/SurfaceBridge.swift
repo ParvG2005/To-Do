@@ -151,7 +151,7 @@ enum SurfaceBridge {
     }
 
     // Use a separate, permanently locked store even when the app's own store is unlocked.
-    private static func store() throws -> DaylightStore {
+    static func store() throws -> DaylightStore {
         if let cached { return cached }
         let shared = group.flatMap { FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: $0) }
         guard let path = databasePath ?? shared?.appending(path: "Daylight.sqlite").path else { throw SurfaceError.unavailable }
@@ -164,6 +164,10 @@ enum SurfaceBridge {
     private static func snapshot() throws -> SurfaceSnapshot {
         let raw = try store().snapshot()
         return try JSONDecoder().decode(SurfaceSnapshot.self, from: Data(raw.utf8))
+    }
+    static func look() throws -> (appearance: String, timeFormat: String) {
+        let settings = try snapshot().settings
+        return (settings.appearance, settings.timeFormat)
     }
     static func lists() throws -> [PublicItem] { try snapshot().publicLists }
     static func tasks() throws -> [PublicItem] {

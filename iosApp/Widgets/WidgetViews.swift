@@ -1,7 +1,7 @@
 import SwiftUI
 import WidgetKit
 
-private struct WidgetPalette {
+struct WidgetPalette {
     let dark: Bool
     init(_ appearance: String, _ scheme: ColorScheme) {
         dark = appearance == "dark" || (appearance != "light" && scheme == .dark)
@@ -31,7 +31,7 @@ private struct WidgetPalette {
     }
 }
 
-private extension Font {
+extension Font {
     static func widgetText(_ size: CGFloat = 14, bold: Bool = false) -> Font {
         .custom(bold ? "AtkinsonHyperlegibleNext-Regular_SemiBold" : "AtkinsonHyperlegibleNext-Regular",
                 size: size, relativeTo: size < 14 ? .caption : .body)

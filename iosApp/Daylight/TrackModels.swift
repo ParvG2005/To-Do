@@ -305,7 +305,10 @@ extension Planner {
     }
     func trackLog(_ t:Tracker, quick:Bool = false) {
         if t.locked { Task { if await unlock(), let item = state.tracking.item(t.id) { trackLog(item) } } }
-        else if quick && t.quickIncrement { send("logEntry",["trackerId":t.id,"quick":true],toast:t.quickMessage) }
+        else if quick, let field = t.oneTap {
+            let count = field.type == "count"
+            logQuick(t,.init(trackerId:t.id,value:count ? "1" : "true"),said:count ? amountText(field.quickShown(1),field.quickUnit) : nil)
+        }
         else { modal = .trackLog(LogContext(tracker:t)) }
     }
 }

@@ -5,7 +5,8 @@ struct TrackScreen: View {
     @Environment(Planner.self) var model
     @Environment(\.dynamicTypeSize) var size
     var body: some View {
-        let book = model.state.tracking
+        let book = model.state.tracking, active = model.favouritesFirst(book.active)
+        let quick = Dictionary((model.quickLogs ?? []).map { ($0.trackerId,$0) }) { a,_ in a }
         ScrollView {
             VStack(alignment:.leading,spacing:20) {
                 TitleBar(words:"Track") { Text("Track").font(.head()) } actions: {
@@ -27,11 +28,14 @@ struct TrackScreen: View {
                 } else {
                     Text("Today").sectionLabel()
                     LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:12),count:size.isAccessibilitySize ? 1 : 2),spacing:12) {
-                        ForEach(book.active) { t in
-                            if let p = book.stats(t.id) { TrackerTile(t:t,p:p) }
+                        // Known in a moment, and then in the right order at once.
+                        if model.quickLogs != nil {
+                            ForEach(active) { t in
+                                if let p = book.stats(t.id) { TrackerTile(t:t,p:p,quick:quick[t.id]) }
+                            }
                         }
                     }
-                    let goals = book.active.filter { !$0.locked && $0.goal != nil }
+                    let goals = active.filter { !$0.locked && $0.goal != nil }
                     if !goals.isEmpty {
                         Text("This week").sectionLabel()
                         VStack(spacing:0) {
@@ -61,7 +65,7 @@ struct TrackScreen: View {
                         .overlay(RoundedRectangle(cornerRadius:12).stroke(Color.line,style:StrokeStyle(lineWidth:1,dash:[4,4])))
                 }
             }.padding(20)
-        }.background(Color.paper)
+        }.background(Color.paper).task(id:model.changes) { await model.readQuickLogs() }
     }
     private func weekSummary(_ marks:[TrackDayMark],days:[String]) -> String {
         let met = marks.filter { $0 == .met }.count
@@ -89,6 +93,7 @@ private struct WeekDots: View {
 
 /// How far along, as a shape only: the amount is written beside it.
 private struct TrackRing: View {
+    @Environment(\.accessibilityReduceMotion) private var still
     let t:Tracker, p:TrackProgress
     var size:CGFloat = 38
     var body: some View {
@@ -97,7 +102,7 @@ private struct TrackRing: View {
             ZStack {
                 Circle().stroke(Color.line,lineWidth:line)
                 Circle().trim(from:0,to:min(1,max(0,p.total/max(0.001,goal.target)))).stroke(t.tint,style:StrokeStyle(lineWidth:line,lineCap:.round))
-                    .rotationEffect(.degrees(-90)).animation(.easeInOut(duration:0.25),value:p.total)
+                    .rotationEffect(.degrees(-90)).animation(still ? nil : .easeInOut(duration:0.25),value:p.total)
                 if p.met { Image(systemName:"checkmark").font(.system(size:size*0.42,weight:.semibold)).foregroundStyle(t.tint).accessibilityLabel("Goal met") }
             }.frame(width:size,height:size)
         } else { Image(systemName:t.icon).foregroundStyle(t.tint) }
@@ -106,37 +111,40 @@ private struct TrackRing: View {
 
 private struct TrackerTile: View {
     @Environment(Planner.self) var model
-    let t:Tracker, p:TrackProgress
+    let t:Tracker, p:TrackProgress, quick:QuickTracker?
     var body: some View {
         VStack(alignment:.leading,spacing:8) {
-            HStack {
-                Image(systemName:t.icon).font(.title3).foregroundStyle(t.locked ? Color.muted : t.tint)
-                Spacer()
-                if !t.locked {
-                    Button { model.trackLog(t,quick:true) } label: {
-                        Text(t.quickIncrement ? "+1" : "+ Log").chip(active:true).frame(minHeight:44)
-                    }.accessibilityLabel("Log " + t.name)
-                }
-            }
-            Spacer(minLength:4)
             Button {
                 if t.locked { Task { if await model.unlock() { model.path.append(.tracker(t.id)) } } }
                 else { model.path.append(.tracker(t.id)) }
             } label: {
-                HStack(spacing:10) {
-                    if t.goal != nil { TrackRing(t:t,p:p) }
-                    VStack(alignment:.leading,spacing:4) {
-                        Text(model.state.tracking.displayName(t)).font(.bodyText(17,bold:true)).lineLimit(1).minimumScaleFactor(0.75)
-                        if !t.locked {
-                            if t.goal != nil { LengthText(t.progressText(p.total)).font(.bodyText(13)).foregroundStyle(Color.muted).lineLimit(1).minimumScaleFactor(0.7) }
-                            else { Text("\(p.todayCount) today").font(.bodyText(14)).foregroundStyle(Color.muted).lineLimit(1).minimumScaleFactor(0.7) }
+                VStack(alignment:.leading,spacing:12) {
+                    HStack(spacing:8) {
+                        Image(systemName:t.icon).font(.title3).foregroundStyle(t.locked ? Color.muted : t.tint)
+                        if quick?.favorite == true { Image(systemName:"star.fill").iconFont(12).foregroundStyle(Color.muted) }
+                        Spacer()
+                        if !t.locked { Image(systemName:"chevron.right").iconFont(12,weight:.semibold).foregroundStyle(Color.muted) }
+                    }
+                    HStack(spacing:10) {
+                        if t.goal != nil { TrackRing(t:t,p:p) }
+                        VStack(alignment:.leading,spacing:4) {
+                            Text(model.state.tracking.displayName(t)).font(.bodyText(17,bold:true)).lineLimit(1).minimumScaleFactor(0.75)
+                            if !t.locked { Text(progress).font(.bodyText(13)).foregroundStyle(Color.muted).lineLimit(1).minimumScaleFactor(0.7) }
                         }
                     }
                 }.frame(maxWidth:.infinity,minHeight:50,alignment:.leading).contentShape(Rectangle())
-            }.buttonStyle(.plain)
+            }.buttonStyle(.plain).accessibilityElement(children:.ignore).accessibilityAddTraits(.isButton).accessibilityLabel(spoken).accessibilityValue(standing)
+            Spacer(minLength:0)
+            if let quick, !t.locked { LogButtons(t:t,quick:quick,tile:true) }
         }.padding(14).frame(maxWidth:.infinity,minHeight:148,alignment:.leading).surface()
             .contextMenu { if !t.locked { Button("Log entry") { model.trackLog(t) }; Button("Edit tracker") { model.modal = .trackEdit(t) } } }
     }
+    private var spoken:String { t.locked ? model.state.tracking.displayName(t) + ", locked" : "View \(t.name) details" }
+    private var standing:String {
+        if t.locked { return "" }
+        return (quick?.favorite == true ? "Favourite, " : "") + progress.inWords + (p.met ? ", Goal met" : "")
+    }
+    private var progress:String { t.goal == nil ? "\(p.todayCount) today" : t.progressText(p.total) }
 }
 
 /// One check-in in Today's strip: tap logs, hold opens the entry.
@@ -183,10 +191,17 @@ struct DoseRows: View {
         if let taken = dose.taken { Text(taken ? "Taken" : "Skipped").chip(active:taken) }
         else {
             HStack(spacing:8) {
-                Button { record(dose,true) } label: { Text("Taken").fixedSize().foregroundStyle(.white).padding(.horizontal,16).frame(minHeight:44).background(Color.action,in:Capsule()) }
-                Button { record(dose,false) } label: { Text("Skipped").fixedSize().foregroundStyle(Color.ink).padding(.horizontal,16).frame(minHeight:44).background(Color.tray,in:Capsule()) }
+                Button { ask(dose,true) } label: { Text("Taken").fixedSize().foregroundStyle(.white).padding(.horizontal,16).frame(minHeight:44).background(Color.action,in:Capsule()) }
+                Button { ask(dose,false) } label: { Text("Skipped").fixedSize().foregroundStyle(Color.ink).padding(.horizontal,16).frame(minHeight:44).background(Color.tray,in:Capsule()) }
             }.buttonStyle(.plain)
         }
+    }
+    /// A dose is only saved after a second look, and a second one right after the first says so.
+    private func ask(_ dose:TrackProgress.Dose,_ taken:Bool) {
+        let what = "Log the \(dose.time.reminderTime(model.state.settings.timeFormat)) dose as \(taken ? "taken" : "skipped")"
+        let id = t.fields.first { $0.role == "medicationTaken" }?.id ?? ""
+        let again = taken && model.state.tracking.repeated(t,[TrackValue(fieldId:id,value:"true")],at:Int64(model.now.timeIntervalSince1970*1000),occurrence:dose.id) != nil
+        model.logQuestion = LogQuestion(title:t.name,message:again ? "You logged a dose a few minutes ago. " + what + " too?" : what + "?",button:"Log dose") { record(dose,taken) }
     }
     func record(_ dose:TrackProgress.Dose,_ taken:Bool) {
         let values = t.fields.compactMap { f -> TrackValue? in

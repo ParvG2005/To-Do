@@ -321,11 +321,14 @@ struct MonthGrid: View {
 struct UnscheduledTray: View {
     @Environment(Planner.self) var model
     let ids:[String]
+    /// On Today it folds.
+    var today = false
     var body: some View {
         if !ids.isEmpty {
             VStack(alignment:.leading,spacing:4) {
-                Text("Unscheduled · \(ids.count)").sectionLabel().padding(.horizontal,12)
-                ForEach(ids,id:\.self) { id in
+                let title = "Unscheduled · \(ids.count)"
+                Group { if today { FoldHeading(section:"unscheduled",title:title) } else { Text(title).sectionLabel() } }.padding(.horizontal,12)
+                ForEach(today && model.folded("unscheduled") == true ? [] : ids,id:\.self) { id in
                     if let item = model.state.item(id) {
                         HStack {
                             TaskLine(item:item,wash:false)

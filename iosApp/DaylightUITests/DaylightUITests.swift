@@ -194,7 +194,7 @@ final class DaylightUITests: XCTestCase {
         tap(app.buttons["Inbox"])
         XCTAssertTrue(app.buttons["Complete Buy milk today"].waitForExistence(timeout: 6), app.debugDescription)
         tap(app.buttons["Today"])
-        XCTAssertFalse(app.staticTexts["All day · 1"].exists, "Nothing is due today")
+        XCTAssertFalse(app.descendants(matching:.any)["All day · 1"].exists, "Nothing is due today")
     }
 
     @MainActor
@@ -280,10 +280,10 @@ final class DaylightUITests: XCTestCase {
         tap(app.buttons["New tracker"])
         tap(app.buttons["Continue"])
         tap(app.buttons["Done"])
-        let log = app.buttons["Log Water"]
+        let log = app.buttons["Log 250 ml to Water"]
         tap(log)
         tap(app.buttons["Today"])
-        XCTAssertTrue(app.staticTexts["Check-ins · 1"].firstMatch.waitForExistence(timeout:5))
+        XCTAssertTrue(app.buttons["Check-ins · 1"].firstMatch.waitForExistence(timeout:5))
         XCTAssertTrue(app.buttons.matching(NSPredicate(format:"label CONTAINS %@","1 of 8 glasses")).firstMatch.exists, app.debugDescription)
         tap(app.buttons["Track"])
         XCTAssertTrue(log.waitForExistence(timeout:5))

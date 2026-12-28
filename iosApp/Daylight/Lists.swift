@@ -250,13 +250,13 @@ struct Branch: View {
                 guard !model.isArchived, let id = values.first, id != item.id, let source = model.state.item(id) else { return false }
                 var fields: [String:Any] = ["ids":[id]]
                 fields["listId"] = item.listId
-                if location.x > Self.indent(depth) + (outline ? Self.chevron : 0) + 50 && location.y > 13 && location.y < 45 {
+                if location.x > Self.indent(depth) + (outline ? Self.chevron : 0) + 50 && location.y > (model.compact ? 10 : 13) && location.y < (model.compact ? 34 : 45) {
                     fields["parentId"] = item.id
                     model.closed.remove(item.id)
                 } else {
                     fields["parentId"] = item.parentId
                     let siblings = model.state.tasks.filter { $0.listId == item.listId && $0.parentId == item.parentId && $0.deletedAt == nil && $0.id != source.id }
-                    fields["index"] = (siblings.firstIndex { $0.id == item.id } ?? 0) + (location.y > 28 ? 1:0)
+                    fields["index"] = (siblings.firstIndex { $0.id == item.id } ?? 0) + (location.y > (model.compact ? 22 : 28) ? 1:0)
                 }
                 return model.send("moveTasks",fields,toast:"Task moved")
             } isTargeted: { target = $0 }

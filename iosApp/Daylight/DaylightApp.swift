@@ -18,12 +18,17 @@ import SwiftUI
         if testing && ProcessInfo.processInfo.arguments.contains("-ui-sample") && !files.fileExists(atPath:folder.appending(path:name).path) {
             SampleLibrary.build(folder.appending(path:name).path)
         }
+        if testing && ProcessInfo.processInfo.arguments.contains("-ui-trackers") && !files.fileExists(atPath:folder.appending(path:name).path) {
+            TrackerSample.build(folder.appending(path:name).path)
+        }
         // What an earlier run of a test saved can have happened days ago.
         if testing { LibraryAge.move(folder.appending(path:name).path,days:UserDefaults.standard.integer(forKey:"ui-age")) }
         #endif
         let planner = Planner(path:folder.appending(path:name).path)
         // The question for a name is only in the way of tests that are not about it.
         planner.asksName = !testing || ProcessInfo.processInfo.arguments.contains("-ui-welcome")
+        planner.adoptOldRoutines()
+        planner.openChosenTab()
         _model = State(initialValue:planner)
         planner.reminders.connect(planner)
         planner.publishesSystemData = name == "Daylight.sqlite" && ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
@@ -81,6 +86,7 @@ struct RootScreen: View {
                     case .healthAccess: HealthAccessScreen()
                     case .memory: MemoryScreen()
                     case .capacity: CapacityScreen()
+                    case .arrange: ArrangementScreen()
                     case .trash: TrashScreen()
                     case .archive: ArchiveScreen()
                     case .tracker(let id): TrackDetail(id:id)
@@ -108,6 +114,7 @@ struct RootScreen: View {
         // A sheet's keyboard would lift the page behind it, and the bar with it.
         .ignoresSafeArea(.keyboard,edges:model.path.last?.takesTyping == true ? [] : .bottom)
         .modifier(AssistantSurface(barHeight: barHeight, dock: captureDock))
+        .environment(\.bottomBar,barHeight)
         .frame(maxWidth:760).frame(maxWidth:.infinity)
         .background(Color.paper.ignoresSafeArea())
         .font(.bodyText()).foregroundStyle(Color.ink).tint(.blueInk)
@@ -132,6 +139,8 @@ struct RootScreen: View {
                 case .evening: EveningSheet()
                 case .trackEdit(let t): TrackEdit(original:t)
                 case .trackLog(let config): TrackLog(context:config)
+                case let .trackDay(id,date): TrackDaySheet(id:id,date:date)
+                case .trackAmounts(let id): AmountsSheet(id:id)
                 case .pickTemplate(let lists): TemplateSourcePicker(lists:lists)
                 case .editTemplate(let id): TemplateEditor(id:id)
                 case .editProfile: ProfileEditor()
@@ -167,6 +176,7 @@ struct RootScreen: View {
             if phase == .background { model.left() }
         }
         .modifier(SystemActions())
+        .asksBeforeLogging(model)
         .welcomes()
         .privacyShield(phase)
         .onReceive(NotificationCenter.default.publisher(for:.daylightShake)) { _ in
@@ -420,7 +430,7 @@ struct BottomBar: View {
     }
     var showTabs: Bool {
         switch model.path.last {
-        case .notifications, .healthAccess, .backup, .settings, .pro, .trash, .archive, .item, .capacity, .memory, .template,
+        case .notifications, .healthAccess, .backup, .settings, .pro, .trash, .archive, .item, .capacity, .memory, .arrange, .template,
              .profile, .goals, .goal, .progress, .progressTasks: false
         default: true
         }

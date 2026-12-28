@@ -5,6 +5,7 @@ extension Page {
     var title: String? {
         switch self {
         case .settings: "Settings"
+        case .arrange: "Preferences"
         case .profile: "Profile"
         case .goals: "Goals"
         case .goal: "Goal"
