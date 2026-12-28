@@ -486,7 +486,9 @@ final class DaylightUITests: XCTestCase {
     /// Opens New task and answers its title field.
     @MainActor
     private func newTask(_ app: XCUIApplication) -> XCUIElement {
-        tap(app.buttons["FirstCapture"])
+        let first = app.buttons["FirstCapture"], pill = app.buttons["Capture"].firstMatch
+        // On a small screen with large text the first card is partly under the capture pill.
+        tap(first.exists && first.frame.maxY < pill.frame.minY ? first : pill)
         let title = app.descendants(matching: .any)["TaskTitle"].firstMatch
         XCTAssertTrue(title.waitForExistence(timeout: 6))
         return title
@@ -594,6 +596,39 @@ final class DaylightUITests: XCTestCase {
         tap(app.buttons["Inbox"])
         XCTAssertTrue(app.buttons["Complete Buy soap"].waitForExistence(timeout: 6))
         XCTAssertFalse(app.buttons["Complete Wash clothes"].exists)
+    }
+
+    /// Turning the phone, and opening or closing iPhone Duo, keeps the text and leaves the title and Add above the keyboard.
+    @MainActor
+    func testNewTaskFitsAfterTurningAndUnfolding() {
+        let device = XCUIDevice.shared, app = start(), title = newTask(app)
+        defer { device.orientation = .portrait; device.hinge?.angle = 0 }
+        title.typeText("Lab report tomorrow 5pm")
+        func check(_ place: String) {
+            RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+            settle(app.buttons["Add"], in: app)
+            XCTAssertEqual(title.value as? String, "Lab report tomorrow 5pm", place)
+            let keys = app.keyboards.firstMatch
+            XCTAssertTrue(keys.exists, "\(place): the keyboard stays up")
+            for item in [title, app.buttons["Add"], app.buttons["Cancel"]] {
+                XCTAssertTrue(item.isHittable, "\(place): \(item) can be tapped")
+                XCTAssertLessThanOrEqual(item.frame.maxY, keys.frame.minY + 1, "\(place): \(item) is above the keyboard")
+            }
+        }
+        func turn(_ place: String) {
+            check(place)
+            device.orientation = .landscapeLeft
+            check(place + ", landscape")
+            device.orientation = .portrait
+            check(place + ", turned back")
+        }
+        turn("closed")
+        if let hinge = device.hinge {
+            hinge.angle = .pi
+            turn("open")
+            hinge.angle = 0
+            check("closed again")
+        }
     }
 
     @MainActor
