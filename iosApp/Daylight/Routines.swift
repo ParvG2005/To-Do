@@ -126,7 +126,7 @@ private struct RoutineSheet<Content: View>: View {
                 VStack(alignment: .leading, spacing: 18) {
                     content()
                     if large { action }
-                }.padding(20)
+                }.frame(maxWidth: .infinity, alignment: .leading).padding(20)
             }.background(Color.paper)
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     if !large { action.padding(.horizontal, 20).padding(.vertical, 12).background(Color.paper).overlay(alignment: .top) { Divider() } }

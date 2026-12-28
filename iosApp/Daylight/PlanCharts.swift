@@ -75,23 +75,15 @@ struct LoadChart: View {
             }
         }.padding(.horizontal,14).padding(.vertical,7)
         .background(target == day.date || today && target == nil ? Color.wash : Color.clear)
-        .dropDestination(for:String.self) { values,_ in
-            defer { model.carried = nil }
-            guard let key = values.first else { return false }
-            if key.hasPrefix("unscheduled:") {
-                let id = String(key.dropFirst("unscheduled:".count))
-                guard model.state.item(id) != nil else { return false }
-                model.modal = .block(id,WorkBlock(date:day.date,time:"09:00"),nil)
-                return true
-            }
-            guard let from = report.days.first(where:{ $0.events.contains { $0.id == key } }), let event = from.events.first(where:{ $0.id == key }),
-                  event.block != nil, !event.locked else { return false }
-            move(event,from:from.date,to:day.date)
-            return true
-        } isTargeted: { over in
-            target = over ? day.date : target == day.date ? nil : target
-            guard let carried = model.carried else { return }
-            if over { model.carried?.to = day.date } else if carried.to == day.date { model.carried?.to = nil }
+        .onDrop(of:[.text],delegate:DayDrop(day:day.date,target:$target,model:model) { drop($0,on:day.date) })
+    }
+    private func drop(_ key:String, on day:String) {
+        if key.hasPrefix("unscheduled:") {
+            let id = String(key.dropFirst("unscheduled:".count))
+            if model.state.item(id) != nil { model.modal = .block(id,WorkBlock(date:day,time:"09:00"),nil) }
+        } else if let from = report.days.first(where:{ $0.events.contains { $0.id == key } }), let event = from.events.first(where:{ $0.id == key }),
+                  event.block != nil, !event.locked {
+            move(event,from:from.date,to:day)
         }
     }
     private func summary(_ day:PlanDay, _ date:Date, _ today:Bool) -> some View {
@@ -118,7 +110,8 @@ struct LoadChart: View {
                 }.frame(height:9)
             }.frame(height:10).accessibilityElement().accessibilityLabel(Self.spoken(day))
             VStack(alignment:large ? .leading : .trailing,spacing:2) {
-                LengthText(day.load).monospacedDigit().foregroundStyle(day.overBy > 0 ? Color.signal : day.isClosed ? Color.muted : Color.ink)
+                // Beside the meter "Closed" stands over the time; there is no room for both on one line.
+                LengthText(large ? day.load : day.load.replacingOccurrences(of:" · ",with:"\n")).accessibilityLabel(day.load.inWords).monospacedDigit().foregroundStyle(day.overBy > 0 ? Color.signal : day.isClosed ? Color.muted : Color.ink)
                     .accessibilityHidden(!day.isClosed)
                 if !day.hasCapacity { Text("Capacity not set").font(.bodyText(12)).foregroundStyle(Color.muted).accessibilityHidden(true) }
                 if day.recurringMinutes > 0 {
@@ -189,8 +182,31 @@ struct LoadChart: View {
         pending = model.drop(event,at:model.start(event,days:days))
     }
 }
+/// A day of the week under a dragged block or unscheduled task. A drop moves it, so it carries no copy badge.
+private struct DayDrop: DropDelegate {
+    let day:String
+    @Binding var target:String?
+    let model:Planner
+    let drop:@MainActor (String)->Void
+    func dropEntered(info:DropInfo) { target = day; model.over = day }
+    func dropUpdated(info:DropInfo) -> DropProposal? { DropProposal(operation:.move) }
+    func dropExited(info:DropInfo) {
+        if target == day { target = nil }
+        if model.over == day { model.over = nil }
+    }
+    func performDrop(info:DropInfo) -> Bool {
+        dropExited(info:info)
+        model.carried = nil
+        guard let provider = info.itemProviders(for:[.text]).first else { return false }
+        let drop = drop
+        _ = provider.loadObject(ofClass:String.self) { key,_ in
+            if let key { Task { @MainActor in drop(key) } }
+        }
+        return true
+    }
+}
 /// Work on its way to another day of the week.
-struct Carried { let event: PlanEvent, from: String; var to: String? }
+struct Carried { let event: PlanEvent, from: String }
 
 struct MonthGrid: View {
     @Environment(Planner.self) var model

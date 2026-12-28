@@ -119,6 +119,22 @@ final class CalendarUITests: XCTestCase {
         XCTAssertTrue(pill.waitForExistence(timeout: 6))
     }
     @MainActor
+    func testDraggingToAnotherDayOfTheWeekMovesABlock() {
+        let app = planned("Essay")
+        tap(app.segmentedControls.buttons["Week"].firstMatch)
+        let pill = starting(app.buttons, "1 PM, Essay")
+        XCTAssertTrue(pill.waitForExistence(timeout: 6), app.debugDescription)
+        // The last day of the week can sit under the capture bar.
+        if !pill.isHittable || pill.frame.maxY > app.buttons["Capture"].firstMatch.frame.minY - 120 { app.swipeUp(velocity: .slow) }
+        let last = (Calendar.current.component(.weekday, from: Date().addingTimeInterval(86400)) + 5) % 7 >= 5
+        let from = pill.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5)), before = pill.frame.midY
+        from.press(forDuration: 0.55, thenDragTo: from.withOffset(CGVector(dx: 0, dy: last ? -150 : 80)), withVelocity: .slow, thenHoldForDuration: 0.6)
+        XCTAssertTrue(starting(app.staticTexts, "Moved to ").waitForExistence(timeout: 6), app.debugDescription)
+        XCTAssertNotEqual(pill.frame.midY, before, accuracy: 20)
+        tap(app.buttons["Undo"])
+        XCTAssertTrue(app.staticTexts["Undone"].waitForExistence(timeout: 6))
+    }
+    @MainActor
     func testCapacityCanBeLeftEmptyAndHoursTurnedOn() {
         let app = start()
         tap(app.buttons["Settings"])

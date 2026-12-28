@@ -261,6 +261,8 @@ struct PlanFocus: Equatable {
     let drag = BlockDrag()
     /// The block that is dragged to another day of the week.
     var carried: Carried?
+    /// The day it is held over. Apart from `carried`, which the system may ask for more than once in a drag.
+    var over: String?
     /// The empty hour that was tapped, for the next New task sheet.
     @ObservationIgnored var slot: (day: String, time: String)?
     var lock = PrivateLock()
@@ -343,6 +345,7 @@ struct PlanFocus: Equatable {
             slot = nil
             drag.cancel()
             carried = nil
+            over = nil
             blockedAction = nil
             finishing = nil
             toConfirm = []

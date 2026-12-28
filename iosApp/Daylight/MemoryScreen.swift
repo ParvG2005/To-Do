@@ -239,8 +239,8 @@ struct CapacityScreen: View {
                     LengthText(Self.label(minutes)).font(.type(.titleMd)).monospacedDigit()
                 }
                 HStack(spacing:24) {
-                    Button("Not set") { set(i,nil) }.frame(minHeight:44).disabled(minutes == nil)
-                    Button("Day off") { set(i,0) }.frame(minHeight:44).disabled(minutes == 0)
+                    Button("Not set") { set(i,nil) }.foregroundStyle(minutes == nil ? Color.muted : .blueInk).frame(minHeight:44).disabled(minutes == nil)
+                    Button("Day off") { set(i,0) }.foregroundStyle(minutes == 0 ? Color.muted : .blueInk).frame(minHeight:44).disabled(minutes == 0)
                 }.font(.type(.labelLg))
             }.padding(.horizontal,14).padding(.bottom,6)
         }

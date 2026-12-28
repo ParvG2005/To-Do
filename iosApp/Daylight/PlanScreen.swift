@@ -58,8 +58,7 @@ struct PlanScreen: View {
                     }
                 }
             }.padding(.horizontal,20).padding(.vertical,12)
-        }.overlay(alignment:.bottom) { DragPreview() }
-        .animation(.easeInOut(duration:0.18),value:period)
+        }.animation(.easeInOut(duration:0.18),value:period)
         .sheet(isPresented:$edit) { RangeEditor(period:range ?? .next(7)) { range = $0 } }
         .sheet(isPresented:$choosingDate) {
             VStack {

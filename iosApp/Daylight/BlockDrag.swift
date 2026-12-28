@@ -57,7 +57,7 @@ struct DragPreview: View {
             panel(event, model.moveOf(event, to: drag.minutes == 0 ? nil : start, minutes: drag.length)) {
                 LengthText("\(Dates.clock(start, format))–\(Dates.clock(end, format)) · \(drag.length.durationLabel)").font(.type(.titleMd)).monospacedDigit()
             }
-        } else if let carried = model.carried, let to = carried.to, let days = Dates.between(carried.from, to), days != 0 {
+        } else if let carried = model.carried, let to = model.over, let days = Dates.between(carried.from, to), days != 0 {
             let start = model.start(carried.event, days: days)
             panel(carried.event, model.moveOf(carried.event, to: start)) {
                 Text(model.state.item(carried.event.taskId)?.title ?? "").font(.type(.labelLg)).foregroundStyle(Color.blueInk).lineLimit(1)

@@ -86,7 +86,7 @@ struct TodayScreen: View {
                 }
                 OrbClearance()
             }.padding(20)
-        }.background(Color.paper).overlay(alignment:.bottom) { DragPreview() }
+        }.background(Color.paper)
         }
     }
     private var catchUp: some View {

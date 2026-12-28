@@ -172,6 +172,12 @@ struct EventRow: View {
                         // (the card's position already shows the range), then drops if the card is too short.
                         // VoiceOver still hears the whole title, range and overlap.
                         ViewThatFits(in:.vertical) {
+                            if let note, tall {
+                                VStack(alignment:.leading,spacing:2) {
+                                    narrowTitle(task); narrowMeta(event.overlap)
+                                    Fact(icon:"flag",text:note.text,tint:note.strong ? .ink : .muted)
+                                }
+                            }
                             if event.overlap {
                                 VStack(alignment:.leading,spacing:2) { narrowTitle(task); narrowMeta(false); overlapMark.font(.bodyText(12)).foregroundStyle(Color.muted).lineLimit(1).minimumScaleFactor(0.75) }
                             }
@@ -209,7 +215,8 @@ struct EventRow: View {
                             }.font(.bodyText(12)).foregroundStyle(Color.muted)
                         }.frame(maxWidth:.infinity,minHeight:44,alignment:.leading).contentShape(Rectangle())
                     }
-                }.accessibilityActions { moves; if narrow { actions } }
+                }.buttonStyle(CardPress(held:menu != nil && model.drag.event != nil))
+                    .accessibilityActions { moves; if narrow { actions } }
                 if options && !narrow { optionsButton(task) }
             }.padding(.vertical,compact ? 0 : 5).padding(.trailing,6)
             .modifier(RowMenu(title:task.title,open:menu) { actions })
@@ -316,6 +323,11 @@ struct EventRow: View {
             Button("Delete",role:.destructive) { deleting = true }
         }
     }
+}
+/// Dims a card under the finger as usual, but not while it is being moved and has to be read.
+private struct CardPress: ButtonStyle {
+    let held: Bool
+    func makeBody(configuration: Configuration) -> some View { configuration.label.opacity(configuration.isPressed && !held ? 0.4 : 1) }
 }
 /// The menu of a row. Where holding a block moves it, the same choices open once it is let go without moving.
 private struct RowMenu<Choices: View>: ViewModifier {
