@@ -21,8 +21,12 @@ fun localPath(key: String, what: String): File {
         ?: throw GradleException("Daylight Local needs $key in local.properties: $what")
     return file(value).also { if (!it.exists()) throw GradleException("$key in local.properties points at $it, which does not exist ($what)") }
 }
-val llamaAndroid: File = localPath("daylight.llamaAndroid", "the prebuilt llama.cpp Android output with jniLibs/ and include/")
-if (!llamaAndroid.resolve("include/llama.h").isFile || !llamaAndroid.resolve("jniLibs/arm64-v8a/libllama.so").isFile)
+// GitHub has neither input. DAYLIGHT_WITHOUT_NATIVE=true compiles and tests everything else there; that app cannot run
+// the model, so it is only ever signed with the debug key and never becomes a tester build.
+val withoutNative = providers.environmentVariable("DAYLIGHT_WITHOUT_NATIVE").orNull == "true"
+val llamaAndroid: File? = if (withoutNative) null
+    else localPath("daylight.llamaAndroid", "the prebuilt llama.cpp Android output with jniLibs/ and include/")
+if (llamaAndroid != null && (!llamaAndroid.resolve("include/llama.h").isFile || !llamaAndroid.resolve("jniLibs/arm64-v8a/libllama.so").isFile))
     throw GradleException("daylight.llamaAndroid ($llamaAndroid) must contain include/llama.h and jniLibs/arm64-v8a/libllama.so")
 
 /** SHA-256 of [file], hex. Release builds pin it so the app can tell the tester they picked the right model file. */
@@ -54,21 +58,21 @@ android {
         buildConfigField("long", "MODEL_SIZE", "0L")
         buildConfigField("String", "MODEL_SHA256", "\"\"")
         ndk { abiFilters += "arm64-v8a" }
-        externalNativeBuild {
+        if (llamaAndroid != null) externalNativeBuild {
             cmake {
                 arguments += listOf("-DANDROID_STL=c++_shared", "-DLLAMA_ANDROID=${llamaAndroid.absolutePath}")
             }
         }
     }
     ndkVersion = "27.1.12297006"
-    externalNativeBuild {
+    if (llamaAndroid != null) externalNativeBuild {
         cmake {
             path = file("src/main/cpp/CMakeLists.txt")
             version = "3.22.1"
         }
     }
     // The prebuilt llama.cpp libraries are packed from outside the repo.
-    sourceSets["main"].jniLibs.directories += llamaAndroid.resolve("jniLibs").absolutePath
+    if (llamaAndroid != null) sourceSets["main"].jniLibs.directories += llamaAndroid.resolve("jniLibs").absolutePath
     signingConfigs {
         val filePath = providers.environmentVariable("DAYLIGHT_KEYSTORE").orNull
         if (!filePath.isNullOrBlank()) create("upload") {
@@ -87,7 +91,7 @@ android {
             isDebuggable = false
         }
         release {
-            signingConfig = if (providers.gradleProperty("daylight.testSigning").orNull == "true")
+            signingConfig = if (withoutNative || providers.gradleProperty("daylight.testSigning").orNull == "true")
                 signingConfigs.getByName("debug") else signingConfigs.findByName("upload")
         }
     }
@@ -108,7 +112,7 @@ android {
 // The model is not in the APK (it would make it 2.2 GB and every update need that much free space again). Testers get
 // the GGUF as a separate file and choose it in the assistant; release builds pin its name, size and SHA-256.
 androidComponents {
-    onVariants(selector().withBuildType("release")) { variant ->
+    if (!withoutNative) onVariants(selector().withBuildType("release")) { variant ->
         val model = provider { localPath("daylight.localModel", "the Flash GGUF testers are given with release builds") }
         val fields = variant.buildConfigFields ?: return@onVariants
         fields.put("MODEL_NAME", model.map { com.android.build.api.variant.BuildConfigField("String", "\"${it.name}\"", null) })
