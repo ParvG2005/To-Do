@@ -15,6 +15,9 @@ import SwiftUI
         // Each test starts like a first launch, unless it opens a library it made before.
         if testing && !files.fileExists(atPath:folder.appending(path:name).path) { Creation.resetLayout() }
         #if DEBUG
+        if testing && ProcessInfo.processInfo.arguments.contains("-ui-sample") && !files.fileExists(atPath:folder.appending(path:name).path) {
+            SampleLibrary.build(folder.appending(path:name).path)
+        }
         // What an earlier run of a test saved can have happened days ago.
         if testing { LibraryAge.move(folder.appending(path:name).path,days:UserDefaults.standard.integer(forKey:"ui-age")) }
         #endif
@@ -89,6 +92,8 @@ struct RootScreen: View {
                     case .profile: ProfileScreen()
                     case .goals: GoalsScreen()
                     case .goal(let id): GoalScreen(id:id)
+                    case .progress(let ask): ProgressScreen(ask)
+                    case let .progressTasks(what,ask): ProgressTasksScreen(what:what,asked:ask)
                     }
                 }.background(Color.paper.ignoresSafeArea()).toolbar(.hidden,for:.navigationBar)
             }
@@ -122,6 +127,7 @@ struct RootScreen: View {
                 case .editTemplate(let id): TemplateEditor(id:id)
                 case .editProfile: ProfileEditor()
                 case .editGoal(let id): GoalEditor(id:id)
+                case .moveWork(let date): MoveWorkSheet(date:date)
                 default: ActionSheetContent(modal:modal)
                 }
             }.font(.bodyText()).foregroundStyle(Color.ink).tint(.blueInk)
@@ -385,7 +391,7 @@ struct BottomBar: View {
     var showTabs: Bool {
         switch model.path.last {
         case .notifications, .healthAccess, .backup, .settings, .pro, .trash, .archive, .item, .capacity, .memory, .template,
-             .profile, .goals, .goal: false
+             .profile, .goals, .goal, .progress, .progressTasks: false
         default: true
         }
     }

@@ -2,11 +2,15 @@ import Foundation
 import DaylightShared
 
 /// Reads that take the whole library. The shared store can be read from any thread.
-private struct ProgressReader: @unchecked Sendable {
+struct ProgressReader: @unchecked Sendable {
     let store: DaylightStore
     func goals() -> [Goal]? {
         struct Reply: Decodable { let goals: [Goal] }
         return (try? JSONDecoder().decode(Reply.self, from: Data(store.goals(date: nil).utf8)))?.goals
+    }
+    /// The plan of one day as it stands now.
+    func plan(_ date: String) -> PlanReport? {
+        try? JSONDecoder().decode(PlanReport.self, from: Data(store.plan(start: date, end: date, listId: nil, tag: nil).utf8))
     }
     func progress(_ request: ProgressRequest) -> ProgressAnswer? {
         guard let data = try? JSONEncoder().encode(request) else { return nil }

@@ -46,7 +46,7 @@ struct SurfaceBridgeTests {
             let today = try SurfaceBridge.today(at: model.now)
             #expect(today.items.map(\.title) == ["Call office"])
             #expect(today.privateCount == 1)
-            #expect(today.total == 1)
+            #expect(today.remaining == 1)
             do {
                 try await SurfaceBridge.complete(id: privateTask.id)
                 Issue.record("A saved shortcut completed a private task.")
@@ -89,7 +89,8 @@ struct SurfaceBridgeTests {
             #expect(model.state.item(group.id)?.done == true)
             #expect(model.state.children(group.id).allSatisfy { $0.done })
             let progress = try SurfaceBridge.today(at: model.now)
-            #expect(progress.completed == 1 && progress.remaining == 0)
+            // Both were added today, so they are finished but were never part of what was planned for the day.
+            #expect(progress.remaining == 0 && progress.completed == 0 && progress.total == 0)
             try #require(model.send("undo"))
             #expect(model.state.item(group.id)?.done == false)
             #expect(model.state.children(group.id).allSatisfy { !$0.done })

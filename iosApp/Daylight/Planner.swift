@@ -147,6 +147,7 @@ enum Page: Hashable {
     case template(String)
     case folder(String), item(String), settings, trash, search, templates, archive, memory, capacity, tags
     case profile, goals, goal(String)
+    case progress(ProgressRequest), progressTasks(String, ProgressRequest)
 }
 enum Modal: Identifiable {
     case trackStart, trackEdit(Tracker), trackLog(LogContext)
@@ -154,7 +155,7 @@ enum Modal: Identifiable {
     case deadline([String],occurrence:String? = nil), block(String,WorkBlock,String?), repeatTask(String), links(String,Bool)
     case postpone(PlanEvent), memory(Suggestion), catchUp
     case pickTemplate(lists: Bool), editTemplate(String), edit(Item)
-    case editProfile, editGoal(String?)
+    case editProfile, editGoal(String?), moveWork(String)
     var id: String { String(describing: self) }
 }
 enum SectionTab: String, CaseIterable { case today = "Today", inbox = "Inbox", lists = "Lists", plan = "Plan", track = "Track" }

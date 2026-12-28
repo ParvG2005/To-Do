@@ -49,10 +49,11 @@ struct TodayItem: Identifiable, Sendable {
 struct SurfaceDay: Sendable {
     let appearance: String
     let items: [TodayItem]
-    let completed, total, privateCount: Int
-    var remaining: Int { total - completed }
+    /// `completed` of `total` is what My progress says about today: what was never planned for today is in neither.
+    /// `remaining` is everything still open in the list, overdue work included.
+    let completed, total, remaining, privateCount: Int
     var fraction: Double { total > 0 ? Double(completed) / Double(total) : 0 }
-    static let empty = SurfaceDay(appearance: "system", items: [], completed: 0, total: 0, privateCount: 0)
+    static let empty = SurfaceDay(appearance: "system", items: [], completed: 0, total: 0, remaining: 0, privateCount: 0)
 }
 
 // These decoding projections deliberately omit notes, histories, tracker values, links and tags.
@@ -187,6 +188,8 @@ enum SurfaceBridge {
         let raw = try store().plan(start: key, end: key, listId: nil, tag: nil)
         let plan = try JSONDecoder().decode(SurfacePlan.self, from: Data(raw.utf8))
         guard let today = plan.days.first else { return .empty }
+        let counted = try store().progress(request: #"{"period":"day","date":"\#(key)"}"#)
+        let progress = try JSONDecoder().decode(SurfaceProgress.self, from: Data(counted.utf8)).progress?.current
         let titles = Dictionary(uniqueKeysWithValues: data.publicTasks.map { ($0.id, $0.title) })
         let format = DateFormatter()
         switch data.settings.timeFormat {
@@ -196,11 +199,10 @@ enum SurfaceBridge {
         }
         format.locale = Locale.current
         var seen = Set<String>()
-        var done = 0
         var items = [TodayItem]()
         for event in plan.overdue + today.events {
             guard let title = titles[event.taskId], seen.insert(event.occurrenceId ?? event.taskId).inserted else { continue }
-            if event.done { done += 1; continue }
+            if event.done { continue }
             let time = event.start.epochMillis.map { millis in
                 format.string(from: Date(timeIntervalSince1970: Double(millis) / 1000))
                     .replacingOccurrences(of: ":00 ", with: " ")
@@ -210,8 +212,13 @@ enum SurfaceBridge {
                                    occurrenceID: event.occurrenceId, minutes: event.minutes,
                                    waiting: !event.blockedBy.isEmpty))
         }
-        return SurfaceDay(appearance: data.settings.appearance, items: Array(items.prefix(3)), completed: done,
-                          total: seen.count, privateCount: today.privateCount)
+        return SurfaceDay(appearance: data.settings.appearance, items: Array(items.prefix(3)), completed: progress?.done.count ?? 0,
+                          total: progress?.planned.count ?? 0, remaining: items.count, privateCount: today.privateCount)
+    }
+    private struct SurfaceProgress: Decodable {
+        struct Report: Decodable { let current: Day }
+        struct Day: Decodable { let planned, done: [String] }
+        var progress: Report?
     }
 
     private struct Response: Decodable { let ok: Bool; let id, error: String?; let waitingOn: [String]? }

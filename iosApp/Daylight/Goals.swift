@@ -336,6 +336,8 @@ struct ItemPanel: View {
     /// What stands here when there are none. Without it the whole part is left out.
     var none: String?
     var plans = false, done = false
+    /// The dates of repeating tasks that are done, when it isn't all of them.
+    var finished = Set<String>()
     var body: some View {
         if !ids.isEmpty || none != nil {
             HStack { Text(title); Spacer(); if !ids.isEmpty { Text(String(ids.count)) } }.sectionLabel().accessibilityElement(children: .combine).padding(.top, 14)
@@ -344,7 +346,7 @@ struct ItemPanel: View {
                 LazyVStack(spacing: 0) {
                     ForEach(ids, id: \.self) { id in
                         if id != ids.first { Divider() }
-                        ItemLine(id: id, plans: plans, done: done)
+                        ItemLine(id: id, plans: plans, done: done || finished.contains(id))
                     }
                 }.surface()
             }
@@ -359,7 +361,7 @@ struct ItemLine: View {
     var body: some View {
         let parts = id.split(separator: "@", maxSplits: 1).map(String.init), task = model.state.item(parts[0])
         let date = parts.count > 1 ? String(parts[1].prefix(10)) : nil
-        if let day = id.planDate { HStack { Text(day.label("EEEE d MMM")); Spacer() }.padding(.horizontal, 14).frame(minHeight: 52) }
+        if let day = id.planDate { PageLink(title: day.label("EEEE d MMM"), icon: "calendar") { model.path.append(.progressTasks("day:\(id)", ProgressRequest())) } }
         else if let task {
             let finished = task.done || done
             let note = [model.state.folder(task.listId)?.name, date?.planDate?.label("EEE d MMM"), date == nil ? task.deadline?.label(model.now, model.state.settings.timeFormat) : nil]

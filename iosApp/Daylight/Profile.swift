@@ -8,6 +8,8 @@ extension Page {
         case .profile: "Profile"
         case .goals: "Goals"
         case .goal: "Goal"
+        case .progress: "My progress"
+        case .progressTasks(let what, _): ProgressBehind.title(what)
         default: nil
         }
     }
@@ -186,6 +188,8 @@ struct ProfileScreen: View {
                     else { Text("Your name is hidden").foregroundStyle(Color.muted) }
                 }.padding(.vertical, 8)
                 VStack(spacing: 0) {
+                    PageLink(title: "My progress", note: (model.progress(ProgressRequest())?.progress?.current).map(model.progressNote)) { model.path.append(.progress(ProgressRequest())) }
+                    Divider()
                     PageLink(title: "Goals", note: goals.map(Planner.goalsNote)) { model.path.append(.goals) }
                     Divider()
                     PageLink(title: "Settings") { model.path.append(.settings) }
@@ -218,7 +222,7 @@ struct ProfileScreen: View {
                 }
             }.padding(.horizontal, 20).padding(.bottom, 32)
         }.foregroundStyle(Color.ink).background(Color.paper)
-            .task(id: model.changes) { await model.readGoals() }
+            .task(id: model.changes) { await model.readGoals(); await model.readProgress(ProgressRequest()) }
     }
 }
 /// A word at the end of the bar, with room to tap it.

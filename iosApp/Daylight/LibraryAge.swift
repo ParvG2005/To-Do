@@ -75,7 +75,7 @@ enum LibraryAge {
         Work(title: "Mock interview 2", list: "Placement", day: 0, time: "11:00", minutes: 60, due: 0, priority: "high"),
         Work(title: "Seminar slides", list: "Semester", day: 0, time: "11:30", minutes: 90, due: 2, priority: "high"),
         Work(title: "Compiler design assignment", list: "Semester", day: 1, time: "09:00", minutes: 180, due: 2, priority: "high"),
-        Work(title: "Company research", list: "Placement", day: 1, time: "13:00", minutes: 120, priority: "medium"),
+        Work(title: "Company research", list: "Placement", day: 1, time: "13:00", minutes: 90, priority: "medium"),
         Work(title: "Tree problems", list: "Placement", day: 1, time: "15:00", minutes: 180, priority: "medium", tag: "practice"),
         Work(title: "Groceries again", list: "Home", day: 2, time: "18:00", minutes: 45),
         Work(title: "Aptitude set 4", list: "Placement", day: 3, time: "10:00", minutes: 90, due: 4, priority: "low", tag: "practice")
