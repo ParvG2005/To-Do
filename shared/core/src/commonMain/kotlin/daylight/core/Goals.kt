@@ -7,7 +7,7 @@ import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 
 /** What a goal asks for. [listId], [tag] and [priority] narrow what counts; all empty is everything. For "deadlines"
- * [target] is a percentage. [start] and [end] are only for the "custom" period. */
+ * [target] is a percentage, for "planned" it is minutes, and "overload" allows at most that many days over their capacity. [start] and [end] are only for the "custom" period. */
 @Serializable data class GoalRule(
     val target: Double, val period: String, val atMost: Boolean = false,
     val listId: String? = null, val tag: String? = null, val priority: String? = null,
@@ -18,6 +18,7 @@ import kotlinx.serialization.Serializable
         require(target.isFinite() && (target > 0 || atMost && target == 0.0)) { "Enter a target above 0." }
         require(priority in setOf(null, "none", "low", "medium", "high"))
         require(tag == null || tag.isNotBlank())
+        if (metric == "overload") require(atMost && listId == null && tag == null && priority == null) { "Choose the most days that may be too full, for all your work." }
         if (metric == "deadlines") require(!atMost && target <= 100) { "Enter a percentage from 1 to 100." }
         if (period == "custom") {
             val first = LocalDate.parse(requireNotNull(start) { "Choose a start and an end date." })
@@ -45,7 +46,7 @@ import kotlinx.serialization.Serializable
         pauses.forEach { range -> val from = LocalDate.parse(range.start); range.end?.let { require(LocalDate.parse(it) >= from) } }
     }
 
-    companion object { val metrics = setOf("finish", "deadlines", "tracker") }
+    companion object { val metrics = setOf("finish", "deadlines", "tracker", "planned", "overload") }
 }
 
 /** What the goal builder saves. No [id] makes a new goal. A "tracker" goal takes the goal its tracker already has when
@@ -59,7 +60,7 @@ import kotlinx.serialization.Serializable
 /** How one period went. [percent] is [value] out of [outOf], and null when there is nothing to divide by or a
  * percentage would mislead. [onTarget] is where it stands now; [met] is settled: reached, or kept to the end. Both are
  * null while there is nothing to judge: no target that day, paused, excused, or nothing was due.
- * [ids] are the items counted, [open] what is left to choose from. */
+ * [ids] are the items counted (dates for "overload"), [open] what is left to choose from. */
 @Serializable data class GoalResult(
     val start: String, val end: String, val running: Boolean, val value: Double, val target: Double?, val atMost: Boolean,
     val percent: Int?, val outOf: Double?, val met: Boolean?, val onTarget: Boolean?,

@@ -11,8 +11,8 @@ import kotlin.uuid.Uuid
 
 private const val PINS = 3
 
-internal fun State.review(env: Environment, unlocked: Boolean) = Review(ReviewLibrary(tasks, lists, exceptions, trackers, trackEntries.values,
-    excuses.values, preferences) { trackWindow(it, env.today()) }, env, unlocked)
+internal fun State.review(env: Environment, unlocked: Boolean, since: LocalDate? = null) = Review(ReviewLibrary(tasks, lists, exceptions,
+    trackers, trackEntries.values, excuses.values, preferences, { trackWindow(it, env.today()) }, since), env, unlocked)
 
 /** Whether a goal is about something Private. */
 internal fun State.isPrivate(goal: Goal) = trackers[goal.trackerId]?.isPrivate == true || goal.versions.any { lists[it.rule.listId]?.isPrivate == true }

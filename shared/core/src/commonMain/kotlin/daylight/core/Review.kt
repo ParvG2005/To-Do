@@ -7,7 +7,9 @@ import kotlin.math.roundToInt
 class ReviewLibrary(
     val tasks: Map<String, Task>, val lists: Map<String, TaskList>, val exceptions: Map<String, Occurrence>,
     val trackers: Map<String, Tracker>, val entries: Collection<TrackEntry>, val excuses: Collection<Excuse>,
-    val preferences: Preferences, val saved: (String) -> TrackWindow?
+    val preferences: Preferences, val saved: (String) -> TrackWindow?,
+    /** The first day from which every change was recorded. Null: from the start. */
+    val historySince: LocalDate? = null
 )
 
 /** Days [first] to [last], and what had happened in them by [cut] on the clock. [live] runs to this very moment, so
@@ -15,6 +17,8 @@ class ReviewLibrary(
 internal class Stretch(val first: Int, val last: Int, val cut: Long, val live: Boolean) {
     /** The last day that has begun. */
     val reached = minOf(last, dayOf(cut - 1))
+    /** All of it is over, so a deadline on its last day has passed too. */
+    val ended = !live && cut == (last + 1) * DAY_SECONDS
     fun happened(at: Long) = live || at < cut
     operator fun contains(day: Int?) = day != null && day in first..last
 }
@@ -51,11 +55,94 @@ class Review(private val library: ReviewLibrary, private val env: Environment, p
         else -> TrackWindow(window.start.shift(-window.start.daysUntil(window.end) - 1), window.start.shift(-1))
     }
 
-    private fun items(windows: List<TrackWindow>) = WorkItems(library.tasks, library.lists, library.exceptions, env, unlocked,
-        windows.minOf { it.start }, windows.maxOf { it.end })
+    private inner class Reading(val start: LocalDate, val end: LocalDate) {
+        val items by lazy { WorkItems(library.tasks, library.lists, library.exceptions, env, unlocked, start, end) }
+        val loads by lazy { DayLoads(items, library.preferences) }
+    }
 
-    private fun Task.within(listId: String?, tag: String?, priority: String?) = (listId == null || this.listId == listId) &&
-        (tag == null || tags.any { it.equals(tag, true) }) && (priority == null || this.priority == priority)
+    /** The library around some periods. Those close together share one reading; ones far apart have their own, not every
+     * repeat in between. */
+    private inner class Readings(windows: List<TrackWindow>) {
+        private val all = mutableListOf<Reading>()
+        init { for (w in windows.sortedBy { it.start }) {
+            val last = all.lastOrNull()
+            if (last == null || w.start > last.end.shift(31)) all += Reading(w.start, w.end)
+            else if (w.end > last.end) all[all.lastIndex] = Reading(last.start, w.end)
+        } }
+        fun of(window: TrackWindow) = all.first { window.start >= it.start && window.end <= it.end }
+    }
+
+    /** What is planned for all of [window]: a plan is not cut off at this moment. */
+    private fun whole(window: TrackWindow) = Stretch(window.start.index(), window.end.index(), (window.end.index() + 1) * DAY_SECONDS, false)
+
+    // My progress
+
+    private fun window(period: String, date: LocalDate, start: String?, end: String?): TrackWindow {
+        require(period in setOf("day", "week", "month", "custom")) { "Choose a day, a week, a month or your own dates." }
+        if (period == "custom") {
+            require(start != null && end != null) { "Choose a start and an end date." }
+            require(LocalDate.parse(start).daysUntil(LocalDate.parse(end)) in 0..365) { "Choose dates up to a year apart, with the end after the start." }
+        }
+        return TrackGoal(period, 0.0, start = start, end = end).window(date, firstWeekday) { null }
+    }
+
+    /** One period, the one it is compared with, and today. [pinned] goals are given for the same day. */
+    fun progress(request: ProgressRequest, pinned: List<Goal>): ProgressView {
+        val date = request.date?.let(LocalDate::parse) ?: today
+        val window = window(request.period, date, request.start, request.end)
+        val other = when (request.against) {
+            "previous" -> before(request.period, window)
+            "lastWeek" -> TrackWindow(window.start.shift(-7), window.end.shift(-7))
+            "custom" -> window("custom", date, request.againstStart, request.againstEnd)
+            else -> throw IllegalArgumentException("Choose what to compare with.")
+        }
+        val scope = Scope(request.listId, request.tag, request.priority)
+        val since = library.historySince?.index() ?: Int.MIN_VALUE
+        val day = today.index()
+        val goals = pinned.map { term(it, if (request.period != "custom") date else maxOf(window.start, minOf(window.end, today))) }
+        val holdsToday = today in window.start..window.end
+        val reach = TrackWindow(if (holdsToday) minOf(window.start, today.shift(-1)) else window.start,
+            if (window.end >= today) window.end.shift(DayLoads.ROOM) else window.end)
+        val readings = Readings(listOf(reach, other) + goals.windows())
+        fun math(window: TrackWindow) = readings.of(window).let { ProgressMath(it.items, it.loads, scope, since, day) }
+        val math = math(reach)
+        val current = math.period(soFar(window))
+        val earlier = math(other).period(samePart(other, window))
+        val now = if (!holdsToday) null else ProgressNow(overdue(scope), math.coming(clock), math.period(whole(today.shift(-1).let { TrackWindow(it, it) })).carriedOver)
+        val named = listOf(current, earlier).flatMap { it.planned + it.ahead + it.added + it.finished + it.postponed + it.skipped + it.onTime + it.late }
+        return ProgressView(request.period, current, earlier, changes(current, earlier), current.length == earlier.length, enough(scope), now,
+            goals.map { view(it, readings) },
+            named.map { it.substringBefore('@') }.distinct().filter { library.tasks[it]?.deletedAt != null })
+    }
+
+    private fun Task.shown() = deletedAt == null && library.lists[listId]?.let { it.archived || it.isPrivate && !unlocked } != true
+
+    /** The same rows as Overdue on Today: a repeating task has one, for the latest date it missed. */
+    private fun overdue(scope: Scope): List<String> {
+        val zone = env.zone()
+        val series = SeriesEngine(env, library.exceptions)
+        val tree = Tree(library.tasks)
+        // Dates that were given a deadline of their own.
+        val own = library.exceptions.values.filter { it.deadline != null }.mapTo(mutableSetOf()) { it.taskId }
+        return library.tasks.values.filter { it.shown() && it in scope }.mapNotNull { task ->
+            val deadline = task.deadline
+            if (task.repeatRule == null && task.versions.isEmpty()) {
+                if (task.done || deadline?.isOverdue(env.now(), zone) != true) null else Triple(task, task.id, deadline)
+            } else if (task.deadline == null && task.versions.all { it.deadline == null } && task.id !in own) null else {
+                series.missed(task).lastOrNull()?.let { Triple(task, it.id, it.deadline!!) }
+            }
+        }.filter { (task) -> tree.ancestors(task.id).none { library.tasks[it]?.repeatRule != null } }
+            .sortedBy { it.third.moment(zone) }.map { it.second }
+    }
+
+    /** Five finished items, and a week since the first thing that was added or finished. */
+    private fun enough(scope: Scope): Boolean {
+        val within = library.tasks.values.filter { it in scope && (unlocked || library.lists[it.listId]?.isPrivate != true) }.associateBy { it.id }
+        val finished = within.values.mapNotNull { task -> task.history.lastOrNull()?.takeIf { task.done && it.done && (task.parentId == null || task.deadline != null || task.blocks.isNotEmpty()) }?.at } +
+            library.exceptions.values.mapNotNull { occ -> occ.completedAt?.takeIf { occ.status == "done" && occ.taskId in within } }
+        val first = (finished + within.values.map { it.createdAt }.filter { it > 0 }).minOrNull() ?: return false
+        return finished.size >= 5 && dayOf(wallClock(first, env.zone())) <= today.index() - 6
+    }
 
     // Goals
 
@@ -92,16 +179,19 @@ class Review(private val library: ReviewLibrary, private val env: Environment, p
     /** Each goal in the period that holds [day], in the order given. */
     fun goals(goals: List<Goal>, day: LocalDate): List<GoalView> {
         val terms = goals.map { term(it, day) }
-        val tasks = terms.filter { it.tracker == null }
-        val items = if (tasks.isEmpty()) null else items(tasks.flatMap { listOf(it.window, it.earlier) })
-        return terms.map { view(it, items) }
+        val readings = Readings(terms.windows())
+        return terms.map { view(it, readings) }
     }
 
-    private fun view(term: Term, items: WorkItems?): GoalView {
+    /** What the goals about tasks need to read. */
+    private fun List<Term>.windows() = filter { it.tracker == null }.flatMap { listOf(it.window, it.earlier) }
+
+    private fun view(term: Term, readings: Readings): GoalView {
         val goal = term.goal
         val rule = term.rule
         val now = soFar(term.window)
-        val measured = measure(term, now, items)
+        val reading = if (term.tracker == null) readings.of(TrackWindow(term.earlier.start, term.window.end)) else null
+        val measured = measure(term, now, reading)
         val counts = goal.metric != "deadlines"
         val onTarget = when {
             term.target == null || !counts && measured.outOf == 0.0 -> null
@@ -116,17 +206,19 @@ class Review(private val library: ReviewLibrary, private val env: Environment, p
         val current = if (goal.trackerId != null) term.tracker?.goal?.let(::rule) else goal.versions.last().rule
         return GoalView(goal.id, goal.metric, current?.target, current?.period ?: "day", current?.atMost ?: false, current?.listId, current?.tag,
             current?.priority, current?.start, current?.end, goal.trackerId, term.tracker?.goal?.fieldId, goal.pinned, goal.paused, goal.archived,
-            result, if (term.window.start > today) null else compare(term, measured, items))
+            result, if (term.window.start > today) null else compare(term, measured, reading))
     }
 
-    private fun compare(term: Term, current: Measured, items: WorkItems?): GoalComparison {
-        val then = samePart(term.earlier, term.window)
-        val before = measure(term, then, items)
+    private fun compare(term: Term, current: Measured, reading: Reading?): GoalComparison {
+        val then = if (term.goal.metric in setOf("overload", "planned")) whole(term.earlier) else samePart(term.earlier, term.window)
+        val before = measure(term, then, reading)
         val counts = term.goal.metric != "deadlines"
         val nothing = when (term.goal.metric) {
             "deadlines" -> before.outOf == 0.0
+            "planned" -> before.value == 0.0
+            "overload" -> (then.first..then.last).none { reading!!.loads[it] > 0 }
             "tracker" -> library.entries.none { it.trackerId == term.tracker!!.id && it.deletedAt == null && it.day <= term.earlier.end.toString() }
-            else -> items!!.all.none { it.counts(term.rule) && it.stood(then) }
+            else -> reading!!.items.all.none { it.counts(term.rule) && it.stood(then) }
         }
         val points = if (nothing || counts || current.percent == null || before.percent == null) null else current.percent - before.percent
         val difference = if (nothing) 0.0 else current.value - before.value
@@ -136,14 +228,11 @@ class Review(private val library: ReviewLibrary, private val env: Environment, p
             if (change == 0.0) null else (change > 0) != term.rule.atMost, before.ids)
     }
 
-    private fun WorkItem.counts(rule: GoalRule) = !locked && !dropped && task.within(rule.listId, rule.tag, rule.priority)
-    /** A step counts only once it has a date of its own. */
-    private val WorkItem.counted get() = task.parentId == null || repeats || everOn.isNotEmpty()
-    private fun WorkItem.finishedIn(s: Stretch) = counted && doneDay in s && s.happened(doneAt!!) && doneDay!! < gone
+    private fun WorkItem.counts(rule: GoalRule) = !locked && !dropped && task in Scope(rule.listId, rule.tag, rule.priority)
     /** It was planned or finished in those days. */
     private fun WorkItem.stood(s: Stretch) = finishedIn(s) || everOn.any { it in s.first..s.reached && it < gone }
 
-    private fun measure(term: Term, s: Stretch, items: WorkItems?): Measured {
+    private fun measure(term: Term, s: Stretch, reading: Reading?): Measured {
         val rule = term.rule
         val tracker = term.tracker
         if (tracker != null) {
@@ -153,15 +242,19 @@ class Review(private val library: ReviewLibrary, private val env: Environment, p
                 .amount(TrackGoal(rule.period, rule.target, term.fieldId), TrackWindow(dayOf(s.first), dayOf(s.last)))
             return Measured(value, term.target, term.target?.let { share(value, it) }, counted.sortedBy { it.at }.map { it.id })
         }
-        val within = items!!.all.filter { it.counts(rule) }
-        if (term.goal.metric == "deadlines") {
-            // What is still ahead can't be on time or late yet, so it is not in the total.
-            val due = within.filter { it.dueDay in s && it.dueDay!! < it.gone }
-            fun WorkItem.finished() = doneAt != null && s.happened(doneAt)
-            val settled = due.filter { it.finished() || it.closes!! <= s.cut - 1 }
-            val met = settled.filter { it.finished() && it.onTime == true }
-            return Measured(met.size.toDouble(), settled.size.toDouble(), share(met.size, settled.size), met.map { it.id },
-                (due - settled.toSet()).filter { it.open }.sortedBy { it.closes }.map { it.id })
+        if (term.goal.metric == "overload") {
+            val full = (s.first..s.last).filter { reading!!.loads.over(it) > 0 }.map { dayOf(it).toString() }
+            return Measured(full.size.toDouble(), term.target, term.target?.let { share(full.size, it) }, full)
+        }
+        val within = reading!!.items.all.filter { it.counts(rule) }
+        if (term.goal.metric == "planned") {
+            var minutes = 0
+            val ids = linkedSetOf<String>()
+            for (item in within) item.eachSegment { if (it.day in s) { minutes += it.minutes; ids += item.id } }
+            return Measured(minutes.toDouble(), term.target, term.target?.let { share(minutes, it) }, ids.toList())
+        }
+        if (term.goal.metric == "deadlines") return Deadlines(within, s).run {
+            Measured(met.size.toDouble(), settled.size.toDouble(), share(met.size, settled.size), met.map { it.id }, ahead.map { it.id })
         }
         val done = within.filter { it.finishedIn(s) }.sortedBy { it.doneAt }
         fun choice(item: WorkItem) = item.open && item.counted && item.gone > today.index() && if (item.repeats) item.now.days.any { it in s } else

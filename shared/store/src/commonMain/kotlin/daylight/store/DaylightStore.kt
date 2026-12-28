@@ -102,6 +102,7 @@ class DaylightStore @JvmOverloads internal constructor(
                 expired.forEach { editor.purge(it) }
                 commit(rows, state.records(), editor, "purge")
             }
+            db.markHistory(state, env)
         }
     }
 

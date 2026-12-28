@@ -30,7 +30,7 @@ internal class WorkItem(
     /** Locked Private work: it has minutes and a place in the count of private tasks, and nothing else. */
     val locked: Boolean,
     /** Skipped or canceled: it leaves every total. */
-    val dropped: Boolean, val droppedDay: Int?,
+    val dropped: Boolean, val droppedAt: Long?,
     /** Still to be done. */
     val open: Boolean,
     /** When it was finished, if it still is, by the clock where that happened. */
@@ -69,6 +69,12 @@ internal class WorkItems(
     private val near = first.shift(-1).toString()..last.shift(1).toString()
 
     fun startOf(day: Int): Long = starts.getOrPut(day) { dayOf(day).atStartOfDayIn(zone).toEpochMilliseconds() }
+    /** The instant [s] is counted up to. */
+    fun moment(s: Stretch): Long = if (s.live) env.now().toEpochMilliseconds() + 1 else {
+        val day = dayOf(s.cut)
+        val clock = (s.cut - day * DAY_SECONDS).toInt()
+        if (clock == 0) startOf(day) else dayOf(day).atTime(LocalTime.fromSecondOfDay(clock)).toInstant(zone).toEpochMilliseconds()
+    }
     private fun zone(id: String?) = if (id == null) zone else zones.getOrPut(id) { TimeZone.of(id) }
 
     val all: List<WorkItem> = buildList {
@@ -83,7 +89,7 @@ internal class WorkItems(
             for (occ in kept[task.id].orEmpty()) if (matters(occ)) add(changed(task, occ))
             planned(task)
         }
-    }
+    }.sortedWith(compareBy({ it.task.order }, { it.id }))
 
     private fun Task.dated() = deadline != null || blocks.isNotEmpty() || blockMoves.isNotEmpty() || deadlineMoves.isNotEmpty()
     private fun inRepeat(task: Task) = task.parentId != null && tree.ancestors(task.id).any { tasks[it]?.repeatRule != null }
@@ -160,7 +166,7 @@ internal class WorkItems(
         val dropped = occ?.visible == false
         val closes = deadline?.let { d -> d.epochMillis?.let { wallClock(it, place) } ?: ((LocalDate.parse(d.date).index() + 1) * DAY_SECONDS) }
         return WorkItem(id, task, repeats, !unlocked && list?.isPrivate == true, dropped,
-            if (occ != null && dropped) occ.droppedAt?.let { dayOf(wallClock(it, zone)) } ?: occ.start.localDate(zone).index() else null,
+            if (occ != null && dropped) occ.droppedAt?.let { wallClock(it, zone) } ?: (occ.start.localDate(zone).index() * DAY_SECONDS) else null,
             open, done, closes, deadline?.localDate(place)?.index(),
             if (deadline == null || doneAt == null) null else deadline.epochMillis?.let { doneAt <= it } ?: (done!! < closes!!),
             minOf(task.deletedAt?.let { dayOf(wallClock(it, zone)) } ?: Int.MAX_VALUE, if (list?.archived == true) today else Int.MAX_VALUE),

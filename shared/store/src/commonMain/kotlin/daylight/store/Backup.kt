@@ -239,6 +239,7 @@ internal fun DaylightStore.readBackup(data: String, replace: Boolean, confirmed:
             db.recordsQueries.clearLibrary()
             db.draftQueries.clear()
             backup.profile?.let(db::storeProfile)
+            db.markHistory(state, env, again = true)
             db.healthQueries.clearCursors()
             db.notificationsQueries.clearDeviceRequests()
             rows.forEach { (key, value) -> db.recordsQueries.putRecord(key, value) }
