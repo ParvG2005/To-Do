@@ -10,6 +10,8 @@ import androidx.compose.runtime.*
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.parvg.daylight.alerts.DaylightAlerts
+import com.parvg.daylight.alerts.FocusNotification
+import com.parvg.daylight.alerts.runningFocus
 import com.parvg.daylight.surfaces.SurfaceServices
 import daylight.store.androidSnapshot
 import daylight.store.androidPlan
@@ -45,6 +47,12 @@ class Planner @JvmOverloads constructor(val app:Application, val store:daylight.
     /** Grows with every change that was read, also with those a snapshot has no part in, such as goals. */
     internal var revision by mutableIntStateOf(0)
         private set
+    /** The Focus session of this phone. The library does not report it, so it is read again after everything that may move it. */
+    internal var session by mutableStateOf(store.runningFocus())
+        private set
+    /** The task that waits for the length of its session. */
+    internal var starting by mutableStateOf<FocusStart?>(null)
+    internal fun readFocus(){ session=store.runningFocus() }
     /** The last answers of the calls that read the whole library. */
     internal val book=ProgressBook()
     /** What is folded away in each project and how far it was scrolled, for when it is opened again. */
@@ -111,6 +119,7 @@ class Planner @JvmOverloads constructor(val app:Application, val store:daylight.
         refreshVersion++
         state=store.androidSnapshot()
         profile=store.profileView()
+        readFocus()
         revision++
         now=clock()
     }
@@ -122,9 +131,11 @@ class Planner @JvmOverloads constructor(val app:Application, val store:daylight.
             store.androidChanges().conflate().collectLatest {
                 val version=refreshVersion
                 val latest=withContext(Dispatchers.IO){store.androidSnapshot()}
-                if(version==refreshVersion && latest.unlocked==state.unlocked && latest!=state) {state=latest;revision++}
+                if(version==refreshVersion && latest.unlocked==state.unlocked && latest!=state) {state=latest;readFocus();revision++}
             }
         }
+        // The notification has buttons too, and the clock can change behind the app.
+        viewModelScope.launch { FocusNotification.changes.collect { finished->if(finished!=null)focusFinished(finished) else readFocus() } }
     }
     fun open(route:String){ selection=emptySet(); destinations.trySend(route) }
     fun back(){ if(modal!=null)dismiss() else open("back") }
@@ -185,6 +196,7 @@ class Planner @JvmOverloads constructor(val app:Application, val store:daylight.
         fun privateTracker(trackerId:String)=state.tracking?.trackers?.any{it.id==trackerId && it.isPrivate}==true
         if(modal==null) when(route.substringBefore('/')) {
             "lock" -> return true
+            "focus" -> return privateList(item(session?.taskId)?.listId)
             "list" -> return privateList(id)
             "task","project" -> return privateList(item(id)?.listId)
             "tracker" -> return privateTracker(id)
@@ -203,7 +215,7 @@ class Planner @JvmOverloads constructor(val app:Application, val store:daylight.
         if(!keepSheet)dismiss()
         unsaved=null
         editing=editing?.takeIf{!it.isPrivate}
-        confirmation=null;notice=null
+        confirmation=null;notice=null;starting=null
         selection=if(keepSheet)selection.filterNot(::taskIsPrivate).toSet() else emptySet()
         refresh()
         if(!keepRoute)open("today")
@@ -217,6 +229,8 @@ class Planner @JvmOverloads constructor(val app:Application, val store:daylight.
             // These list only what the locked snapshot returns, and drop typed or picked text themselves (OnRelock).
             "today","inbox","lists","plan","track","search","settings","capacity","notifications","health","pro",
             "backup","trash","archive","templates","tags","memory","profile","editProfile","goals","goal","progress" -> false
+            // Once locked the session has no name.
+            "focus" -> false
             // Its filter may name a tag or a list that is Private.
             "progressTasks" -> asked(id).let{(_,ask)->ask.tag!=null || ask.listId!=null && folder(ask.listId)?.isPrivate!=false}
             "list" -> folder(id)?.isPrivate!=false
@@ -432,6 +446,7 @@ class Planner @JvmOverloads constructor(val app:Application, val store:daylight.
                 val id=data.lastPathSegment
                 when(data.host){
                     "today","search" -> open(data.host!!)
+                    "focus" -> if(session==null)open("today") else if(route!="focus")open("focus")
                     "capture" -> sheet(if(data.getQueryParameter("mic")=="true")"dictate" else "capture")
                     "task" -> item(id)?.takeIf { folder(it.listId)?.isPrivate!=true }?.let { open("task/"+it.id) }
                     "log" -> if(state.tracking?.trackers?.any {it.id==id && !it.isPrivate && !it.archived && it.deletedAt==null}==true)sheet("trackLog/"+id)

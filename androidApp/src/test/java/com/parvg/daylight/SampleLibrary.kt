@@ -107,5 +107,14 @@ class SampleLibrary(app: Application) {
         ok(store.pinSmartList(codec.parseToJsonElement(store.smartLists()).jsonObject.getValue("smartLists").jsonArray[1].jsonObject.getValue("id").jsonPrimitive.content, true))
     }
 
+    /** A Focus session: "running" and "paused" on a project with steps, "watch" and "over" on one task. Six minutes of 25 went by, or all of them. */
+    fun session(state: String) {
+        codec.parseToJsonElement(store.focusSession()).jsonObject["session"]?.let { it as? JsonObject }?.let { ok(store.finishFocus(it.getValue("id").jsonPrimitive.content)) }
+        val task = tasks.getValue(if (state in listOf("running", "paused", "bar")) "Campus placement plan" else "Practice set A")
+        ok(store.startFocus(codec.encodeToString(FocusRequest(task, minutes = if (state == "watch") null else 25))))
+        now = now.plusSeconds(if (state == "over") 1600 else 378)
+        if (state == "paused") ok(store.pauseFocus())
+    }
+
     fun planner(app: Application) = Planner(app, store).apply { secure = true; clock = { this@SampleLibrary.now }; now = this@SampleLibrary.now; selectedDate = today; refresh() }
 }

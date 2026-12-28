@@ -40,9 +40,10 @@ class PicturesTest(private val shape: String, private val size: String, private 
                 DaylightTheme(theme) {
                     androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = colors.background) {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-                            Column(Modifier.widthIn(max = 600.dp).fillMaxSize()) { key(route) { if (route == "welcome") WelcomeScreen(model) else if (route.isNotEmpty()) Route(model, route) } }
+                            Column(Modifier.widthIn(max = 600.dp).fillMaxSize()) { key(route) { if (route == "welcome") WelcomeScreen(model) else if (route == "shell") AppShell(model) else if (route.isNotEmpty()) Route(model, route) } }
                         }
                     }
+                    if (route != "shell") Dialogs(model)
                 }
             }
         }
@@ -58,7 +59,11 @@ class PicturesTest(private val shape: String, private val size: String, private 
                 repeat(3) { ui.waitForIdle(); Thread.sleep(100) }
                 ui.onAllNodes(hasSetTextAction()).onFirst().performTextInput(name.substringAfter('-'))
             }
+            // "focus-paused=focus": a session on the task of [SampleLibrary.focusing], as it stands then.
+            if (name.startsWith("focus-")) ui.runOnIdle { library.session(name.substringAfter('-')); model.refresh() }
+            model.starting = if (name == "focus-start") FocusStart(library.tasks.getValue("Practice set A"), minutes = 30) else null
             repeat(4) { ui.waitForIdle(); Thread.sleep(250) }
+            if (model.starting != null) { captureScreenRoboImage(File("$folder/$name-$shape.png"), RoborazziOptions(taskType = RoborazziTaskType.Record)); continue }
             for (at in 0..2) {
                 val list = ui.onAllNodes(hasScrollAction() and SemanticsMatcher("tall") { it.size.height > 200 })
                 if (at > 0) {

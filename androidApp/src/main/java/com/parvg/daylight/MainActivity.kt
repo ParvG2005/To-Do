@@ -229,6 +229,7 @@ private val tabs=listOf("today","inbox","lists","plan","track")
                             composable("page/{page}") { Route(model,it.arguments?.getString("page").orEmpty()) }
                         }
                     }
+                    model.session?.takeIf{current!="focus" && model.selection.isEmpty()}?.let { FocusBar(model,it) }
                     model.message?.let { MessageBar(model,it) }
                     if(model.selection.isNotEmpty()) BulkBar(model)
                     else if(root || current.startsWith("list/") && model.folder(current.substringAfter('/'))?.let{!it.archived && (!it.isPrivate || model.state.unlocked)}==true) {
@@ -288,6 +289,7 @@ private val tabs=listOf("today","inbox","lists","plan","track")
             else LaunchedEffect(Unit) { model.dismiss() }
         } else SheetContent(model, route)
     } }
+    model.starting?.let { StartFocus(model,it) }
     model.confirmation?.let { request->Ask(request.title,request.message,request.positive,other=request.other,next=request.next,close={model.confirmation=null},action=request.action) }
     model.error?.let { text->AlertDialog(onDismissRequest={model.error=null},title={Text("Daylight")},text={Text(text)},confirmButton={TextButton({model.error=null}){Text("OK")}}) }
 }
@@ -311,6 +313,7 @@ private val tabs=listOf("today","inbox","lists","plan","track")
         "editSmart" -> SmartFilterScreen(model,id)
         "project" -> ProjectScreen(model,id)
         "ready" -> ReadyScreen(model,id.split(','))
+        "focus" -> FocusScreen(model)
         "templates" -> TemplatesScreen(model)
         "template" -> TemplateScreen(model,id)
         "editTemplate" -> TemplateEditorScreen(model,id)

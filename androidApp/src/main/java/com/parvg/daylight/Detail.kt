@@ -142,6 +142,13 @@ fun DetailScreen(model: Planner, id: String) {
             }
             if (task.reopenedPrerequisite) Text("A prerequisite was reopened.", color = colors.secondary)
             if (task.warning) Text("Scheduled before a prerequisite finishes.", color = colors.secondary)
+            if (!completed) {
+                val running = model.session?.takeIf { it.taskId == id }
+                Panel { Line(if (running == null) "Start focus" else "Focus is running", icon = Icons.Rounded.Timer) {
+                    // A step of a repeating task has no date of its own.
+                    if (save()) model.focusOn(FocusStart(id, occurrence?.id?.takeIf { !parentSeries && rule != null }, minutes = task.estimateMin))
+                } }
+            }
             if (!parentSeries) {
                 Section("Schedule")
                 Panel {

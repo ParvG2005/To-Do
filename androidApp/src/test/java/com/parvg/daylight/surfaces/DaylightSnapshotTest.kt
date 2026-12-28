@@ -28,7 +28,8 @@ import android.graphics.Canvas
 import org.robolectric.shadows.ShadowLooper
 import java.util.concurrent.TimeUnit
 import daylight.core.*
-import daylight.store.openTestStore
+import daylight.store.*
+import kotlinx.serialization.json.*
 import java.time.ZonedDateTime
 import java.util.TimeZone
 import org.junit.Assert.*
@@ -134,7 +135,21 @@ class DaylightSnapshotTest {
             val goals = student.store.goalList()
             val week = student.store.progressAnswer(ProgressRequest("week")).view
             val ownDay = student.store.progressAnswer(ProgressRequest()).view?.current
+            // A project of five levels, Smart Lists and a session have a library of their own too, so the others stay as they are.
+            val deep = SampleLibrary(app).apply { deep(); session("running") }
+            val planned = deep.planner(app)
+            val plan = deep.tasks.getValue("Campus placement plan")
+            val smart = planned.store.smartListViews()
+            val left = smart.first { it.name == "Quick wins" }
+            val found = SearchFilter("practice")
+            val project: ProjectView = codec.decodeFromJsonElement(codec.parseToJsonElement(planned.store.project(plan, false)).jsonObject.getValue("project"))
             val own = mapOf<String, @Composable () -> Unit>(
+                "results" to { SearchScreen(planned, provided = planned.store.found(found), start = found) },
+                "smartLists" to { ListsScreen(planned, smart) },
+                "smart" to { SmartListScreen(planned, left.id, left, planned.store.found(left.filter)) },
+                "project" to { ProjectScreen(planned, plan, project) },
+                "ready" to { ReadyScreen(planned, listOf(deep.tasks.getValue("Percentages"), deep.tasks.getValue("Resume"))) },
+                "focus" to { FocusScreen(planned) },
                 "welcome" to { WelcomeScreen(student) },
                 "profile" to { ProfileScreen(student, goals, ownDay) },
                 "editProfile" to { EditProfileScreen(student) },

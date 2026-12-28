@@ -155,8 +155,8 @@ internal fun marks(text: String, words: List<String>): List<IntRange> = folded(t
 }
 
 /** Asks for a length: one tap for the usual [choices], or any other number of minutes. */
-@Composable internal fun MinutesDialog(title: String, submit: String, close: () -> Unit, choices: List<Int> = emptyList(), clear: Pair<String, () -> Unit>? = null, pick: (Int) -> Unit) {
-    var text by rememberSaveable { mutableStateOf("") }
+@Composable internal fun MinutesDialog(title: String, submit: String, close: () -> Unit, choices: List<Int> = emptyList(), clear: Pair<String, () -> Unit>? = null, initial: Int? = null, pick: (Int) -> Unit) {
+    var text by rememberSaveable { mutableStateOf(initial?.toString().orEmpty()) }
     val minutes = text.toIntOrNull()?.takeIf { it in 1..1440 }
     AlertDialog(onDismissRequest = close, title = { Text(title) }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

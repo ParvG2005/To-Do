@@ -233,6 +233,7 @@ internal fun TaskLine(
                     DropdownMenuItem({ Text("Add step") }, { run { if (addStep != null) addStep() else newStep = true } })
                     if (branch != null) DropdownMenuItem({ Text("Show only this branch") }, { run(branch) })
                     if (menu) places?.invoke()?.forEach { (name, move) -> DropdownMenuItem({ Text(name) }, { run(move) }) }
+                    if (!task.done) DropdownMenuItem({ Text("Start focus") }, { run { model.focusOn(task) } })
                     DropdownMenuItem({ Text("File or nest") }, { run { model.file(task.id) } })
                     DropdownMenuItem({ Text("Deadline") }, { run { model.sheet("deadline/" + task.id) } })
                     DropdownMenuItem({ Text(WORK_ON_IT) }, { run { model.selectedDate = model.today; model.sheet("schedule/" + task.id) } })
