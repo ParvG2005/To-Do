@@ -87,8 +87,9 @@ struct RootScreen: View {
         .statusBarBackdrop()
         .safeAreaInset(edge:.bottom, spacing:0) {
             BottomBar(dock: $captureDock).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { barHeight = $0 }
-                .overlay(alignment:.top) { DragPreview().alignmentGuide(.top) { $0[.bottom] } }
+                .overlay(alignment:.top) { DragPreview(top:false).alignmentGuide(.top) { $0[.bottom] } }
         }
+        .overlay(alignment:.top) { DragPreview(top:true) }
         .modifier(AssistantSurface(barHeight: barHeight, dock: captureDock))
         .frame(maxWidth:760).frame(maxWidth:.infinity)
         .background(Color.paper.ignoresSafeArea())

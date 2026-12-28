@@ -92,6 +92,11 @@ struct CalendarTests {
         #expect(drag.length == 105 && drag.minutes == 0)
         drag.track(-500)
         #expect(drag.length == 15)
+        // The preview keeps away from the finger and doesn't flicker around one line.
+        drag.place(300, in: 800); #expect(!drag.low)
+        drag.place(400, in: 800); #expect(drag.low)
+        drag.place(350, in: 800); #expect(drag.low)
+        drag.place(300, in: 800); #expect(!drag.low)
         #expect(BlockDrag.resizes(essay, at: 55, in: 60) && !BlockDrag.resizes(essay, at: 30, in: 60))
     }
     @Test func droppingABlockSavesItsNewTimeWithUndo() async throws {

@@ -11,6 +11,8 @@ import SwiftUI
     /// The new start, as minutes away from the old one, and the new length. Both in quarter hours.
     private(set) var minutes = 0
     private(set) var length = 0
+    /// True while the finger is in the lower part of the window, so that the preview goes above it.
+    private(set) var low = false
     @ObservationIgnored private var clock = 0
     @ObservationIgnored private var hour: CGFloat = 1
     @ObservationIgnored private var origin: CGFloat = 0
@@ -37,6 +39,11 @@ import SwiftUI
         else if resizing { length = max(15, quarters(CGFloat(whole) + moved)) }
         else { minutes = min(1425, max(0, quarters(CGFloat(clock) + moved))) - clock }
     }
+    /// `y` and `height` of the window. It changes back a little higher up, so it doesn't flicker around one line.
+    func place(_ y: CGFloat, in height: CGFloat) {
+        let now = y > height * (low ? 0.4 : 0.46)
+        if low != now { low = now }
+    }
     func cancel() { event = nil; shift = 0; letGo() }
     /// Work that goes on after midnight ends on another day, so only its start can be dragged here.
     static func resizes(_ event: PlanEvent, at y: CGFloat, in height: CGFloat) -> Bool {
@@ -45,13 +52,16 @@ import SwiftUI
     }
 }
 
-/// Where the work would go, the load of each day it touches, and what would be wrong with it. Shown during a drag.
+/// Where the work would go, the load of each day it touches, and what would be wrong with it. Shown during a drag,
+/// at the top or the bottom of the page, whichever the finger is away from.
 struct DragPreview: View {
     @Environment(Planner.self) var model
+    let top: Bool
     @State private var move: MovePreview?
     var body: some View {
         let format = model.state.settings.timeFormat
-        if let event = model.drag.event {
+        if model.drag.low != top {}
+        else if let event = model.drag.event {
             let drag = model.drag, at = event.start.localDate, start = at.at(minute: at.minuteOfDay + drag.minutes)
             let end = start.addingTimeInterval(Double(drag.length) * 60)
             panel(event, model.moveOf(event, to: drag.minutes == 0 ? nil : start, minutes: drag.length)) {
@@ -71,7 +81,7 @@ struct DragPreview: View {
             if let move { MoveFacts(move: move, deadline: model.deadline(of: event)) }
         }.foregroundStyle(Color.ink).padding(.horizontal, 14).padding(.vertical, 10).frame(maxWidth: .infinity, alignment: .leading).surface()
             .shadow(color: .black.opacity(0.12), radius: 10, y: 3)
-            .padding(.horizontal, 20).padding(.bottom, 8).allowsHitTesting(false)
+            .padding(.horizontal, 20).padding(.vertical, 8).allowsHitTesting(false)
             .accessibilityElement(children: .combine).accessibilityIdentifier("MovePreview")
             .onChange(of: request, initial: true) { move = model.previewMove(request) ?? move }
             .onDisappear { move = nil }
@@ -145,6 +155,7 @@ struct HoldArea: UIViewRepresentable {
                 guard let card = card(point) else { return }
                 UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                 tick.prepare()
+                place()
                 from = point; moved = false
                 area.drag.begin(card.event, day: area.day, clock: card.clock, edge: BlockDrag.resizes(card.event, at: point.y - card.frame.minY, in: card.frame.height),
                                 hour: area.hour, y: point.y)
@@ -167,7 +178,11 @@ struct HoldArea: UIViewRepresentable {
             guard let drag = area?.drag else { return }
             let before = (drag.minutes, drag.length)
             drag.track(hold.location(in: self).y)
+            place()
             if before != (drag.minutes, drag.length) { tick.selectionChanged() }
+        }
+        private func place() {
+            if let window { area?.drag.place(hold.location(in: window).y, in: window.bounds.height) }
         }
         /// Near the top or the bottom of the page the page scrolls along, faster the closer the finger is.
         private func pull() {
@@ -181,8 +196,7 @@ struct HoldArea: UIViewRepresentable {
             guard let page, let shift = area?.drag.shift else { return 0 }
             let y = hold.location(in: page).y - page.contentOffset.y, edge: CGFloat = 70
             let top = page.adjustedContentInset.top + edge
-            // The preview lies over the last part of the page.
-            let bottom = page.bounds.height - page.adjustedContentInset.bottom - edge - 90
+            let bottom = page.bounds.height - page.adjustedContentInset.bottom - edge
             if shift < 0, y < top { return max(-12, (y - top) / 6) }
             if shift > 0, y > bottom { return min(12, (y - bottom) / 6) }
             return 0

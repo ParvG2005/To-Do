@@ -11,6 +11,7 @@ struct LoadChart: View {
     var choose:(Date)->Void
     @State private var target:String?
     @State private var pending:PendingMove?
+    @State private var places = Places()
     /// Only the actual current date gets the row tint. It used to follow `selected`, which the week arrows
     /// move by 7 days, so the same weekday looked like "today" in every other week.
     static func isToday(_ day:String, now:Date) -> Bool { day == Dates.day(now) }
@@ -75,7 +76,8 @@ struct LoadChart: View {
             }
         }.padding(.horizontal,14).padding(.vertical,7)
         .background(target == day.date || today && target == nil ? Color.wash : Color.clear)
-        .onDrop(of:[.text],delegate:DayDrop(day:day.date,target:$target,model:model) { drop($0,on:day.date) })
+        .onGeometryChange(for:CGFloat.self) { $0.frame(in:.global).minY } action: { places.top[day.date] = $0 }
+        .onDrop(of:[.text],delegate:DayDrop(day:day.date,target:$target,model:model,places:places) { drop($0,on:day.date) })
     }
     private func drop(_ key:String, on day:String) {
         if key.hasPrefix("unscheduled:") {
@@ -187,9 +189,14 @@ private struct DayDrop: DropDelegate {
     let day:String
     @Binding var target:String?
     let model:Planner
+    let places:Places
     let drop:@MainActor (String)->Void
-    func dropEntered(info:DropInfo) { target = day; model.over = day }
-    func dropUpdated(info:DropInfo) -> DropProposal? { DropProposal(operation:.move) }
+    func dropEntered(info:DropInfo) { place(info); target = day; model.over = day }
+    func dropUpdated(info:DropInfo) -> DropProposal? { place(info); return DropProposal(operation:.move) }
+    private func place(_ info:DropInfo) {
+        let windows = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }
+        if let top = places.top[day], let window = windows.first { model.drag.place(top + info.location.y,in:window.bounds.height) }
+    }
     func dropExited(info:DropInfo) {
         if target == day { target = nil }
         if model.over == day { model.over = nil }
@@ -205,6 +212,8 @@ private struct DayDrop: DropDelegate {
         return true
     }
 }
+/// Where each day is on screen. Not observed, because it changes with every bit of scrolling.
+@MainActor private final class Places { var top = [String:CGFloat]() }
 /// Work on its way to another day of the week.
 struct Carried { let event: PlanEvent, from: String }
 
