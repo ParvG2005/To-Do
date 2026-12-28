@@ -189,13 +189,17 @@ internal val Tracker.glyph get() = glyphs[icon] ?: Icons.Rounded.GridView
         dismissButton={ TextButton(onClose) { Text(stringResource(R.string.track_cancel)) } })
 }
 
+/** The part of the ring that is filled. It moves from where it stands to the new amount, also when a second log comes
+ * during the first, and is there at once when animations are off. */
+@Composable internal fun ringShare(total:Double,target:Double):State<Float> = androidx.compose.animation.core.animateFloatAsState(
+    if (target <= 0) 0f else (total / target).toFloat().coerceIn(0f,1f),label="Tracker progress")
+
 /** How far along the goal is, for the eye only: the value is always written beside it. [bold] adds a check once it is met. */
 @Composable internal fun ProgressRing(t:Tracker,p:TrackProgress,size:Int,bold:Boolean=false) {
     val target = t.goal?.target ?: return
     val base = palette.outlineVariant
     val accent = trackerColor(t.color)
-    val fraction by androidx.compose.animation.core.animateFloatAsState(
-        if (target <= 0) 0f else (p.total / target).toFloat().coerceIn(0f,1f),label="Tracker progress")
+    val fraction by ringShare(p.total,target)
     Box(Modifier.size(size.dp),contentAlignment=Alignment.Center) {
         Canvas(Modifier.fillMaxSize().padding(2.dp)) {
             val width = if (bold) 3.5.dp.toPx() else 2.dp.toPx()

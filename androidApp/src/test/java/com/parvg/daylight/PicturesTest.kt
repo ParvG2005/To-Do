@@ -32,7 +32,7 @@ class PicturesTest(private val shape: String, private val size: String, private 
         RuntimeEnvironment.setFontScale(scale)
         val app = RuntimeEnvironment.getApplication() as Application
         val library = SampleLibrary(app)
-        library.deep()
+        library.deep(); library.habits()
         val model = library.planner(app)
         var route by mutableStateOf("")
         ui.setContent {
@@ -47,13 +47,14 @@ class PicturesTest(private val shape: String, private val size: String, private 
                 }
             }
         }
-        // "name=route", or a route that is its own name.
+        // "name=route", or a route that is its own name. "day~Tuesday 15 December=route" taps what says that first.
         for (page in System.getenv("DAYLIGHT_PICTURE_ROUTES").split(';')) {
-            val name = page.substringBefore('=').substringBefore('/')
+            val name = page.substringBefore('=').substringBefore('/').substringBefore('~')
             model.route = page.substringAfter('=')
             // "TASK:Aptitude" stands for the id of that task, "SMART" for the first Smart List.
             model.route = Regex("TASK:([^/;,]+)").replace(model.route) { library.tasks.getValue(it.groupValues[1]) }
                 .replace("SMART", model.store.smartListViews().first().id).replace("GOAL", library.goals.first())
+                .replace("WATER", model.state.tracking!!.trackers.first { it.starterKind == "water" }.id)
             route = model.route
             if (name.startsWith("search-")) {
                 repeat(3) { ui.waitForIdle(); Thread.sleep(100) }
@@ -63,7 +64,14 @@ class PicturesTest(private val shape: String, private val size: String, private 
             if (name.startsWith("focus-")) ui.runOnIdle { library.session(name.substringAfter('-')); model.refresh() }
             model.starting = if (name == "focus-start") FocusStart(library.tasks.getValue("Practice set A"), minutes = 30) else null
             repeat(4) { ui.waitForIdle(); Thread.sleep(250) }
-            if (model.starting != null) { captureScreenRoboImage(File("$folder/$name-$shape.png"), RoborazziOptions(taskType = RoborazziTaskType.Record)); continue }
+            for (tap in page.substringBefore('=').split('~').drop(1)) {
+                val what = (hasText(tap) or hasContentDescription(tap, substring = true)) and hasClickAction()
+                if (ui.onAllNodes(what).fetchSemanticsNodes().isEmpty()) ui.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(what)
+                runCatching { ui.onAllNodes(what).onLast().performScrollTo() }
+                ui.onAllNodes(what).onLast().performClick()
+                repeat(3) { ui.waitForIdle(); Thread.sleep(150) }
+            }
+            if (model.starting != null || '~' in page) { captureScreenRoboImage(File("$folder/$name-$shape.png"), RoborazziOptions(taskType = RoborazziTaskType.Record)); ui.runOnIdle { model.dismiss(); model.confirmation = null }; continue }
             for (at in 0..2) {
                 val list = ui.onAllNodes(hasScrollAction() and SemanticsMatcher("tall") { it.size.height > 200 })
                 if (at > 0) {

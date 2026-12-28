@@ -96,11 +96,15 @@ internal fun TrackField.stored(v:TrackValue,original:TrackValue?):TrackValue {
     fun stored()=values.mapNotNull { v ->
         t.field(v.fieldId)?.stored(v,oldValues.firstOrNull { it.fieldId==v.fieldId })
     }
-    fun save() {
+    fun save(confirmed:Boolean=false) {
         if (taskId==null && stamp>model.now.toInstant().toEpochMilli()) {error="Choose a time that has already passed."; return}
         val input=stored()
         val validation=runCatching { TrackMath.values(t,input) }
         if(validation.isFailure) {error=validation.exceptionOrNull()?.message ?: "Check the values";return}
+        if(!confirmed && taskId==null && !editing) data.repeated(t,input,stamp,occurrence)?.let {
+            model.ask(t.name,if(t.starterKind=="medication") "You logged a dose a few minutes ago. Log another?" else "You logged the same a few minutes ago. Log it again?","Log again") {save(true)}
+            return
+        }
         if(t.fields!=original.fields && !model.send(SaveTracker(original.copy(fields=t.fields)))) { error="Couldn’t save field changes.";return }
         val success=if(taskId!=null) model.send(LinkTracker(taskId,t.id,input),"Tracker linked")
             else model.send(LogEntry(t.id,input,id=entry?.id,at=stamp,occurrenceId=occurrence,alertId=alert),

@@ -200,6 +200,10 @@ class DesignPolishTest {
         ui.onNodeWithText("Skipped").assertHasClickAction()
         ui.onNodeWithText("Taken").performClick()
         ui.waitForIdle()
+        // A dose needs a second step.
+        assertTrue(model.state.tracking!!.entries.isEmpty())
+        ui.runOnIdle { model.confirmation!!.action() }
+        ui.waitForIdle()
         assertEquals("true", model.state.tracking!!.entries.single().values.single { it.fieldId == "taken" }.value)
     }
 

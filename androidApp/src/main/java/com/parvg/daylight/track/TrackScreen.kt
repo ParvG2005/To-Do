@@ -37,28 +37,17 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.material.icons.automirrored.rounded.ShowChart
 
-internal fun Planner.openLog(t:Tracker,quick:Boolean=false) {
-    if (t.locked) unlock { sheet("trackLog/${t.id}") }
-    else if (quick && t.quickIncrement) send(LogEntry(t.id,quick=true),t.quickLogged())
-    else sheet("trackLog/${t.id}")
-}
-/** "Water · 1 glass added". A Private tracker never says what was logged. */
-internal fun Tracker.quickLogged():String {
-    val field=quickField
-    return when {
-        isPrivate || field==null -> "Entry logged"
-        field.type=="count" -> "$name · ${field.pretty(1.0)} added"
-        else -> "$name · logged"
-    }
-}
 internal fun Planner.viewTracker(t:Tracker) {
     if (t.locked) unlock { open("tracker/${t.id}") }
     else open("tracker/${t.id}")
 }
 
-@Composable fun TrackScreen(model:Planner) {
+@Composable fun TrackScreen(model:Planner) = TrackScreen(model,null)
+@Composable internal fun TrackScreen(model:Planner,provided:Map<String,QuickLogView>?) {
     val data = model.state.tracking ?: return
-    val items = data.activeItems
+    val quick = provided ?: model.quickLogs()
+    // Favourites first, each group in the person's own order.
+    val items = data.activeItems.sortedByDescending { quick?.get(it.id)?.favorite==true }
     val recent = remember(data.entries,model.today) {
         val day=model.today.toString()
         data.entries.asSequence().filter { it.deletedAt==null && it.day==day }
@@ -98,14 +87,15 @@ internal fun Planner.viewTracker(t:Tracker) {
         } else item { TrackSection(stringResource(R.string.track_today)) }
         // Locked trackers all read "Private". Number them so two tiles can be told apart before unlocking.
         val locked = items.filter { it.locked }
-        items(items.chunked(columns),key={row-> row.first().id}) { row ->
+        // The tiles wait for their buttons and their order, so that nothing moves under a finger.
+        if (quick!=null) items(items.chunked(columns),key={row-> row.first().id}) { row ->
             Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min),horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-                for (tracker in row) TrackerTile(model,tracker,data.stats(tracker.id),recent[tracker.id],Modifier.weight(1f).fillMaxHeight(),
+                for (tracker in row) TrackerTile(model,tracker,data.stats(tracker.id),recent[tracker.id],quick[tracker.id],Modifier.weight(1f).fillMaxHeight(),
                     if (locked.size > 1 && tracker.locked) "${tracker.name} ${locked.indexOf(tracker)+1}" else tracker.name)
                 if (row.size < columns) Spacer(Modifier.weight(1f))
             }
         }
-        if (items.any { !it.locked }) item { WeeklyOverview(model,data) }
+        if (items.any { !it.locked }) item { WeeklyOverview(model,data,items) }
         item {
             OutlinedButton(onClick={model.sheet("trackNew")},modifier=Modifier.fillMaxWidth().heightIn(min=54.dp),shape=panelShape,
                 border=BorderStroke(1.dp,palette.outlineVariant)) {
@@ -116,7 +106,7 @@ internal fun Planner.viewTracker(t:Tracker) {
     }
 }
 
-@Composable private fun TrackerTile(model:Planner,t:Tracker,p:TrackProgress,latest:TrackEntry?,modifier:Modifier,name:String=t.name) {
+@Composable private fun TrackerTile(model:Planner,t:Tracker,p:TrackProgress,latest:TrackEntry?,view:QuickLogView?,modifier:Modifier,name:String=t.name) {
     val action = stringResource(R.string.track_log,name)
     val detail = "View $name details"
     TrackBox(modifier.testTag("tracker-tile/"+t.id).clip(panelShape).combinedClickable(
@@ -127,12 +117,10 @@ internal fun Planner.viewTracker(t:Tracker) {
             verticalArrangement=Arrangement.SpaceBetween) {
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
                 Icon(t.glyph,null,Modifier.iconSize(),tint=if(t.locked) palette.secondary else trackerColor(t.color))
+                if (view?.favorite==true) Icon(Icons.Rounded.Star,"Favourite",Modifier.padding(start=6.dp).iconSize(16.dp),tint=palette.secondary)
                 Spacer(Modifier.weight(1f))
                 if (p.met && t.goal!=null && !t.locked) {
                     Icon(Icons.Rounded.CheckCircle,"Goal met",Modifier.iconSize(18.dp),tint=palette.tertiary)
-                } else if (t.quickField != null) {
-                    Text(if (!t.quickIncrement) "+ Log" else if (t.quickField?.type=="count") "+1" else "Yes",color=palette.primary,style=fonts.labelLarge,
-                        modifier=Modifier.background(palette.primaryContainer,CircleShape).padding(horizontal=9.dp,vertical=4.dp))
                 }
                 IconButton({model.viewTracker(t)}) {
                     Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight,detail,Modifier.iconSize(),tint=palette.secondary)
@@ -157,11 +145,12 @@ internal fun Planner.viewTracker(t:Tracker) {
                     }
                 }
             }
+            if (view!=null) LogButtons(model,t,view,Modifier.padding(end=8.dp,top=8.dp),columns=2)
         }
     }
 }
 
-@Composable private fun WeeklyOverview(model:Planner,data:TrackData) {
+@Composable private fun WeeklyOverview(model:Planner,data:TrackData,items:List<Tracker>) {
     val start = model.now.toLocalDate().beginningOfWeek(model)
     val counts = remember(data.entries,start) { data.entries.filter { it.deletedAt==null && it.day>=start.toString() }
         .groupBy { it.trackerId }.mapValues { (_,entries)->entries.groupBy { it.day } } }
@@ -170,7 +159,7 @@ internal fun Planner.viewTracker(t:Tracker) {
     Hint("● Goal met  ○ Logged  ◌ Excused")
     Spacer(Modifier.height(10.dp))
     TrackBox {
-        data.activeItems.filterNot { it.locked }.forEachIndexed { index,t ->
+        items.filterNot { it.locked }.forEachIndexed { index,t ->
             if(index>0) HorizontalDivider(color=palette.outlineVariant)
             val entries = counts[t.id].orEmpty()
             val p = data.stats(t.id)
@@ -233,7 +222,13 @@ internal fun Planner.dosesDue(due:List<Tracker>) = due.filter { !it.locked && it
                         }
                         if (runCatching { TrackMath.values(t,inputs) }.isFailure) {
                             model.sheet("trackLog/${t.id}/${dose.occurrenceId}/${dose.alertId}/$taken")
-                        } else model.send(LogEntry(t.id,inputs,occurrenceId=dose.occurrenceId,alertId=dose.alertId),"Dose logged")
+                        } else {
+                            val what="Log the ${model.clock(dose.time)} dose as ${if(taken) "taken" else "skipped"}"
+                            val again=model.state.tracking?.repeated(t,inputs,model.clock().toInstant().toEpochMilli(),dose.occurrenceId)
+                            model.ask(t.name,if(again==null) "$what?" else "You logged a dose a few minutes ago. $what too?","Log dose") {
+                                model.send(LogEntry(t.id,inputs,occurrenceId=dose.occurrenceId,alertId=dose.alertId),"Dose logged")
+                            }
+                        }
                     }
                 }
             }

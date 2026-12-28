@@ -18,6 +18,7 @@ import com.parvg.daylight.alerts.AlertStatus
 import com.parvg.daylight.alerts.Explain
 import com.parvg.daylight.alerts.ExplanationSheet
 import com.parvg.daylight.alerts.NotificationSettingsScreen
+import com.parvg.daylight.track.*
 import com.github.takahirom.roborazzi.InternalRoborazziApi
 import com.github.takahirom.roborazzi.runWithRoborazziComposeActivity
 import com.github.takahirom.roborazzi.setRoborazziContent
@@ -161,6 +162,8 @@ class DaylightSnapshotTest {
                 "progressTasks" to { ProgressTasksScreen(student, tasksRoute("planned", ProgressRequest("week")).substringAfter('/'), week) })
             // Read here, because these pages load in the background.
             val library = model.templateShelf("", null)
+            val quick = model.store.quickViews()
+            val waterMonth = model.store.monthOf(water, java.time.YearMonth.of(2026, 12))
             val template = model.templateView(TemplateUse("placement-preparation"))
             val pages = calendar.keys + listOf("today", "inbox", "lists", "track", "settings", "search", "archive",
                 "trash", "backup", "memory", "health", "notifications", "templates", "template/placement-preparation", "editTemplate/placement-preparation", "tags", "capacity",
@@ -214,6 +217,8 @@ class DaylightSnapshotTest {
                                                 if (page in own) own.getValue(page)()
                                                 else if (page == "picker") TrackerPicker(model.state.tracking!!.choices(), water) {}
                                                 else if (page == "today") TodayScreen(model, fixedDay)
+                                                else if (page == "track") TrackScreen(model, quick)
+                                                else if (page == "tracker/$water") TrackerDetail(model, water, quick, waterMonth)
                                                 else if (page == "notifications") NotificationSettingsScreen({}, model.state.settings,
                                                     AlertStatus(loaded = true, allowed = true, exact = false, hasAlerts = true, coverage = "2027-01-31"))
                                                 else if (page == "templates") TemplatesScreen(model, library)

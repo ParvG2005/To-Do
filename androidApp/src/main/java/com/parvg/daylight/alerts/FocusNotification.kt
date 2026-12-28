@@ -48,6 +48,7 @@ object FocusNotification {
     fun refresh(context: Context) {
         val app = context.applicationContext
         scope.launch { update(app) }
+        SurfaceServices.afterCommit(app)
     }
 
     /** Makes the notification and the alarm match the session. */
@@ -127,7 +128,8 @@ object FocusNotification {
         }
         update(context)
         changes.tryEmit(finished)
-        if (finished != null) SurfaceServices.afterCommit(context)
+        // The Now & Next widget shows the session, also at the end of its timer.
+        SurfaceServices.afterCommit(context)
     }
 
     internal fun receive(context: Context, intent: Intent, done: BroadcastReceiver.PendingResult) {
