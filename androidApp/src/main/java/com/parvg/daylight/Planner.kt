@@ -193,6 +193,7 @@ class Planner @JvmOverloads constructor(val app:Application, val store:daylight.
             "list" -> folder(id)?.isPrivate!=false
             "task" -> taskIsPrivate(id)
             "tracker" -> trackerIsPrivate(id)
+            "template" -> templateIsPrivate(id)
             else -> true
         }
     }

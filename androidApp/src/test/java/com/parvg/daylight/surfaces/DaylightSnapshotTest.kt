@@ -16,6 +16,10 @@ import com.github.takahirom.roborazzi.size
 import com.parvg.daylight.DaylightTheme
 import com.parvg.daylight.Planner
 import com.parvg.daylight.TodayScreen
+import com.parvg.daylight.TemplateScreen
+import com.parvg.daylight.TemplatesScreen
+import com.parvg.daylight.templateShelf
+import com.parvg.daylight.templateView
 import com.parvg.daylight.alerts.AlertStatus
 import com.parvg.daylight.alerts.Explain
 import com.parvg.daylight.alerts.ExplanationSheet
@@ -129,8 +133,11 @@ class DaylightSnapshotTest {
                 "plan-month" to (2 to model.schedule(month, month.plusMonths(1).minusDays(1))),
                 "plan-custom" to (3 to model.schedule(model.today, model.today.plusDays(13)))
             )
+            // Read here, because these pages load in the background.
+            val library = model.templateShelf("", null)
+            val template = model.templateView(TemplateUse("placement-preparation"))
             val pages = calendar.keys + listOf("today", "inbox", "lists", "track", "settings", "search", "archive",
-                "trash", "backup", "memory", "health", "notifications", "templates", "tags", "capacity",
+                "trash", "backup", "memory", "health", "notifications", "templates", "template/placement-preparation", "tags", "capacity",
                 "list/$list", "task/$task", "tracker/$water", "lock", "picker")
             val sheets = listOf("exact-alerts", "allow-notifications", "capture", "newList", "editList/$list", "move", "bulkTags", "addStep/$task", "trackLog/$water", "trackNew", "trackEdit/$water",
                 "trackExcuse/$water", "schedule/$task", "deadline/$task", "repeat/$birthday", "alerts/$task", "edit/$task")
@@ -168,6 +175,8 @@ class DaylightSnapshotTest {
                                                 else if (page == "today") TodayScreen(model, fixedDay)
                                                 else if (page == "notifications") NotificationSettingsScreen({}, model.state.settings,
                                                     AlertStatus(loaded = true, allowed = true, exact = false, hasAlerts = true, coverage = "2027-01-31"))
+                                                else if (page == "templates") TemplatesScreen(model, library)
+                                                else if (page.startsWith("template/")) TemplateScreen(model, page.substringAfter('/'), template)
                                                 else if (page in calendar) PlanScreen(model, calendar.getValue(page).first, calendar.getValue(page).second)
                                                 else Route(model, page)
                                             }

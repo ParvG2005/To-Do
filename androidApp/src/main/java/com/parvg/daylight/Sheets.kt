@@ -273,7 +273,7 @@ internal fun withDictation(title:String,spoken:String)=if(title.isBlank())spoken
 }
 
 // Chip labels match iOS (PlanningModels.swift RepeatRule.description, ReminderService.swift Alert.label).
-private fun captureRule(rule:RepeatRule):String {
+internal fun captureRule(rule:RepeatRule):String {
     val unit=when(rule.frequency){"weekly"->"week";"monthly"->"month";"yearly"->"year";else->"day"}
     var text=if(rule.interval==1)"Every $unit" else "Every ${rule.interval} ${unit}s"
     val days=rule.weekdays.filter{it in 1..7}.map{DayOfWeek.of(if(it==1)7 else it-1).getDisplayName(java.time.format.TextStyle.SHORT,Locale.getDefault())}

@@ -47,7 +47,7 @@ import java.text.DateFormatSymbols
 
 
 private val sections=mapOf("settings" to "Settings","memory" to "Memory","capacity" to "Daily capacity",
-    "templates" to "Templates","tags" to "Tags","archive" to "Archived","trash" to "Recently Deleted","backup" to "Export and restore")
+    "tags" to "Tags","archive" to "Archived","trash" to "Recently Deleted","backup" to "Export and restore")
 
 @Composable fun SettingsScreen(model:Planner,route:String) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=20.dp).imePadding(),
@@ -59,7 +59,6 @@ private val sections=mapOf("settings" to "Settings","memory" to "Memory","capaci
             "backup" -> BackupSettings(model)
             "trash" -> TrashSettings(model)
             "tags" -> TagsSettings(model)
-            "templates" -> TemplatesSettings(model)
             "memory" -> MemorySettings(model)
             else -> PreferencesHome(model)
         }
@@ -524,56 +523,6 @@ private fun Planner.recentlyDeleted():List<DeletedItem> {
         TrackLine("Tags in private lists are hidden") {TextButton({model.unlock()}) {Text("Unlock")}}
     }
     rename?.let { old -> RenameItem("tag",old,{rename=null}) {model.send(RenameTag(old,it),"Tag renamed")} }
-}
-
-
-@Composable private fun TemplatesSettings(model:Planner) {
-    val templates=model.state.templates.sortedByDescending {it.lastUsedAt}
-    var rename by remember { mutableStateOf<TemplateSummary?>(null) }
-    var using by remember { mutableStateOf<TemplateSummary?>(null) }
-    OnRelock(model) {rename=null;using=null}
-    if(templates.isEmpty()) TrackBox {TrackLine("No templates yet","Open a task’s menu to save it and its steps as a template.") {
-        TextButton({model.open("lists")}) {Text("Go to Lists")}
-    }}
-    templates.forEach { item ->
-        TrackBox {
-            TrackLine(item.name,listOf("${item.count} "+if(item.count==1) "task" else "tasks").plus(item.sections).joinToString(" · "),
-                Modifier.clickable { using=item }) {
-                TextButton({using=item}) {Text("Use")}
-                Menu("Options for ${item.name}",listOf(
-                    "Rename" to {rename=item},
-                    "Delete" to {model.send(DeleteTemplate(item.id),"Template deleted");Unit}
-                ))
-            }
-        }
-    }
-    if(!model.state.unlocked && model.state.lists.any {it.isPrivate}) {
-        TextButton({model.unlock()}) {Text("Unlock private templates")}
-    }
-    rename?.let { item -> RenameItem("template",item.name,{rename=null}) {model.send(RenameTemplate(item.id,it),"Template renamed")} }
-    using?.let { item -> UseTemplate(model,item) {using=null} }
-}
-
-@Composable internal fun UseTemplate(model:Planner,item:TemplateSummary,close:()->Unit) {
-    var anchor by rememberSaveable(item.id) {mutableStateOf(model.today)}
-    var listId by rememberSaveable(item.id) {mutableStateOf("")}
-    val target=model.folder(listId)
-    AlertDialog(onDismissRequest=close,title={Text("Use ${item.name}")},
-        text={Column(Modifier.verticalScroll(rememberScrollState())) {
-            Hint("Dates and alerts move with the anchor date.")
-            TrackDate(model,anchor,"Anchor") {anchor=it}
-            ChooseSetting("List",listId,listOf("" to "Inbox")+model.lists.map {it.id to it.name}) {listId=it}
-        }},confirmButton={
-            TextButton({
-                val create={
-                    if(model.send(ApplyTemplate(item.id,target?.id,anchor.toString()),"Template applied")) {
-                        close()
-                        model.lastId?.let {model.open("task/$it")}
-                    }
-                }
-                if(target?.isPrivate==true) model.unlock(create) else create()
-            }) { Text("Create copy") }
-        },dismissButton={TextButton(close) {Text("Cancel")}})
 }
 
 

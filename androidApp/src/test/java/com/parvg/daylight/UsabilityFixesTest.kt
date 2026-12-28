@@ -241,18 +241,24 @@ class UsabilityFixesTest {
     }
 
     @Test fun templateShortcutAsksForTheListAndDate() {
-        val id = save(CreateTask("Weekly review", steps = listOf("Inbox")))
+        val id = save(CreateTask("Weekly review", steps = listOf("Inbox"), block = WorkBlock(date = day, time = "18:00")))
         val home = save(CreateList("Home"))
-        save(SaveTemplate(id, "Review"))
-        show("lists")
+        val review = save(SaveTemplate(id, "Review"))
+        var page by mutableStateOf("lists")
+        ui.setContent { DaylightTheme("light") { Box(Modifier.fillMaxSize()) { Route(model, page) }; Dialogs(model) } }
+        ui.waitForIdle()
         ui.onNodeWithText("Review").performScrollTo().performClick()
         ui.waitForIdle()
         assertEquals(1, model.state.tasks.count { it.parentId == null })
-        ui.onNodeWithText("Anchor", substring = true).assertExists()
-        ui.onNode(hasText("Inbox") and hasAnyAncestor(isDialog())).performClick()
+        page = model.destinations.tryReceive().getOrNull().orEmpty()
+        assertEquals("template/$review", page)
+        find(hasText("Start") and hasText("Today") and hasClickAction()).assertExists()
+        find(hasText("List") and hasText("Inbox") and hasClickAction()).performClick()
         ui.waitForIdle()
         ui.onAllNodesWithText("Home").onLast().performClick()
-        tap("Create copy")
+        ui.waitForIdle()
+        assertEquals(1, model.state.tasks.count { it.parentId == null })
+        tap("Add 1 step")
         assertEquals(1, model.state.tasks.count { it.parentId == null && it.listId == home })
     }
 

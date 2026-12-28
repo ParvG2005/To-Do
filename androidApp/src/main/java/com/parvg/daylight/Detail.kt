@@ -243,7 +243,7 @@ fun DetailScreen(model: Planner, id: String) {
     val dismiss = { dialog = null }
     when (dialog) {
         "template" -> Prompt("Save as template", title.trim(), close = dismiss) {
-            model.send(SaveTemplate(id, it), "Template saved")
+            model.taskToTemplate(id, it)
         }
         "from", "to" -> DependencyPicker(model, task, dialog == "from", dismiss)
         "remove" -> if (occurrence != null && rule != null) {

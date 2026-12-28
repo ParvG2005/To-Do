@@ -60,8 +60,7 @@ private class TodayView(val plan:Plan,val focus:TodayFocus)
         Box(Modifier.keepClearOfOrb(model)) {
             Header("Today",subtitle=date.format(DateTimeFormatter.ofPattern("EEE d MMM"))+summary) {
                 Action(Icons.Rounded.Settings,"Settings"){model.open("settings")}
-                Menu(options=listOf<Pair<String,()->Unit>>("Search" to {model.open("search")})+
-                    (if(model.state.templates.isNotEmpty())listOf<Pair<String,()->Unit>>("Start from template" to {model.open("templates")}) else emptyList())+model.history())
+                Menu(options=listOf<Pair<String,()->Unit>>("Search" to {model.open("search")},"Start from template" to {model.open("templates")})+model.history())
             }
         }
         view?.let { DayAgenda(model,date,it.plan,it.focus) }
@@ -278,8 +277,7 @@ private fun Planner.nextDetail(e:PlanEvent):String {
                 Text(if(first)"Capture anything. It stays on this device — no account, no sign-up." else
                     "Choose something from Unscheduled to plan your day.",style=type.bodyLarge,color=colors.secondary,textAlign=TextAlign.Center)
                 Primary(if(first)"Capture your first task" else "New task"){model.sheet("capture")}
-                // Only offered once a template exists, so first launch never opens an empty list.
-                if(model.state.templates.isNotEmpty())TextButton({model.open("templates")}){Text("Start from template")}
+                TextButton({model.open("templates")}){Text("Start from template")}
             }
         }
     }

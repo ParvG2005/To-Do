@@ -225,7 +225,7 @@ private fun TaskLine(
                         DropdownMenuItem({ Text("Skip this occurrence") }, { run { skip() } })
                         DropdownMenuItem({ Text("Postpone") }, { run { model.sheet("postpone/" + task.id + "/" + occurrence) } })
                     }
-                    DropdownMenuItem({ Text("Save as template") }, { run { model.send(SaveTemplate(task.id), "Template saved") } })
+                    DropdownMenuItem({ Text("Save as template") }, { run { model.taskToTemplate(task.id) } })
                     DropdownMenuItem({ Text("Delete", color = colors.error) }, {
                         run { model.send(DeleteTasks(listOf(task.id)), "Moved to Recently Deleted") }
                     })
@@ -290,6 +290,7 @@ fun LibraryScreen(model: Planner, id: String?) {
                     if (!archived) {
                         add("Edit list" to { model.sheet("editList/$id") })
                         add("Add task" to { model.sheet("capture") })
+                        add("Save as template" to { model.listToTemplate(id); Unit })
                     }
                     add((if (archived) "Unarchive" else "Archive") to { archive() })
                     if (!archived) add("Delete list" to {
@@ -424,9 +425,7 @@ fun BulkBar(model: Planner) {
 fun ListsScreen(model: Planner) {
     var filter by rememberSaveable { mutableStateOf("") }
     var expanded by rememberSaveable { mutableStateOf<String?>(null) }
-    var using by rememberSaveable { mutableStateOf<String?>(null) }
     OnRelock(model) { filter = "" }
-    model.state.templates.find { it.id == using }?.let { UseTemplate(model, it) { using = null } }
     val visible = model.visible
     val tags = visible.flatMap { it.tags }.distinct().sorted()
     val end = planWeek(model.today, model.state.settings.firstWeekday).plusDays(6)
@@ -521,14 +520,12 @@ fun ListsScreen(model: Planner) {
                 }
             }
             item {
-                if (model.state.templates.isNotEmpty()) {
-                    Section("Templates")
-                    Panel {
-                        model.state.templates.take(3).forEach { entry ->
-                            Line(entry.name, "${entry.count} steps", Icons.Rounded.ContentCopy) { using = entry.id }
-                        }
-                        Line("All templates") { model.open("templates") }
+                Section("Templates")
+                Panel {
+                    model.state.templates.take(3).forEach { entry ->
+                        Line(entry.name, stepCount(entry.count), Icons.Rounded.ContentCopy) { model.open("template/" + entry.id) }
                     }
+                    Line("All templates") { model.open("templates") }
                 }
                 Spacer(Modifier.height(14.dp))
                 Line("Archived", model.state.lists.count { it.archived && it.deletedAt == null }.toString()) { model.open("archive") }
