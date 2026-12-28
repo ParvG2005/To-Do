@@ -42,7 +42,9 @@ final class ArrangementUITests: XCTestCase {
     @MainActor
     private func preferences(_ app: XCUIApplication) {
         tap(app.buttons["Settings"])
-        tap(button("Opening tab, order of Today", in: app))
+        // Clear of the message at the bottom, which covers it on a short screen.
+        reach(button("Opening tab, order of Today", in: app), in: app)
+        button("Opening tab, order of Today", in: app).tap()
         XCTAssertTrue(app.staticTexts["Opening and rows"].waitForExistence(timeout: 8))
     }
     /// A menu row, and the choice in the menu that opens over it.
@@ -132,7 +134,8 @@ final class ArrangementUITests: XCTestCase {
         seen("Swipe right to delete · Left to complete", in: app)
         let row = app.buttons["Essay"]
         XCTAssertTrue(row.waitForExistence(timeout: 8))
-        row.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5)).press(forDuration: 0.05, thenDragTo: row.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)))
+        // To the edge of the screen: on iPhone Duo the list goes on beneath the camera, beside the row.
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5)).press(forDuration: 0.05, thenDragTo: row.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: app.frame.maxX - 8 - row.frame.minX, dy: 0)))
         XCTAssertTrue(row.waitForNonExistence(timeout: 8))
         tap(app.buttons["Undo"])
         XCTAssertTrue(row.waitForExistence(timeout: 8))

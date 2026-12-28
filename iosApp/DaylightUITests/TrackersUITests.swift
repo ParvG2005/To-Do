@@ -195,6 +195,7 @@ final class TrackersUITests: XCTestCase {
         tap(app.buttons["Previous Week"])
         let bar = app.otherElements.matching(NSPredicate(format: "value ENDSWITH 'glasses'")).firstMatch
         XCTAssertTrue(bar.waitForExistence(timeout: 8), app.debugDescription)
+        reach(bar, in: app)
         bar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)).tap()
         XCTAssertTrue(app.buttons["Log for this day"].waitForExistence(timeout: 8), app.debugDescription)
         tap(app.buttons["Done"])
