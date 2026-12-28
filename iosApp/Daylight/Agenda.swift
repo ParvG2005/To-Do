@@ -417,8 +417,9 @@ struct TaskLine: View {
         if !item.blockedBy.isEmpty { meta("Blocked by \(item.blockedBy.count)","link") }
         if item.repeatRule != nil { Image(systemName:"repeat").foregroundStyle(Color.plum).accessibilityLabel("Repeats") }
         if let due = item.deadline {
-            meta(due.label(model.now,model.state.settings.timeFormat),"flag")
-                .foregroundStyle(!item.done && due.overdue(at:model.now) ? Color.signal : Color.muted)
+            let soon = item.dueSoon == true
+            meta((soon ? "Due soon · " : "") + due.label(model.now,model.state.settings.timeFormat),"flag")
+                .foregroundStyle(!item.done && due.overdue(at:model.now) ? Color.signal : soon ? Color.ink : Color.muted)
         }
         if item.total > 1 || !model.state.children(item.id).isEmpty { Text("\(item.completed) of \(item.total)").monospacedDigit() }
         if let tag = item.tags.first { Text("#" + tag).padding(.horizontal,6).background(Color.tray,in:Capsule()) }

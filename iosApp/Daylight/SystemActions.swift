@@ -135,7 +135,10 @@ extension Planner {
         while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
         let alert = UIAlertController(title:"Discard your changes?",message:"Opening this closes what you’re editing.",preferredStyle:.alert)
         alert.addAction(UIAlertAction(title:"Keep editing",style:.cancel))
-        alert.addAction(UIAlertAction(title:"Discard",style:.destructive) { _ in action() })
+        alert.addAction(UIAlertAction(title:"Discard",style:.destructive) { [self] _ in
+            if case .capture = modal { forgetDraft() }
+            action()
+        })
         top.present(alert,animated:true)
     }
     /// Sends a command and, when it needs Private open, unlocks and tries once more. False with no `error`: unlocking was canceled.

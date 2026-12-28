@@ -271,6 +271,7 @@ struct EventRow: View {
     var timeRange: String { event.timeRange(model.state.settings.timeFormat) }
     @ViewBuilder var actions: some View {
         if let block = event.block { Button("Edit work block") { model.modal = .block(event.taskId,block,event.occurrenceId) } }
+        if let date = event.occurrenceId, !event.done { Button("Deadline") { model.modal = .deadline([event.taskId],occurrence:date) } }
         if event.occurrenceId != nil {
             if !event.done {
                 Button("Skip this occurrence") { skip() }

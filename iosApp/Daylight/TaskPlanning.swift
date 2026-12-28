@@ -37,11 +37,12 @@ struct WorkControls: View {
 }
 /// A note, never a stop: some work does run past its deadline.
 struct LateWork: View {
+    @Environment(Planner.self) var model
     let block:WorkBlock
     let due:Due?
     var body: some View {
         if let due, block.end > due.closes {
-            Label("Ends after the deadline",systemImage:"info.circle").font(.bodyText(13)).foregroundStyle(Color.muted)
+            Label("Ends after the deadline, " + model.inline(due),systemImage:"info.circle").font(.bodyText(13)).foregroundStyle(Color.muted)
                 .frame(maxWidth:.infinity,alignment:.leading)
         }
     }
@@ -57,11 +58,8 @@ struct BlockEditor: View {
     @State private var scope = false
     @State private var deleting = false
     var existing:Bool { original?.id.isEmpty == false }
-    /// The earliest deadline this work should end before. A date of a repeating task other than the next has its own.
-    var due:Due? {
-        let tasks = ids.compactMap(model.state.item).filter { occurrence == nil || $0.nextOccurrenceId == occurrence }
-        return tasks.compactMap(\.deadline).min { $0.closes < $1.closes }
-    }
+    /// The earliest deadline this work should end before. Each date of a repeating task has its own.
+    var due:Due? { ids.compactMap { model.deadline($0,occurrence:occurrence)?.deadline }.min { $0.closes < $1.closes } }
     var warning:Bool {
         model.state.dependencies.filter { ids.contains($0.to) }.contains { edge in
             guard let task = model.state.item(edge.from), !task.done else { return false }

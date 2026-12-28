@@ -13,8 +13,11 @@ struct TrackLog: View {
     @State private var firstWhen:Date
     @State private var firstValues:[String:TrackValue]
     @State private var confirm = false
-    init(context:LogContext) {
+    /// Set while a new task is being made: takes what it should log, and nothing is saved yet.
+    let pick:(([TrackValue]) -> Void)?
+    init(context:LogContext,pick:(([TrackValue]) -> Void)? = nil) {
         self.context = context
+        self.pick = pick
         let t = context.tracker
         _t = State(initialValue:t)
         let when = context.entry?.date ?? context.initialDate ?? Date()
@@ -40,7 +43,7 @@ struct TrackLog: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment:.leading,spacing:18) {
-                    if context.taskId == nil {
+                    if !linking {
                         DatePicker("Time",selection:$when,in:...Date(),displayedComponents:[.date,.hourAndMinute]).padding().surface()
                     } else {
                         Text("Completing this task logs these values.").foregroundStyle(Color.muted)
@@ -74,14 +77,14 @@ struct TrackLog: View {
                     }
                 }.padding(20)
             }.background(Color.paper)
-                .navigationTitle(context.taskId == nil ? (context.entry == nil ? "Log " + t.name : "Edit entry") : "Link " + t.name)
+                .navigationTitle(!linking ? (context.entry == nil ? "Log " + t.name : "Edit entry") : "Link " + t.name)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement:.cancellationAction) { Button("Cancel") { dismiss() } }
                     ToolbarItem(placement:.confirmationAction) { Button("Save") { save() } }
                 }
                 .safeAreaInset(edge:.bottom) {
-                    Button { save() } label: { Text(context.taskId == nil ? "Save entry" : "Link tracker").fullButton() }.padding().background(Color.paper)
+                    Button { save() } label: { Text(!linking ? "Save entry" : "Link tracker").fullButton() }.padding().background(Color.paper)
                 }
                 .confirmationDialog("Delete entry?",isPresented:$confirm,titleVisibility:.visible) {
                     if let entry = context.entry { Button("Delete entry",role:.destructive) {
@@ -101,6 +104,7 @@ struct TrackLog: View {
                 }
         }.draft(changed || when != firstWhen || values != firstValues,isPrivate:t.isPrivate || context.taskId.map { !model.state.isPublic([$0]) } ?? false)
     }
+    private var linking:Bool { context.taskId != nil || pick != nil }
     func text(_ f:TrackField) -> Binding<String> {
         Binding(get:{ values[f.id]?.value ?? "" },set:{ values[f.id] = $0.isEmpty ? nil : TrackValue(fieldId:f.id,value:$0) })
     }
@@ -174,6 +178,7 @@ struct TrackLog: View {
             return value
         }
         if changed && !model.send("saveTracker",["tracker":t.payload]) { return }
+        if let pick { pick(input); dismiss(); return }
         var args:[String:Any] = ["trackerId":t.id,"values":input.map(\.payload)]
         if let taskId = context.taskId {
             args["taskId"] = taskId

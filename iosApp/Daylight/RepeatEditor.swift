@@ -50,15 +50,9 @@ struct RepeatEditor: View {
             Form {
                 Section("Frequency") {
                     Picker("Frequency",selection:$rule.frequency) {
-                        ForEach(["daily","weekly","monthly","yearly"],id:\.self) { Text($0.capitalized).tag($0) }
-                    }.pickerStyle(.segmented).onChange(of:rule.frequency) {
-                        rule.monthDay = nil; rule.nth = nil; rule.weekdays = []
-                        if rule.frequency == "weekly" { rule.weekdays = [model.calendar.component(.weekday,from:start)] }
-                    }
-                    Stepper("Every · \(rule.interval)",value:$rule.interval,in:1...9999)
-                    DatePicker("Starts",selection:Binding(get:{start},set:{rule.startDate = Dates.day($0)}),displayedComponents:.date)
-                    if rule.frequency == "weekly" { WeekdayButtons(days:$rule.weekdays) }
-                    if rule.frequency == "monthly" { monthly }
+                        ForEach(RepeatRule.frequencies,id:\.self) { Text($0.capitalized).tag($0) }
+                    }.pickerStyle(.segmented).onChange(of:rule.frequency) { rule = rule.every(rule.frequency,model.calendar) }
+                    RepeatDays(rule:$rule)
                     Text(rule.description).foregroundStyle(Color.muted)
                 }
                 Section("Times of day") {
@@ -123,7 +117,30 @@ struct RepeatEditor: View {
     }
     func submit(_ deleting:Bool) { remove = deleting; if occurrence == nil { commit("all") } else { scope = true } }
     func commit(_ value:String) { if save(remove ? nil : rule,value) { dismiss() } }
-    @ViewBuilder var monthly: some View {
+}
+extension RepeatRule {
+    static let frequencies = ["daily","weekly","monthly","yearly"]
+    /// The same rule at another frequency. A weekly one starts with the weekday it begins on.
+    func every(_ frequency:String, _ calendar:Calendar) -> RepeatRule {
+        var rule = self
+        rule.frequency = frequency
+        rule.monthDay = nil; rule.nth = nil
+        rule.weekdays = frequency == "weekly" ? [calendar.component(.weekday,from:startDate.planDate ?? .now)] : []
+        return rule
+    }
+}
+/// How often a rule repeats, when it starts and on which days.
+struct RepeatDays: View {
+    @Environment(Planner.self) var model
+    @Binding var rule:RepeatRule
+    private var start:Date { rule.startDate.planDate ?? model.now }
+    var body: some View {
+        Stepper("Every · \(rule.interval)",value:$rule.interval,in:1...9999)
+        DatePicker("Starts",selection:Binding(get:{start},set:{rule.startDate = Dates.day($0)}),displayedComponents:.date)
+        if rule.frequency == "weekly" { WeekdayButtons(days:$rule.weekdays) }
+        if rule.frequency == "monthly" { monthly }
+    }
+    @ViewBuilder private var monthly: some View {
         Toggle("By weekday",isOn:Binding(get:{rule.nth != nil},set:{ on in
             rule.nth = on ? 1 : nil; rule.monthDay = nil; rule.weekdays = on ? [model.calendar.component(.weekday,from:start)] : []
         }))

@@ -51,6 +51,18 @@ struct SavedPeriod: Decodable, Identifiable {
         return (start?.planDate ?? now, end?.planDate ?? now.daysLater(6))
     }
 }
+/// The deadline of one task or one date of a repeating task, and what to say about it.
+struct DeadlineState: Decodable, Equatable {
+    var occurrenceId: String?
+    var deadline: Due?
+    let overdue, dueSoon, endsLate: Bool
+}
+/// One change to a deadline. On a repeating task `scope` is "future" or "all" when it changed more than one date.
+struct DeadlineMove: Decodable, Equatable {
+    let at: Int64
+    var from, to: Due?
+    var scope: String?
+}
 struct PlanEvent: Decodable, Identifiable {
     let taskId, kind: String
     var occurrenceId: String?
@@ -184,6 +196,32 @@ extension [TaskReminder] {
             copy.blockId = nil
             return copy
         }
+    }
+}
+extension Planner {
+    /// "Fri 1 Jan 5 PM", or "Fri 1 Jan · End of day".
+    func label(_ due:Due) -> String { due.label(now,state.settings.timeFormat) + (due.time == nil ? " · End of day" : "") }
+    /// The same inside a sentence: "tomorrow 5 PM".
+    func inline(_ due:Due) -> String {
+        let label = due.label(now,state.settings.timeFormat)
+        return label.hasPrefix("To") ? label.prefix(1).lowercased() + label.dropFirst() : label
+    }
+    func label(_ move:DeadlineMove) -> String {
+        let dates = move.scope == "future" ? " for this and future dates" : move.scope == "all" ? " for all dates" : ""
+        let from = move.from.map(inline) ?? ""
+        guard let to = move.to.map(inline) else { return "Deadline removed\(dates), was \(from)" }
+        return move.from == nil ? "Deadline set to \(to)\(dates)" : "Deadline changed from \(from) to \(to)\(dates)"
+    }
+    /// What happened to a task, newest first. The changes to the next date of a repeating one are its own.
+    func history(_ item:Item) -> [(at:Int64,text:String)] {
+        let next = item.repeatRule == nil ? nil : item.nextOccurrenceId.flatMap { store.occurrence(id:item.id,occurrenceId:$0) }
+        let own = (next?.deadlineMoves ?? []).map { DeadlineMove(at:$0.at,from:$0.from.map(Due.init),to:$0.to.map(Due.init)) }
+        let done = item.history.map { (at:$0.at,text:$0.overrideBlocked == true ? "Completed while blocked" : $0.done ? "Completed" : "Reopened") }
+        return (done + (item.deadlineHistory + own).map { (at:$0.at,text:label($0)) }).sorted { $0.at > $1.at }
+    }
+    /// "Tomorrow 7 AM · 1h", or "Tomorrow · All day".
+    func label(_ block:WorkBlock) -> String {
+        block.start.label(now,state.settings.timeFormat) + " · " + (block.time != nil ? block.durationMin.durationLabel : block.days > 1 ? "\(block.days) days" : "All day")
     }
 }
 extension Item {
@@ -327,6 +365,13 @@ extension LibraryState {
             task.id != id && !linked.contains(task.id) && !ancestors.contains(task.id) && !above(task.id).contains(id) &&
                 (query.clean.isEmpty || task.title.localizedStandardContains(query.clean))
         }
+    }
+    /// Open tasks a new one can wait on or block: not linked in the sheet yet, and not a task it will be a step of.
+    func linkable(to form:NewTask, parent:String?, matching query:String) -> [Item] {
+        var ancestors = Set<String>(), next = parent
+        while let id = next, ancestors.insert(id).inserted { next = item(id)?.parentId }
+        let taken = ancestors.union(form.waitsOn).union(form.holdsUp)
+        return visible.filter { !$0.done && !taken.contains($0.id) && (query.clean.isEmpty || $0.title.localizedStandardContains(query.clean)) }
     }
     /// Typed prerequisite titles the store would skip: no open task outside Private and archived lists has that name.
     func unmatchedPrerequisites(_ titles:[String], parent:String?) -> [String] {

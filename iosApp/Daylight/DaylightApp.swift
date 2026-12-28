@@ -10,7 +10,10 @@ import SwiftUI
             files.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0]
         try? files.createDirectory(at:folder,withIntermediateDirectories:true,
                                    attributes:[.protectionKey:FileProtectionType.completeUntilFirstUserAuthentication])
-        let name = ProcessInfo.processInfo.arguments.contains("-ui-testing") ? "ui-\(UUID()).sqlite" : "Daylight.sqlite"
+        let testing = ProcessInfo.processInfo.arguments.contains("-ui-testing")
+        let name = testing ? (UserDefaults.standard.string(forKey:"ui-store") ?? "ui-\(UUID())") + ".sqlite" : "Daylight.sqlite"
+        // Each test starts like a first launch, unless it opens a library it made before.
+        if testing && !files.fileExists(atPath:folder.appending(path:name).path) { Creation.resetLayout() }
         let planner = Planner(path:folder.appending(path:name).path)
         _model = State(initialValue:planner)
         planner.reminders.connect(planner)
@@ -311,14 +314,15 @@ struct BottomBar: View {
     }
     var body: some View {
         VStack(spacing:0) {
-            if let message = model.message { MessageBar(message:message) }
+            // New task shows what it adds itself, with its own Undo.
+            if let message = model.message, !model.isCapturing { MessageBar(message:message) }
             if model.selecting { BatchBar() }
             else if hiddenForKeyboard {}
             else if showCapture && sizeClass == .regular {
                 HStack {
                     Spacer()
                     Button { model.capture() } label: {
-                        Label("Capture",systemImage:"plus").font(.bodyText(16,bold:true)).foregroundStyle(.white)
+                        Text("Capture").font(.bodyText(16,bold:true)).foregroundStyle(.white)
                             .padding(.horizontal,24).frame(minHeight:50).background(Color.action,in:Capsule())
                     }.accessibilityIdentifier("Capture").modifier(Docking(dock:dock))
                 }.padding(.leading,20).padding(.trailing,trailing).padding(.vertical,14)

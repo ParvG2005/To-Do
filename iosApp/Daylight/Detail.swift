@@ -51,14 +51,20 @@ struct DetailScreen: View {
                         Label("The repeating task sets the dates of its steps.",systemImage:"repeat").font(.bodyText(14)).foregroundStyle(Color.muted)
                     } else {
                         Text("Deadline").sectionLabel()
-                        Button { model.modal = .deadline([id]) } label: {
+                        // A repeating task shows the deadline of its next date.
+                        let state = model.deadline(id)
+                        Button { model.modal = .deadline([id],occurrence:state?.occurrenceId) } label: {
                             HStack {
                                 Image(systemName:"flag")
-                                Text(item.deadline?.label(model.now,model.state.settings.timeFormat) ?? "Set deadline")
+                                Text(state?.deadline?.label(model.now,model.state.settings.timeFormat) ?? "Set deadline")
                                 Spacer()
+                                if state?.overdue == true { Text("Overdue").font(.type(.labelLg)).foregroundStyle(Color.signal) }
+                                else if state?.dueSoon == true { Text("Due soon").font(.type(.labelLg)).foregroundStyle(Color.ink) }
                                 if !model.isArchived { Image(systemName:"chevron.right") }
                             }.padding().surface()
-                        }.disabled(model.isArchived)
+                        }.disabled(model.isArchived).accessibilityLabel("Deadline")
+                            .accessibilityValue([state?.deadline?.label(model.now,model.state.settings.timeFormat) ?? "None",
+                                                 state?.overdue == true ? "Overdue" : state?.dueSoon == true ? "Due soon" : nil].compactMap(\.self).joined(separator:", "))
                     }
                     TaskPlanning(item:item)
                     TrackerTaskLink(taskId:id)
@@ -79,12 +85,13 @@ struct DetailScreen: View {
                             Link(destination:url) { Label(link,systemImage:"link") }
                         } else { Text(link).textSelection(.enabled) }
                     }
-                    if !item.history.isEmpty {
-                        DisclosureGroup("Completion history") {
-                            ForEach(Array(item.history.reversed().enumerated()),id:\.offset) { _, value in
-                                HStack {
-                                    Text(value.overrideBlocked == true ? "Completed while blocked" : value.done ? "Completed" : "Reopened")
-                                    Spacer()
+                    let events = model.history(item)
+                    if !events.isEmpty {
+                        DisclosureGroup("History") {
+                            ForEach(Array(events.enumerated()),id:\.offset) { _, value in
+                                HStack(alignment:.firstTextBaseline) {
+                                    Text(value.text)
+                                    Spacer(minLength:12)
                                     Text({ let d = Date(timeIntervalSince1970:Double(value.at)/1000); return d.label("d MMM") + " " + Dates.clock(d, model.state.settings.timeFormat) }())
                                 }.font(.bodyText(14)).padding(.vertical,6)
                             }
@@ -101,6 +108,11 @@ struct DetailScreen: View {
 
 struct ActionSheetContent: View {
     @Environment(Planner.self) var model
+    /// A repeating task's deadline opens at full height, so the dates to change show without scrolling.
+    private var asksDates: Bool {
+        guard case .deadline(let ids,_) = modal, ids.count == 1 else { return false }
+        return model.state.item(ids[0])?.repeatRule != nil
+    }
     @Environment(\.dismiss) var dismiss
     let modal: Modal
     @State private var list: String?
@@ -115,14 +127,16 @@ struct ActionSheetContent: View {
     var body: some View {
         Group {
             switch modal {
-            case .deadline(let ids):
+            case .deadline(let ids,let occurrence) where ids.count == 1:
+                DeadlineEditor(id:ids[0],occurrence:occurrence)
+            case .deadline(let ids,_):
                 EditorForm(title:"Deadline",enabled:true,save:{
                     var fields:[String:Any] = ["ids":ids]
                     fields["deadline"] = due?.fields
                     return model.send("scheduleTasks",fields,toast:due == nil ? "Deadline cleared":"Deadline updated")
                 },changed:firstDue != nil && due != firstDue,isPrivate:!model.state.isPublic(ids)) { DeadlineControls(due:$due) }
                 .onAppear {
-                    due = (ids.count == 1 ? model.state.item(ids[0])?.deadline : nil) ?? Dates.due(model.now,timed:false)
+                    due = Dates.due(model.now,timed:false)
                     firstDue = due
                 }
             case .tags(let ids):
@@ -202,6 +216,6 @@ struct ActionSheetContent: View {
                 }.sheet(isPresented:$newList) { FolderEditor(id:nil) { list = $0 } }
             default: EmptyView()
             }
-        }.presentationDetents([.medium,.large])
+        }.presentationDetents(asksDates ? [.large] : [.medium,.large])
     }
 }

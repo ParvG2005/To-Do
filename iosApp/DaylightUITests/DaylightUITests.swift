@@ -2,13 +2,15 @@ import XCTest
 
 final class DaylightUITests: XCTestCase {
     @MainActor
-    private func start(dark: Bool = false) -> XCUIApplication {
+    private func start(dark: Bool = false, store: String? = nil) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = [
             "-ui-testing", "-AppleLanguages", "(en)", "-AppleLocale", "en_US",
             "-AppleInterfaceStyle", dark ? "Dark" : "Light"
         ]
+        // A named library outlives the app, for tests that close it and open it again.
+        if let store { app.launchArguments += ["-ui-store", store] }
         app.launch()
         XCTAssertTrue(app.buttons["FirstCapture"].waitForExistence(timeout: 15), "Expected an isolated first launch")
         return app
@@ -155,8 +157,7 @@ final class DaylightUITests: XCTestCase {
         let field = app.descendants(matching: .any)["TaskTitle"].firstMatch
         tap(field)
         field.typeText("Buy milk today")
-        XCTAssertTrue(app.switches["Deadline"].waitForExistence(timeout: 5))
-        XCTAssertEqual(app.switches["Deadline"].value as? String, "1")
+        value(app.buttons["Deadline"], contains: "Today")
         XCTAssertFalse(app.buttons["Remove parsed date"].exists, "The deadline shows only in its row")
         tap(app.buttons["Add"])
         let pending = app.buttons["Complete Buy milk"]
@@ -184,10 +185,9 @@ final class DaylightUITests: XCTestCase {
         let field = app.descendants(matching: .any)["TaskTitle"].firstMatch
         tap(field)
         field.typeText("Buy milk today")
-        let deadline = app.switches["Deadline"]
-        XCTAssertTrue(deadline.waitForExistence(timeout: 5))
-        let knob = deadline.switches.firstMatch
-        tap(knob.exists ? knob : deadline, until: !deadline.exists)
+        let clear = app.buttons["Remove deadline"]
+        XCTAssertTrue(clear.waitForExistence(timeout: 5))
+        tap(clear, until: !clear.exists)
         tap(app.buttons["Add"], until: !field.exists)
         tap(app.buttons["Inbox"])
         XCTAssertTrue(app.buttons["Complete Buy milk today"].waitForExistence(timeout: 6), app.debugDescription)
@@ -196,25 +196,26 @@ final class DaylightUITests: XCTestCase {
     }
 
     @MainActor
-    func testTypedDayFitsItsDateBeforeDetailsOpens() {
+    func testTypedDayFitsItsDateWhenItsRowOpens() {
         let app = start()
         tap(app.buttons["FirstCapture"])
         let field = app.descendants(matching: .any)["TaskTitle"].firstMatch
         tap(field)
         field.typeText("Pay fees by 1 May 2027")
+        value(app.buttons["Deadline"], contains: "1 May")
         let day = app.datePickers["Deadline date"]
-        XCTAssertTrue(day.waitForExistence(timeout: 5), app.debugDescription)
-        // Against its row, because the sheet shrinks a little while the keyboard is away. Read at once:
-        // the keyboard coming back redraws the picker, which would hide a wrong width.
+        tap(app.buttons["Deadline"], until: day.exists)
+        // Against its row. Read at once: opening another row redraws the picker, which would hide a wrong width.
         func share() -> CGFloat {
             for _ in 0..<10 {
-                let before = app.switches["Deadline"].firstMatch.frame.width, width = day.frame.width
-                if app.switches["Deadline"].firstMatch.frame.width == before { return width / before }
+                let before = app.buttons["Deadline"].frame.width, width = day.frame.width
+                if app.buttons["Deadline"].frame.width == before { return width / before }
             }
             return 0
         }
         let short = share()
-        tap(app.buttons["Details"], until: app.textFields["Tags, separated by commas"].exists)
+        tap(app.buttons["Priority"], until: app.segmentedControls.buttons["High"].exists)
+        tap(app.buttons["Deadline"], until: day.exists)
         XCTAssertEqual(short, share(), accuracy: 0.005, "A wider picker would leave the day indented")
     }
 
@@ -354,15 +355,19 @@ final class DaylightUITests: XCTestCase {
         tap(field)
         field.typeText(title)
         if tags != nil || prerequisite != nil {
-            tap(app.buttons["Details"], until: app.textFields["Tags, separated by commas"].exists)
+            // The groups are below the first fields.
+            app.swipeUp()
             if let prerequisite {
-                let box = app.textViews["Prerequisites, one title per line"].exists
-                    ? app.textViews["Prerequisites, one title per line"] : app.textFields["Prerequisites, one title per line"]
-                tap(box)
-                box.typeText(prerequisite)
+                let add = app.buttons["Add a task to wait on"]
+                tap(app.buttons["Waits on / Blocks"], until: add.exists)
+                app.swipeUp()
+                tap(add)
+                tap(app.navigationBars["Waits on"].exists ? app.cells.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", prerequisite)).firstMatch
+                    : app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", prerequisite)).firstMatch)
             }
             if let tags {
-                let box = app.textFields["Tags, separated by commas"]
+                let box = app.descendants(matching: .any)["Tags, separated by commas"].firstMatch
+                tap(app.buttons["Tags"], until: box.exists)
                 tap(box)
                 box.typeText(tags)
             }
@@ -474,6 +479,146 @@ final class DaylightUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Complete Print handouts"].waitForExistence(timeout: 6))
         XCTAssertTrue(app.buttons["Complete Buy notebooks"].exists)
         XCTAssertTrue(app.staticTexts["Undone"].exists)
+    }
+
+    // MARK: Detailed task creation
+
+    /// Opens New task and answers its title field.
+    @MainActor
+    private func newTask(_ app: XCUIApplication) -> XCUIElement {
+        tap(app.buttons["FirstCapture"])
+        let title = app.descendants(matching: .any)["TaskTitle"].firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 6))
+        return title
+    }
+    @MainActor
+    private func value(_ element: XCUIElement, contains text: String, file: StaticString = #filePath, line: UInt = #line) {
+        let found = NSPredicate { _, _ in (element.value as? String)?.contains(text) == true }
+        let wait = XCTNSPredicateExpectation(predicate: found, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [wait], timeout: 6), .completed,
+                       "\(element) says \(element.exists ? String(describing: element.value) : "nothing"), not \(text)", file: file, line: line)
+    }
+
+    @MainActor
+    func testNewTaskOpensWithItsFieldsShowing() throws {
+        let app = start()
+        XCTAssertEqual(app.buttons["Capture"].firstMatch.label, "Capture…", "The pill has no second add button")
+        _ = newTask(app)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 6), "The title is focused at once")
+        for (row, unset) in [("List", "Inbox"), ("Deadline", "None"), ("Work on it", "None"), ("Priority", "None"), ("Remind me", "None"), ("Repeat", "None")] {
+            XCTAssertTrue(app.buttons[row].waitForExistence(timeout: 3), "\(row) shows before anything is tapped")
+            value(app.buttons[row], contains: unset)
+        }
+        settle(app.buttons["Add"], in: app)
+        let edge = min(app.keyboards.firstMatch.frame.minY, app.buttons["Add"].frame.minY)
+        if UIScreen.main.bounds.height > 800 {
+            for row in ["List", "Deadline", "Work on it", "Priority"] {
+                XCTAssertLessThanOrEqual(app.buttons[row].frame.maxY, edge, "\(row) stays above the keyboard")
+            }
+        }
+        XCTAssertTrue(app.buttons["Add another"].isHittable && app.buttons["Fewer fields"].isHittable)
+        for group in ["Description", "Duration and more blocks", "Subtasks", "Tags", "Links", "Waits on / Blocks", "Tracker"] {
+            XCTAssertTrue(app.buttons[group].exists, group)
+        }
+    }
+
+    @MainActor
+    func testTypedTextFillsTheRowsAndTheSheetStaysPut() {
+        let app = start()
+        let title = newTask(app)
+        settle(app.buttons["Add"], in: app)
+        let top = app.buttons["Cancel"].frame.minY
+        title.typeText("Lab report tomorrow 5pm")
+        value(app.buttons["Deadline"], contains: "Tomorrow 5 PM")
+        value(app.buttons["Remind me"], contains: "Usual")
+        settle(app.buttons["Cancel"], in: app)
+        XCTAssertEqual(app.buttons["Cancel"].frame.minY, top, accuracy: 1)
+        tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Work on ")).matching(NSPredicate(format: "label ENDSWITH %@", " instead")).firstMatch)
+        value(app.buttons["Deadline"], contains: "None")
+        value(app.buttons["Work on it"], contains: "Tomorrow 5 PM")
+    }
+
+    @MainActor
+    func testFewerFieldsAndTheDraftOutliveTheApp() {
+        let store = "ui-kept-\(UUID().uuidString)"
+        var app = start(store: store)
+        var title = newTask(app)
+        title.typeText("Essay tomorrow")
+        settle(app.buttons["Add"], in: app)
+        tap(app.buttons["Priority"])
+        tap(app.segmentedControls.buttons["High"])
+        value(app.buttons["Priority"], contains: "High")
+        tap(app.buttons["Fewer fields"])
+        XCTAssertTrue(app.buttons["All fields"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.buttons["Description"].exists)
+        XCTAssertEqual(title.value as? String, "Essay tomorrow")
+        value(app.buttons["Priority"], contains: "High")
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        app.terminate()
+        app = start(store: store)
+        title = newTask(app)
+        XCTAssertEqual(title.value as? String, "Essay tomorrow", "The unfinished task came back")
+        tap(app.buttons["All fields"])
+        value(app.buttons["Priority"], contains: "High")
+        value(app.buttons["Deadline"], contains: "Tomorrow")
+        tap(app.buttons["Cancel"])
+        tap(app.alerts.buttons["Keep editing"])
+        XCTAssertTrue(title.exists)
+        tap(app.buttons["Cancel"])
+        tap(app.alerts.buttons["Discard"])
+        XCTAssertTrue(title.waitForNonExistence(timeout: 6))
+        title = newTask(app)
+        XCTAssertNotEqual(title.value as? String, "Essay tomorrow")
+        tap(app.buttons["Cancel"])
+        XCTAssertTrue(title.waitForNonExistence(timeout: 6), "An empty sheet closes without a question")
+    }
+
+    @MainActor
+    func testAddAnotherKeepsTheSheetOpenAndUndoes() {
+        let app = start()
+        let title = newTask(app)
+        title.typeText("Wash clothes")
+        settle(app.buttons["Add"], in: app)
+        app.buttons["Add another"].doubleTap()
+        XCTAssertTrue(app.staticTexts["“Wash clothes” added"].waitForExistence(timeout: 6), app.debugDescription)
+        XCTAssertNotEqual(title.value as? String, "Wash clothes")
+        title.typeText("Buy soap")
+        XCTAssertEqual(title.value as? String, "Buy soap", "Typing goes on without another tap")
+        settle(app.buttons["Undo"], in: app)
+        tap(app.buttons["Undo"])
+        XCTAssertTrue(app.staticTexts["Undone"].waitForExistence(timeout: 6))
+        XCTAssertEqual(title.value as? String, "Buy soap")
+        // Return adds the task, as before.
+        title.typeText("\n")
+        XCTAssertTrue(title.waitForNonExistence(timeout: 6))
+        tap(app.buttons["Inbox"])
+        XCTAssertTrue(app.buttons["Complete Buy soap"].waitForExistence(timeout: 6))
+        XCTAssertFalse(app.buttons["Complete Wash clothes"].exists)
+    }
+
+    @MainActor
+    func testARepeatingDeadlineAsksWhichDatesToChange() {
+        let app = start()
+        let title = newTask(app)
+        title.typeText("Lab record")
+        settle(app.buttons["Add"], in: app)
+        tap(app.buttons["Deadline"])
+        tap(app.buttons["Repeat"])
+        tap(app.segmentedControls.buttons["Daily"])
+        tap(app.buttons["Add"], until: !title.exists)
+        tap(app.buttons["Inbox"])
+        tap(app.staticTexts["Lab record"].firstMatch)
+        XCTAssertTrue(app.staticTexts["Due soon"].waitForExistence(timeout: 6), app.debugDescription)
+        let deadline = app.buttons["Deadline"]
+        tap(deadline)
+        let one = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Only ")).firstMatch
+        XCTAssertTrue(one.waitForExistence(timeout: 6), app.debugDescription)
+        XCTAssertTrue(one.isSelected)
+        tap(app.buttons["All dates"])
+        XCTAssertTrue(app.buttons["All dates"].isSelected && !one.isSelected)
+        tap(app.buttons["Remove deadline"])
+        XCTAssertTrue(app.staticTexts["Deadline removed"].waitForExistence(timeout: 6))
+        value(deadline, contains: "None")
     }
 
     @MainActor

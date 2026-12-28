@@ -32,6 +32,11 @@ struct Item: Decodable, Identifiable {
     var missed = 0
     var alerts = [TaskReminder]()
     var readyToStart = false
+    /// Its deadline is near. Worked out in the shared core, and never set once it is done or overdue.
+    var dueSoon: Bool?
+    /// Changes to the deadline. The shared core counts slips from the first list, so the rest are kept apart. Both are left out when empty.
+    var deadlineMoves, otherDeadlineMoves: [DeadlineMove]?
+    var deadlineHistory: [DeadlineMove] { ((deadlineMoves ?? []) + (otherDeadlineMoves ?? [])).sorted { $0.at < $1.at } }
     var ready: Bool { !done && blockedBy.isEmpty }
 }
 struct Due: Codable, Equatable {
@@ -45,6 +50,10 @@ struct Due: Codable, Equatable {
         d["zone"] = zone
         return d
     }
+    init(date: String, time: String? = nil, zone: String? = nil, epochMillis: Int64? = nil) {
+        self.date = date; self.time = time; self.zone = zone; self.epochMillis = epochMillis
+    }
+    init(_ shared: Deadline) { self.init(date: shared.date, time: shared.time, epochMillis: shared.epochMillis?.int64Value) }
     var localDate: Date {
         if let epochMillis { return Date(timeIntervalSince1970: Double(epochMillis)/1000) }
         return Dates.format("yyyy-MM-dd HH:mm").date(from: date + " " + (time ?? "00:00")) ?? .distantFuture
@@ -104,7 +113,7 @@ struct Suggestion: Decodable, Identifiable {
     var deadline: Due?
     var lastUsedAt: Int64?
 }
-struct CaptureResult: Decodable { var alerts = [TaskReminder](); let title: String; let deadline: Due?; var suggestions: [Suggestion]; var block: WorkBlock?; var repeatRule: RepeatRule? }
+struct CaptureResult: Decodable { var phrase: String?; var alerts = [TaskReminder](); let title: String; let deadline: Due?; var suggestions: [Suggestion]; var block: WorkBlock?; var repeatRule: RepeatRule? }
 struct DisplayOptions: Decodable {
     var alertDefaults = DefaultReminders()
     var capacity = [120,360,360,360,360,360,120], pauseLearning = false
@@ -139,7 +148,7 @@ enum Page: Hashable {
 enum Modal: Identifiable {
     case trackStart, trackEdit(Tracker), trackLog(LogContext)
     case capture(String?, String?, Bool), folder(String?), schedule([String]), move([String]), tags([String])
-    case deadline([String]), block(String,WorkBlock,String?), repeatTask(String), links(String,Bool)
+    case deadline([String],occurrence:String? = nil), block(String,WorkBlock,String?), repeatTask(String), links(String,Bool)
     case postpone(PlanEvent), memory(Suggestion), catchUp
     case template(Recipe), pickTemplate, edit(Item)
     var id: String { String(describing: self) }
@@ -209,7 +218,12 @@ struct PlanFocus: Equatable {
         default: return
         }
     }
-    var modal: Modal? { didSet { drafts = [:] } }
+    var modal: Modal? { didSet { drafts = [:]; if modal != nil { creating = nil } } }
+    var isCapturing: Bool { if case .capture = modal { true } else { false } }
+    /// The open New task sheet. Kept while it closes, so it doesn't redraw empty on the way out.
+    @ObservationIgnored var creating: Creation?
+    /// An unfinished task about something Private. It is never written, and the lock clears it.
+    @ObservationIgnored var unsavedDraft: NewTask?
     /// Open sheets with unsaved changes; true when the draft is, or could be, Private.
     var drafts = [UUID: Bool]()
     var error: String?
@@ -302,7 +316,8 @@ struct PlanFocus: Equatable {
         if !lock.isUnlocked && state.unlocked {
             // Only a draft known to be public stays open.
             let keep = !drafts.isEmpty && !drafts.values.contains(true)
-            if !keep { modal = nil }
+            if !keep { modal = nil; creating = nil }
+            unsavedDraft = nil
             selected.removeAll()
             selecting = false
             blockedAction = nil
@@ -330,6 +345,13 @@ struct PlanFocus: Equatable {
             if ["moveTasks","deleteTasks","completeTasks","scheduleTasks","scheduleBlocks","tagTasks"].contains(op) { deselect() }
             return true
         } catch { self.error = error.localizedDescription; return false }
+    }
+    /// Saves a detailed task, with everything under it, as one change. `view` offers to open it when it is out of sight.
+    func create(_ fields: [String: Any], _ message: String, view: Bool) -> Bool {
+        guard let data = try? JSONSerialization.data(withJSONObject: fields),
+              let result = receive(store.createDetailed(task: String(decoding: data, as: UTF8.self))) else { return false }
+        show(result, message, task: view ? result.id.flatMap { shows($0) ? nil : $0 } : nil)
+        return true
     }
     /// Reads the answer to a save. nil when it was refused; `error` then says why.
     private func receive(_ response: String) -> Result? {
@@ -439,6 +461,26 @@ struct PlanFocus: Equatable {
         if late > 0 { parts.append(late == 1 ? "1 now ends after its deadline" : "\(late) now end after their deadlines") }
         if left > 0 { parts.append("older misses remain") }
         return parts.joined(separator: " · ")
+    }
+    /// The deadline of a task. A repeating one has a deadline for each date: `occurrence`, or else its next open date.
+    func deadline(_ id: String, occurrence: String? = nil) -> DeadlineState? {
+        store.deadline(id: id, occurrenceId: occurrence).flatMap { try? JSONDecoder().decode(DeadlineState.self, from: Data($0.utf8)) }
+    }
+    /// The work planned for one date of a repeating task. `epochMillis` holds the moment, so the zone isn't needed.
+    func blocks(_ id: String, occurrence: String) -> [WorkBlock] {
+        (store.occurrence(id: id, occurrenceId: occurrence)?.blocks ?? []).map {
+            WorkBlock(id: $0.id, date: $0.date, time: $0.time, durationMin: Int($0.durationMin), days: Int($0.days), epochMillis: $0.epochMillis?.int64Value)
+        }
+    }
+    /// Sets a deadline, or removes it with nil. For a repeating task `scope` is "one", "future" or "all".
+    func setDeadline(_ id: String, _ due: Due?, occurrence: String? = nil, scope: String = "all") -> Bool {
+        var change: [String: Any] = ["id": id, "scope": scope]
+        change["deadline"] = due?.fields
+        change["occurrenceId"] = occurrence
+        guard let data = try? JSONSerialization.data(withJSONObject: change),
+              let result = receive(store.setDeadline(change: String(decoding: data, as: UTF8.self))) else { return false }
+        show(result, due == nil ? "Deadline removed" : "Deadline updated")
+        return true
     }
     /// A block for `minutes` of work that leaves room before the deadline.
     func suggestWork(before due: Due?, minutes: Int = 30) -> WorkBlock {
