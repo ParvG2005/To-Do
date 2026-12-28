@@ -107,10 +107,17 @@ struct TodayWidgetView: View {
             ForEach(entry.day.items) { item in
                 if item.id != entry.day.items.first?.id { Divider().overlay(colors.line) }
                 HStack(spacing: 4) {
-                    Button(intent: CompleteWidgetItem(item: item)) {
-                        Image(systemName: "circle").font(.system(size: 17, weight: .light))
-                            .frame(width: 24).frame(maxHeight: .infinity).contentShape(Rectangle())
-                    }.buttonStyle(.plain).accessibilityLabel("Complete \(item.title)")
+                    if item.waiting {
+                        Link(destination: URL(string: "daylight://task/" + item.taskID)!) {
+                            Image(systemName: "link").font(.system(size: 13)).foregroundStyle(colors.muted)
+                                .frame(width: 24).frame(maxHeight: .infinity).contentShape(Rectangle())
+                        }.accessibilityLabel("Open \(item.title), waiting on another task")
+                    } else {
+                        Button(intent: CompleteWidgetItem(item: item)) {
+                            Image(systemName: "circle").font(.system(size: 17, weight: .light))
+                                .frame(width: 24).frame(maxHeight: .infinity).contentShape(Rectangle())
+                        }.buttonStyle(.plain).accessibilityLabel("Complete \(item.title)")
+                    }
                     Link(destination: URL(string: "daylight://task/" + item.taskID)!) {
                         HStack {
                             Text(item.title).font(.widgetText(15))

@@ -68,6 +68,7 @@ struct PlanScreen: View {
             }.padding().presentationDetents([.medium,.large])
         }
         .onAppear(perform:takeFocus)
+        .onChange(of:period == .day ? current : nil as Date?,initial:true) { model.planDay = $1 }
         .onChange(of:model.planFocus) { takeFocus() }
         .onChange(of:model.state.ranges.map(\.id)) {
             if let id = range?.id, !id.isEmpty, !model.state.ranges.contains(where:{$0.id == id}) { range = nil }

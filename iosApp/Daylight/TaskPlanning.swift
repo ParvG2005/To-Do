@@ -22,6 +22,30 @@ struct BlockFields: View {
         }
     }
 }
+/// Work on a task, apart from its deadline.
+struct WorkControls: View {
+    @Environment(Planner.self) var model
+    @Binding var block:WorkBlock?
+    let due:Due?
+    var body: some View {
+        Toggle("Work on it",isOn:Binding(get:{ block != nil },set:{ block = $0 ? model.suggestWork(before:due) : nil }))
+        if let current = block {
+            BlockFields(block:Binding(get:{ block ?? current },set:{ block = $0 }))
+            LateWork(block:current,due:due)
+        }
+    }
+}
+/// A note, never a stop: some work does run past its deadline.
+struct LateWork: View {
+    let block:WorkBlock
+    let due:Due?
+    var body: some View {
+        if let due, block.end > due.closes {
+            Label("Ends after the deadline",systemImage:"info.circle").font(.bodyText(13)).foregroundStyle(Color.muted)
+                .frame(maxWidth:.infinity,alignment:.leading)
+        }
+    }
+}
 struct BlockEditor: View {
     @Environment(Planner.self) var model
     @Environment(\.dismiss) var dismiss
@@ -33,6 +57,11 @@ struct BlockEditor: View {
     @State private var scope = false
     @State private var deleting = false
     var existing:Bool { original?.id.isEmpty == false }
+    /// The earliest deadline this work should end before. A date of a repeating task other than the next has its own.
+    var due:Due? {
+        let tasks = ids.compactMap(model.state.item).filter { occurrence == nil || $0.nextOccurrenceId == occurrence }
+        return tasks.compactMap(\.deadline).min { $0.closes < $1.closes }
+    }
     var warning:Bool {
         model.state.dependencies.filter { ids.contains($0.to) }.contains { edge in
             guard let task = model.state.item(edge.from), !task.done else { return false }
@@ -44,12 +73,12 @@ struct BlockEditor: View {
         }
     }
     var body: some View {
-        EditorForm(title:existing ? "Edit work block" : "Schedule",enabled:block.durationMin > 0,save:{
+        EditorForm(title:existing ? "Edit work block" : "Work on it",enabled:block.durationMin > 0,save:{
             deleting = false
             if occurrence != nil { scope = true; return false }
             return commit("all")
         },changed:first != nil && block != first,isPrivate:!model.state.isPublic(ids)) {
-            Section("Work block") { BlockFields(block:$block) }
+            Section("Work block") { BlockFields(block:$block); LateWork(block:block,due:due) }
             if warning { Label("A prerequisite is scheduled to finish after this starts.",systemImage:"link").foregroundStyle(Color.signal) }
             if existing {
                 Button("Delete block",role:.destructive) {
@@ -58,7 +87,7 @@ struct BlockEditor: View {
                     else if commit("all") { dismiss() }
                 }
             }
-        }.onAppear { block = original ?? .new(model.now.addingTimeInterval(3600)); first = block }
+        }.onAppear { block = original ?? model.suggestWork(before:due); first = block }
         .confirmationDialog("Change repeating task",isPresented:$scope,titleVisibility:.visible) {
             Button("This one") { if commit("one") { dismiss() } }
             Button("This and future") { if commit("future") { dismiss() } }
@@ -202,13 +231,21 @@ struct BlockedDialog: View {
             Color.black.opacity(0.34).ignoresSafeArea().onTapGesture { model.blockedAction = nil }
             VStack(spacing:13) {
                 Image(systemName:"link").foregroundStyle(Color.muted)
-                Text("Complete anyway?").font(.head(22))
+                Text("Complete anyway?").font(.head(22)).multilineTextAlignment(.center)
                 Text(action.reason(model.state)).multilineTextAlignment(.center)
-                Text("The override is saved in your history.").font(.bodyText(14)).foregroundStyle(Color.muted)
+                Text("The override is saved in your history.").font(.bodyText(14)).foregroundStyle(Color.muted).multilineTextAlignment(.center)
                 Divider()
+                Button {
+                    model.blockedAction = nil
+                    if action.finishing { model.finish(action.ids,overrideBlocked:true) }
+                    else { model.toggle(action.ids,complete:true,confirmed:true,occurrence:action.occurrence,overrideBlocked:true) }
+                } label: { Text("Complete anyway").fullButton() }
                 HStack {
-                    Button("Cancel") { model.blockedAction = nil }.frame(maxWidth:.infinity,minHeight:44)
-                    Button { model.blockedAction = nil; model.toggle(action.ids,complete:true,confirmed:true,occurrence:action.occurrence,overrideBlocked:true) } label: { Text("Complete anyway").fullButton() }
+                    Button { model.blockedAction = nil } label: { Text("Cancel").frame(maxWidth:.infinity,minHeight:44).contentShape(Rectangle()) }
+                    if let task = action.blocker(model.state) {
+                        Button { model.view(task.id) } label: { Text("View").foregroundStyle(Color.blueInk).frame(maxWidth:.infinity,minHeight:44).contentShape(Rectangle()) }
+                            .accessibilityLabel("View \(task.title)")
+                    }
                 }
             }.padding(20).surface().frame(maxWidth:360).padding(24).accessibilityAddTraits(.isModal)
         }

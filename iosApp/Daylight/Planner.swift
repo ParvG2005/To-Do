@@ -136,7 +136,7 @@ enum Modal: Identifiable {
     case trackStart, trackEdit(Tracker), trackLog(LogContext)
     case capture(String?, String?, Bool), folder(String?), schedule([String]), move([String]), tags([String])
     case deadline([String]), block(String,WorkBlock,String?), repeatTask(String), links(String,Bool)
-    case postpone(PlanEvent), memory(Suggestion)
+    case postpone(PlanEvent), memory(Suggestion), catchUp
     case template(Recipe), pickTemplate, edit(Item)
     var id: String { String(describing: self) }
 }
@@ -158,7 +158,17 @@ struct PlanFocus: Equatable {
     private let clock: () -> Date
     var now: Date
     var state = LibraryState()
+    /// Now, next and missed work. Read with the library, never while drawing.
+    private(set) var focus = TodayFocus()
     var tab: SectionTab = .today
+    /// How far each tab was scrolled when it was left.
+    @ObservationIgnored var places = [SectionTab: CGFloat]()
+    /// Raised when an open tab is tapped again: that tab goes to its top.
+    private(set) var restarts = [SectionTab: Int]()
+    /// The day Plan lists tasks for; nil while it shows a longer period.
+    @ObservationIgnored var planDay: Date?
+    /// Tasks whose steps are folded away in an outline.
+    var closed = Set<String>()
     var path = [Page]()
     var planFocus: PlanFocus?
     /// Back label for screens opened from more than one place (Archived, Recently Deleted, Templates):
@@ -199,10 +209,20 @@ struct PlanFocus: Equatable {
     /// Open sheets with unsaved changes; true when the draft is, or could be, Private.
     var drafts = [UUID: Bool]()
     var error: String?
-    var toast: String?
+    /// The line above the capture bar. `change` is the save it reports, so its Undo reverses that and nothing else;
+    /// `task` is a new task the screen in front doesn't show.
+    struct Message: Equatable {
+        let text: String
+        var change: Int64?
+        var task: String?
+    }
+    var message: Message?
+    var toast: String? { message?.text }
     var confirmationOccurrence: String?
     var blockedAction: BlockedAction?
     var toConfirm = [String]()
+    var finishing: FinishQuestion?
+    var askingUndo = false
     var selected: Set<String> = []
     var selecting = false
     var lock = PrivateLock()
@@ -210,7 +230,13 @@ struct PlanFocus: Equatable {
     let health = TrackHealth()
     private var waitingOn = [String]()
     private var toastTask: _Concurrency.Task<Void, Never>?
-    struct Result: Decodable { let ok: Bool; let error, id: String?; var unblocked: [ReadyTask]? }
+    struct Result: Decodable {
+        let ok: Bool
+        let error, id: String?
+        var unblocked: [ReadyTask]?
+        var change: Int64?
+        var moved, late, left: Int?
+    }
     /// A dependent task whose last open prerequisite was just completed (never a locked Private one).
     struct ReadyTask: Decodable, Equatable { let id, title: String; var readyToStart: Bool? }
     /// Names of the open tasks a refused completion still waits on; empty when the reply doesn't list them.
@@ -237,12 +263,17 @@ struct PlanFocus: Equatable {
         now = clock()
         do { state = try JSONDecoder().decode(LibraryState.self, from: Data(store.snapshot().utf8)) }
         catch { self.error = "Unable to read your lists. " + error.localizedDescription }
+        readFocus()
+    }
+    private func readFocus() {
+        focus = (try? JSONDecoder().decode(TodayFocus.self, from: Data(store.focus().utf8))) ?? TodayFocus()
     }
     func listen() async {
         for await json in store.observe() {
             if let current = try? JSONDecoder().decode(LibraryState.self,from:Data(json.utf8)), current.unlocked == lock.isUnlocked {
                 state = current
                 now = clock()
+                readFocus()
             } else { reload() }
             reminders.requestRefresh()
             updateSurfaces()
@@ -271,9 +302,10 @@ struct PlanFocus: Equatable {
             selected.removeAll()
             selecting = false
             blockedAction = nil
+            finishing = nil
             toConfirm = []
             if !keep || modal != nil { path = [] }
-            toast = nil
+            message = nil
         }
         store.setUnlocked(unlocked: lock.isUnlocked)
         reload()
@@ -284,50 +316,159 @@ struct PlanFocus: Equatable {
             var payload = fields
             payload["op"] = op
             let data = try JSONSerialization.data(withJSONObject: payload)
-            let response = store.execute(command: String(decoding: data, as: UTF8.self))
-            let result = try JSONDecoder().decode(Result.self, from: Data(response.utf8))
-            guard result.ok else { waitingOn = Self.waitingOn(response); error = result.error ?? "Unable to save changes."; return false }
-            reload()
+            guard let result = receive(store.execute(command: String(decoding: data, as: UTF8.self))) else { return false }
             if op == "logEntry", let id = result.id,
                let entry = state.tracking.entries.first(where:{ $0.id == id && $0.source == "manual" }),
                let tracker = state.tracking.item(entry.trackerId),tracker.healthWrite {
                 _Concurrency.Task { await health.writeLatest(tracker,model:self,id:id) }
             }
-            reminders.requestRefresh()
-            showToast(Self.readyToast(result.unblocked ?? []) ?? toast)
+            show(result, toast, task: op == "createTask" ? result.id.flatMap { shows($0) ? nil : $0 } : nil)
             if ["moveTasks","deleteTasks","completeTasks","scheduleTasks","scheduleBlocks","tagTasks"].contains(op) { deselect() }
             return true
         } catch { self.error = error.localizedDescription; return false }
     }
-    private func showToast(_ toast: String?) {
-        self.toast = toast
-        toastTask?.cancel()
-        if toast != nil {
-            toastTask = _Concurrency.Task { [weak self] in
-                try? await _Concurrency.Task.sleep(for: .seconds(5))
-                if !_Concurrency.Task.isCancelled { self?.toast = nil }
-            }
+    /// Reads the answer to a save. nil when it was refused; `error` then says why.
+    private func receive(_ response: String) -> Result? {
+        guard let result = try? JSONDecoder().decode(Result.self, from: Data(response.utf8)) else {
+            error = "Unable to save changes."
+            return nil
         }
+        guard result.ok else {
+            waitingOn = Self.waitingOn(response)
+            error = result.error ?? "Unable to save changes."
+            return nil
+        }
+        reload()
+        reminders.requestRefresh()
+        return result
+    }
+    private func show(_ result: Result, _ text: String?, task: String? = nil) {
+        show((Self.readyToast(result.unblocked ?? []) ?? text).map { Message(text: $0, change: result.change, task: task) })
+    }
+    func show(_ message: Message?) {
+        self.message = message
+        toastTask?.cancel()
+        guard let message else { return }
+        var spoken = AttributedString(message.text)
+        spoken.accessibilitySpeechAnnouncementPriority = .high
+        AccessibilityNotification.Announcement(spoken).post()
+        let wait = Self.messageTime(voiceOver: UIAccessibility.isVoiceOverRunning)
+        toastTask = _Concurrency.Task { [weak self] in
+            try? await _Concurrency.Task.sleep(for: wait)
+            if !_Concurrency.Task.isCancelled { self?.message = nil }
+        }
+    }
+    /// Someone using VoiceOver needs time to hear the message and reach Undo.
+    static func messageTime(voiceOver: Bool) -> Duration { .seconds(voiceOver ? 30 : 8) }
+
+    /// Undo on the message: reverses the save it reports, or does nothing and says why.
+    func undoMessage() async {
+        guard let change = message?.change else { return }
+        var result = receive(store.undoChange(change: change))
+        if result == nil, error == "Unlock Private first", await unlock() {
+            error = nil
+            result = receive(store.undoChange(change: change))
+        }
+        show(Message(text: result == nil ? error ?? "Unable to save changes." : "Undone"))
+        error = nil
+    }
+    /// Shaking the phone happens by accident, so it only asks.
+    func shake() {
+        askingUndo = state.canUndo && modal == nil && toConfirm.isEmpty && finishing == nil && blockedAction == nil
     }
     func didApplyAssistantChanges() {
         reload()
         deselect()
         reminders.requestRefresh()
         updateSurfaces()
-        showToast("Changes applied")
+        show(Message(text: "Changes applied", change: store.lastChange()?.int64Value))
+    }
+    /// Opens a tab at the place it was left; the open one goes to its top.
+    func select(_ section: SectionTab) {
+        if tab == section && path.isEmpty { restarts[section, default: 0] += 1 }
+        path = []
+        tab = section
+        deselect()
+    }
+    /// Opens the task a message or question is about.
+    func view(_ id: String) {
+        message = nil
+        blockedAction = nil
+        path.append(.item(id))
+    }
+    /// Whether the screen in front already lists this task.
+    func shows(_ id: String) -> Bool {
+        guard let item = state.item(id) else { return false }
+        func planned(_ day: Date) -> Bool {
+            let plan = report(day, day)
+            return plan.unscheduled.contains(id) || plan.days.flatMap(\.events).contains { $0.taskId == id }
+                && !plan.overdue.contains { $0.taskId == id }
+        }
+        switch path.last {
+        case .item(let open): return item.parentId == open
+        case .folder(let list): return item.listId == list
+        case .some: return false
+        case nil: break
+        }
+        switch tab {
+        case .today: return planned(now)
+        case .inbox: return item.listId == nil && item.parentId == nil
+        case .plan: return planDay.map(planned) ?? false
+        case .lists, .track: return false
+        }
+    }
+    /// Moves everything that fell behind in one change.
+    func catchUp(_ events: [PlanEvent], to date: Date, time: String? = nil) -> Bool {
+        var request: [String: Any] = ["date": Dates.day(date), "items": events.map { event in
+            var item = ["taskId": event.taskId]
+            item["occurrenceId"] = event.occurrenceId
+            return item
+        }]
+        request["time"] = time
+        guard let data = try? JSONSerialization.data(withJSONObject: request),
+              let result = receive(store.catchUp(request: String(decoding: data, as: UTF8.self))) else { return false }
+        show(result, Self.caughtUp(moved: result.moved ?? 0, late: result.late ?? 0, left: result.left ?? 0))
+        return true
+    }
+    static func caughtUp(moved: Int, late: Int, left: Int) -> String {
+        var parts = ["\(moved) moved"]
+        if late > 0 { parts.append(late == 1 ? "1 now ends after its deadline" : "\(late) now end after their deadlines") }
+        if left > 0 { parts.append("older misses remain") }
+        return parts.joined(separator: " · ")
+    }
+    /// A block for `minutes` of work that leaves room before the deadline.
+    func suggestWork(before due: Due?, minutes: Int = 30) -> WorkBlock {
+        let deadline = due.flatMap { try? JSONSerialization.data(withJSONObject: $0.fields) }.map { String(decoding: $0, as: UTF8.self) }
+        let start = try? JSONDecoder().decode(Due.self, from: Data(store.suggestWork(deadline: deadline, minutes: Int32(minutes)).utf8))
+        guard let start else { return .new(now.addingTimeInterval(3600)) }
+        return WorkBlock(date: start.date, time: start.time, zone: start.zone, durationMin: minutes, epochMillis: start.epochMillis)
     }
     func deselect() { selecting = false; selected = [] }
-    func toggle(_ ids: [String], complete: Bool, confirmed: Bool = false, occurrence:String? = nil, overrideBlocked:Bool = false) {
-        if complete && !confirmed && ids.contains(where: { !state.children($0).isEmpty && state.item($0)?.done == false }) {
-            confirmationOccurrence = occurrence
-            toConfirm = ids
-            return
+    func toggle(_ ids: [String], complete: Bool, confirmed: Bool = false, occurrence:String? = nil, overrideBlocked:Bool = false, toast:String? = nil) {
+        if complete && !confirmed {
+            let repeating = state.repeatingSteps(in: ids)
+            if !repeating.isEmpty { finishing = FinishQuestion(ids: ids, names: repeating.map(\.title)); return }
+            if ids.contains(where: { !state.children($0).isEmpty && state.item($0)?.done == false }) {
+                confirmationOccurrence = occurrence
+                toConfirm = ids
+                return
+            }
         }
         var fields:[String:Any] = ["ids":ids,"done":complete,"overrideBlocked":overrideBlocked]
         fields["occurrenceId"] = occurrence
-        if !send("completeTasks",fields,toast:(ids.count > 1 || confirmed || selecting || overrideBlocked) ? "Tasks updated" : complete ? "Task completed" : nil), error == "Complete anyway?" {
+        if !send("completeTasks",fields,toast:toast ?? ((ids.count > 1 || confirmed || selecting || overrideBlocked) ? "Tasks updated" : complete ? "Task completed" : nil)), error == "Complete anyway?" {
             error = nil
             blockedAction = BlockedAction(ids:ids,occurrence:occurrence,waitingOn:waitingOn)
+        }
+    }
+    /// Completes a project and ends the repeating steps inside it, as one change.
+    func finish(_ ids: [String], overrideBlocked: Bool = false) {
+        if let result = receive(store.finish(ids: ids, overrideBlocked: overrideBlocked)) {
+            show(result, ids.count == 1 ? "Project finished" : "Tasks updated")
+            deselect()
+        } else if error == "Complete anyway?" {
+            error = nil
+            blockedAction = BlockedAction(ids: ids, occurrence: nil, waitingOn: waitingOn, finishing: true)
         }
     }
     /// Up to three likely lists for filing a task, best first (shared, offline).
