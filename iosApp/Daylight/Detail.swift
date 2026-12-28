@@ -70,6 +70,7 @@ struct DetailScreen: View {
                                                  state?.overdue == true ? "Overdue" : state?.dueSoon == true ? "Due soon" : nil].compactMap(\.self).joined(separator:", "))
                     }
                     LengthRow(item:item)
+                    FocusStartRow(item:item)
                     TaskPlanning(item:item)
                     TrackerTaskLink(taskId:id)
                     let children = model.state.children(id)

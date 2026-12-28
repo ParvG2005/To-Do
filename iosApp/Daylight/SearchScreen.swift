@@ -356,7 +356,7 @@ struct SearchFindings: View {
     private func sum(_ total: Int) -> some View { Text(counted(total, "result")).font(.bodyText(14)).foregroundStyle(Color.muted).padding(.vertical, 12) }
     private func buttons(_ selects: Bool) -> some View {
         HStack(spacing: 20) {
-            if let save { Button("Save as Smart List", action: save).frame(minHeight: 44) }
+            if let save { Button("Save as Smart List", action: save).frame(minHeight: 44).foregroundStyle(Color.blueInk) }
             if selects { Button("Select") { model.selecting = true }.frame(minHeight: 44) }
         }.font(.type(.labelLg)).foregroundStyle(Color.blueInk)
     }
@@ -364,8 +364,8 @@ struct SearchFindings: View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Nothing found").font(.type(.titleMd))
             Text(onlyTasks ? "Tasks appear here when they fit: \(model.words(filter))." : "Try fewer words or filters.").foregroundStyle(Color.muted)
-            if !onlyTasks { Button("Clear search") { desk.filter = SearchFilter() }.frame(minHeight: 44) }
-            if let save, filter.narrows { Button("Save as Smart List", action: save).frame(minHeight: 44) }
+            if !onlyTasks { Button("Clear search") { desk.filter = SearchFilter() }.frame(minHeight: 44).foregroundStyle(Color.blueInk) }
+            if let save, filter.narrows { Button("Save as Smart List", action: save).frame(minHeight: 44).foregroundStyle(Color.blueInk) }
         }.foregroundStyle(Color.ink).padding(.vertical, 16)
     }
     private func open(_ kind: String, _ id: String, _ filter: SearchFilter) {
@@ -455,10 +455,16 @@ struct MinuteChoices: View {
 }
 struct MinuteField: View {
     @Binding var typed: String
+    @FocusState private var focused: Bool
     var body: some View {
         HStack {
             Text("Other length")
-            TextField("Minutes", text: $typed).keyboardType(.numberPad).multilineTextAlignment(.trailing).accessibilityLabel("Minutes")
+            TextField("Minutes", text: $typed).keyboardType(.numberPad).multilineTextAlignment(.trailing).focused($focused).accessibilityLabel("Minutes")
+        }
+        // What stands there is replaced by what is typed: a tap beside the number would put the new digits in front of it.
+        .onChange(of: focused) {
+            guard focused, !typed.isEmpty else { return }
+            Task { UIApplication.shared.sendAction(#selector(UIResponder.selectAll(_:)), to: nil, from: nil, for: nil) }
         }
         if !typed.isEmpty, minutesTyped(typed) == nil { Text("Enter 1 to 1440 minutes.").font(.type(.bodySm)).foregroundStyle(Color.signal) }
     }

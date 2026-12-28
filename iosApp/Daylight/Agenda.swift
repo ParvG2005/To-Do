@@ -333,7 +333,7 @@ struct TaskGroup: View {
     var nested = false
     var query = ""
     var body: some View {
-        let outline = nested && items.contains { !model.state.children($0.id).isEmpty }
+        let outline = nested && items.contains { model.hasSteps($0.id) }
         VStack(spacing:0) {
             ForEach(items) { item in
                 if item.id != items.first?.id { Divider() }
@@ -392,9 +392,10 @@ struct TaskLine: View {
             .contextMenu {
                 if !model.isArchived && !model.selecting {
                     Button("Add step", systemImage:"plus") { if let add = extra.addStep { add() } else { model.modal = .capture(item.listId,item.id,false) } }
+                    if !item.done { Button("Start focus",systemImage:"timer") { model.focusOn(item) } }
                     ForEach(extra.actions) { action in Button(action.title,systemImage:action.icon,action:action.run) }
                     Button("File or nest",systemImage:"folder") { model.modal = .move([item.id]) }
-                    if model.state.repeatingParent(item.id) == nil {
+                    if model.repeatingParent(item.id) == nil {
                         Button("Deadline",systemImage:"flag") { model.modal = .deadline([item.id]) }
                         Button("Work on it",systemImage:"clock") { model.modal = .schedule([item.id]) }
                     }
@@ -429,7 +430,7 @@ struct TaskLine: View {
             meta(model.dueText(due,soon:soon),"flag")
                 .foregroundStyle(!item.done && due.overdue(at:model.now) ? Color.signal : soon ? Color.ink : Color.muted)
         }
-        if item.total > 1 || !model.state.children(item.id).isEmpty { Text("\(item.completed) of \(item.total)").monospacedDigit() }
+        if item.total > 1 || model.hasSteps(item.id) { Text("\(item.completed) of \(item.total)").monospacedDigit() }
         if let length = item.estimateMin { LengthText(length.durationLabel) }
         if let tag = item.tags.first { Text("#" + tag).padding(.horizontal,6).background(Color.tray,in:Capsule()) }
     }

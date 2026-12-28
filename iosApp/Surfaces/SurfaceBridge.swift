@@ -161,6 +161,9 @@ enum SurfaceBridge {
         return value
     }
 
+    /// The Focus session, read and changed through the locked store.
+    static func focus<T>(_ use: (DaylightStore) throws -> T) throws -> T { try use(store()) }
+
     private static func snapshot() throws -> SurfaceSnapshot {
         let raw = try store().snapshot()
         return try JSONDecoder().decode(SurfaceSnapshot.self, from: Data(raw.utf8))

@@ -163,6 +163,7 @@ enum Page: Hashable {
     case progress(ProgressRequest), progressTasks(String, ProgressRequest)
     /// A Smart List and its filter, a project or one branch of it, and the tasks one change made ready.
     case smart(String), smartFilter(String), project(String), ready([String])
+    case focus
     /// Has a text field on the page itself, so what is below it must stay above the keyboard.
     var takesTyping: Bool {
         switch self {
@@ -179,7 +180,7 @@ enum Modal: Identifiable {
     case shift(PlanEvent), overlap(Clash,String), over(String), priorities, evening
     case pickTemplate(lists: Bool), editTemplate(String), edit(Item)
     case editProfile, editGoal(String?)
-    case length(String)
+    case length(String), focusStart(FocusStart), focusMore
     var id: String { String(describing: self) }
 }
 enum SectionTab: String, CaseIterable { case today = "Today", inbox = "Inbox", lists = "Lists", plan = "Plan", track = "Track" }
@@ -203,6 +204,7 @@ struct PlanFocus: Equatable {
     /// Counts what was read into `state`, so a screen that reads more in the background knows when to read again.
     private(set) var changes = 0
     @ObservationIgnored private var sorted: (change: Int, items: [String: Item])?
+    @ObservationIgnored private var split: (change: Int, ids: Set<String>)?
     /// Every task that isn't deleted, by its ID.
     var tasksById: [String: Item] {
         if let sorted, sorted.change == changes { return sorted.items }
@@ -210,10 +212,29 @@ struct PlanFocus: Equatable {
         sorted = (changes, items)
         return items
     }
+    /// Asked by every row of a list, so it doesn't walk the library each time.
+    func hasSteps(_ id: String) -> Bool {
+        if let split, split.change == changes { return split.ids.contains(id) }
+        let ids = Set(tasksById.values.compactMap(\.parentId))
+        split = (changes, ids)
+        return ids.contains(id)
+    }
+    func repeatingParent(_ id: String) -> Item? {
+        var next = tasksById[id]?.parentId
+        while let parent = next.flatMap({ tasksById[$0] }) {
+            if parent.repeatRule != nil { return parent }
+            next = parent.parentId
+        }
+        return nil
+    }
     /// How each project was left: what is folded, whether finished steps show, and how far it was scrolled.
     @ObservationIgnored var projects = [String: ProjectPlace]()
     /// Now, next and missed work. Read with the library, never while drawing.
     private(set) var focus = TodayFocus()
+    /// The Focus session of this phone. The library doesn't report it, so it is read again whenever it can have changed.
+    var session: FocusSession?
+    /// A second session that waits for an answer.
+    var switching: FocusSwitch?
     var tab: SectionTab = .today
     /// How far each tab was scrolled when it was left.
     @ObservationIgnored var places = [SectionTab: CGFloat]()
@@ -351,6 +372,7 @@ struct PlanFocus: Equatable {
         do { state = try JSONDecoder().decode(LibraryState.self, from: Data(store.snapshot().utf8)) }
         catch { self.error = "Unable to read your lists. " + error.localizedDescription }
         readFocus()
+        readSession()
         readPerson()
     }
     private func readFocus() {
@@ -362,6 +384,7 @@ struct PlanFocus: Equatable {
                 state = current
                 now = clock()
                 readFocus()
+                readSession()
             } else { reload() }
             reminders.requestRefresh()
             updateSurfaces()
@@ -400,6 +423,7 @@ struct PlanFocus: Equatable {
             toConfirm = []
             if !keep || modal != nil { path = pages }
             message = nil
+            switching = nil
             projects = [:]
         }
         store.setUnlocked(unlocked: lock.isUnlocked)

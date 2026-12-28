@@ -120,9 +120,10 @@ extension Planner {
         if c.difference == 0 { return "Same as \(point)" }
         let n = abs(c.difference), more = c.difference > 0
         if what == "done" || what == "onTime" { return "\(more ? "Up" : "Down") \(counted(n, "point")) on \(point)" }
-        let text = what == "minutes" ? "\(n.durationLabel) \(more ? "more" : "less") than \(point)" : "\(n) \(more ? "more" : "fewer") than \(point)"
+        let time = ["minutes", "focus"].contains(what)
+        let text = time ? "\(n.durationLabel) \(more ? "more" : "less") than \(point)" : "\(n) \(more ? "more" : "fewer") than \(point)"
         // Two periods of another length are only fair by the day.
-        func rate(_ value: Double) -> String { what == "minutes" ? value.minutesLabel : value.plain }
+        func rate(_ value: Double) -> String { time ? value.minutesLabel : value.plain }
         return r.sameLength ? text : "\(text). \(rate(c.nowPerDay)) a day, \(rate(c.beforePerDay)) before"
     }
     func doneText(_ p: PeriodProgress) -> String {
@@ -248,6 +249,7 @@ struct ProgressBehind {
         case "missed": list("Not done on their date", p.missed, none: "Nothing here.")
         case "skipped": list("Skipped", p.skipped, none: "Nothing here.")
         case "added": list("Given a day after it began", p.added, plans: true, none: "Nothing here.")
+        case "focus": list("Measured on", p.focused, plans: true, none: "Nothing here.")
         case "overloaded": days = p.days.filter { p.overloaded.contains($0.date) }
         case "busiest": days = p.busiest.compactMap { date in p.days.first { $0.date == date } }
         case "days": days = p.days
@@ -257,6 +259,7 @@ struct ProgressBehind {
             halves(d.planned, d.done)
             list("Added on the day", d.added.filter { !d.finished.contains($0) }, plans: true)
             list("Finished without a plan", d.finished.filter { !d.planned.contains($0) })
+            if d.focusMinutes > 0 { list("Focus time · \(d.focusMinutes.durationLabel)", p.focused) }
         default:
             if let share = (part[0] == "list" ? p.byList : p.byPriority).first(where: { $0.key ?? "" == key }) { halves(share.planned, share.done) }
         }
@@ -281,6 +284,7 @@ struct ProgressBehind {
         case "missed": "Missed repeats"
         case "skipped": "Skipped"
         case "added": "Added on the day"
+        case "focus": "Focus time"
         case "overloaded": "Overloaded days"
         case "busiest": "Busiest days"
         case "days": "Each day"
@@ -461,6 +465,7 @@ struct ProgressScreen: View {
         }
         Text("Planned time").sectionLabel().padding(.top, 14)
         time(r)
+        if !p.focused.isEmpty { NumberRow(label: "Focus time", count: p.focusMinutes.durationLabel, note: model.changeText(r, "focus")) { open("focus") }.surface() }
         if r.period != "day" {
             Text("Planned and done").sectionLabel().padding(.top, 14)
             if let none = model.trendNone(r) { Hint(none) }

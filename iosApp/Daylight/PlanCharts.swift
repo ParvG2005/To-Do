@@ -161,6 +161,7 @@ struct LoadChart: View {
     }
     @ViewBuilder private func choices(_ event:PlanEvent, _ day:PlanDay) -> some View {
         Button("Open task",systemImage:"arrow.up.forward.square") { model.path.append(.item(event.taskId)) }
+        if !event.done, !event.locked { Button("Start focus",systemImage:"timer") { model.focusOn(event) } }
         Button(Planner.moveTitle,systemImage:"clock") { model.modal = .shift(event) }
         if event.overlap, let clash = Clash.all(day).first(where:{ $0.first.id == event.id || $0.second.id == event.id }) {
             Button("See what it overlaps",systemImage:"square.on.square") { model.modal = .overlap(clash,day.date) }

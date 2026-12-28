@@ -101,7 +101,7 @@ extension Planner {
         let value = url.lastPathComponent
         reload()
         switch action {
-        case "today","capture","search": break
+        case "today","capture","search","focus": break
         case "list","task":
             guard SearchRecord.publicItems(state).contains(where:{ $0.identifier == action + "/" + value }) else { return }
         case "log":
@@ -118,6 +118,7 @@ extension Planner {
             switch action {
             case "today": tab = .today
             case "capture": capture()
+            case "focus": if session != nil { path = [.focus] }
             case "search": tab = .inbox; path = [.search]
             case "task": path = [.item(value)]
             case "list": tab = .lists; path = [.folder(value)]

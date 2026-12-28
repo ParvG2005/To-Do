@@ -164,6 +164,15 @@ final class ProfileUITests: XCTestCase {
         let target = app.textFields["Tasks"]
         tap(target)
         target.typeText("8")
+        // Typing in a test hides the keyboard for a moment, and Save goal comes back with it to where the list was.
+        var last = CGRect.null
+        for _ in 0..<20 {
+            let save = app.buttons["Save goal"].frame
+            if save == last && app.keyboards.firstMatch.exists { break }
+            last = save
+            RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        }
+        for _ in 0..<4 where starting("List", in: app).frame.maxY > app.buttons["Save goal"].frame.minY - 40 { app.collectionViews.firstMatch.swipeUp(velocity: .slow) }
         tap(starting("List", in: app))
         tap(app.buttons["Placement"])
         seen("Finish 8 Placement tasks each week", in: app)

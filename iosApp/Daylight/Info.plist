@@ -18,6 +18,8 @@
 	<array>
 		<string>fetch</string>
 	</array>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
 	<key>NSHealthShareUsageDescription</key>
 	<string>Import workouts, sleep, water or menstrual flow into the trackers you choose.</string>
 	<key>NSHealthUpdateUsageDescription</key>

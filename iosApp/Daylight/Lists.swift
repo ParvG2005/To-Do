@@ -227,7 +227,7 @@ struct Branch: View {
     var outline = true
     @State private var target = false
     var body: some View {
-        let children = model.state.children(item.id).openFirst
+        let children = model.hasSteps(item.id) ? model.state.children(item.id).openFirst : []
         let expanded = !model.closed.contains(item.id)
         VStack(spacing:0) {
             HStack(spacing:0) {

@@ -112,7 +112,10 @@ struct ReminderReport: Decodable {
             category("dl.task", .init(identifier: "complete", title: "Complete")),
             category("dl.private", .init(identifier: "complete", title: "Complete", options: .authenticationRequired)),
             category("dl.quickLog", .init(identifier: "log", title: "Log")),
-            category("dl.log", .init(identifier: "log", title: "Log", options: [.foreground, .authenticationRequired]))
+            category("dl.log", .init(identifier: "log", title: "Log", options: [.foreground, .authenticationRequired])),
+            .init(identifier: FocusAlert.category, actions: [
+                .init(identifier: "more", title: "Add \(FocusSurface.more) min"), .init(identifier: "finish", title: "Finish")
+            ], intentIdentifiers: [])
         ])
     }
 
@@ -189,6 +192,8 @@ struct ReminderReport: Decodable {
         request.earliestBeginDate = model?.now.addingTimeInterval(4 * 3600)
         if batch.hasAlerts || !failures.isEmpty { try? BGTaskScheduler.shared.submit(request) }
         else { BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.identifier) }
+        FocusSurface.reminders = batch.scheduled
+        await FocusSurface.refresh()
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
@@ -200,6 +205,10 @@ struct ReminderReport: Decodable {
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse) async {
+        if let session = response.notification.request.content.userInfo[FocusAlert.key] as? String {
+            await FocusSurface.answer(response.actionIdentifier, session)
+            return
+        }
         guard let raw = response.notification.request.content.userInfo["delivery"] as? String else { return }
         let action = response.actionIdentifier
         let authenticated = response.notification.request.content.categoryIdentifier == "dl.private"
