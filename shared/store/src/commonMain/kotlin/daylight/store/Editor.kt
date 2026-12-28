@@ -165,10 +165,11 @@ internal class Editor(private val state: State, private val env: Environment, pr
 
     private fun changeTask(c: EditTask) {
         val t = task(c.id)
-        tasks[t.id] = t.copy(
+        val edited = t.copy(
             title = c.title?.trim() ?: t.title, notes = c.notes ?: t.notes, links = c.links?.clean() ?: t.links,
             priority = c.priority ?: t.priority, tags = c.tags?.clean() ?: t.tags
-        ).moveDeadline(if (c.clearDeadline) null else c.deadline?.let { series.deadline(t, it) } ?: t.deadline, now)
+        )
+        series.moveDeadline(edited, if (c.clearDeadline) null else c.deadline?.let { series.deadline(t, it) } ?: t.deadline)
     }
 
     private fun editList(c: EditList) {
@@ -379,6 +380,12 @@ internal class Editor(private val state: State, private val env: Environment, pr
         settle(before)
     }
 
+    fun setDeadline(change: DeadlineChange) {
+        val before = tasks.toMap()
+        series.setDeadline(task(change.id), change)
+        settle(before)
+    }
+
     fun catchUp(request: CatchUp): CaughtUp {
         val before = tasks.toMap()
         val result = CatchUpPlan(state, env, request, now, ::task).move()
@@ -427,7 +434,7 @@ internal class Editor(private val state: State, private val env: Environment, pr
                 state.forgotten.clear()
                 purged.add("memory:")
             }
-            is ScheduleTasks -> c.ids.forEach { tasks[it] = task(it).let { t -> t.moveDeadline(series.deadline(t, c.deadline), now) } }
+            is ScheduleTasks -> c.ids.map(::task).forEach { series.moveDeadline(it, series.deadline(it, c.deadline)) }
             is TagTasks -> c.ids.map(::task).forEach { tasks[it.id] = it.copy(tags = (it.tags + c.tags).clean()) }
             is DeleteTasks -> deleteTasks(c.ids)
             is CreateList -> {

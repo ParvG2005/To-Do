@@ -53,6 +53,7 @@ class HistoryTest {
         assertEquals("2026-12-13 20:00 90" to "2026-12-17 20:00 90", task(id).blockMoves.text().last())
         assertEquals(created + 3_600_000, task(id).blockMoves.last().at)
         assertTrue(task(id).deadlineMoves.isEmpty())
+        assertEquals("2026-12-20", task(id).deadline!!.date, "no way of moving work moves the deadline")
         // Undo takes the record back with the change
         run(Undo)
         assertEquals(4, task(id).blockMoves.size)

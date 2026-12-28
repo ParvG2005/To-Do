@@ -58,10 +58,12 @@ class PlanningEngine(
             if (ended(owner) && exceptions.values.any { it.taskId == owner.id && it.status == "done" }) task.total else 0
         } else tree.branch(task.id).count { it.id in occ.completedSteps && tree.childrenOf(it.id).isEmpty() }
         val done = if (owner == null) task.done else completed == task.total
+        val deadline = if (task == owner && occ != null) occ.deadline else task.deadline
         return task.copy(blockedBy = if (done) emptyList() else blocked, warning = warning,
             reopenedPrerequisite = done && blocked.isNotEmpty(), nextOccurrenceId = occ?.id,
             done = done, completed = completed, missed = missed, blocks = blocks,
-            deadline = if (task == owner && occ != null) occ.deadline else task.deadline)
+            deadline = deadline, dueSoon = !done && deadline?.isDueSoon(env.now(), zone) == true,
+            endsLate = !done && deadline != null && blocks.any { it.endsAfter(deadline, zone) })
     }
 
     /** A repeating task with no date left to do. Every date may have been done or skipped; a paused one is only resting. */
@@ -156,7 +158,8 @@ class PlanningEngine(
                 }
                 if (deadline != null) {
                     val day = deadline.localDate(zone)
-                    val event = PlanEvent(task.id, occ?.id, "deadline", null, deadline, 0, false, done, blockers, missed, status)
+                    val event = PlanEvent(task.id, occ?.id, "deadline", null, deadline, 0, false, done, blockers, missed, status,
+                        dueSoon = !done && !locked && deadline.isDueSoon(env.now(), zone))
                     if (!done && !locked && today in slots && deadline.isOverdue(env.now(), zone) && (!recurring || onlyOverdue)) {
                         overdue.add(event)
                     }
@@ -184,7 +187,8 @@ class PlanningEngine(
                         val timed = block.time != null
                         val minutes = if (!timed) 0 else ((right - left) / 60000).toInt()
                         enter(d, PlanEvent(task.id, occ?.id, "block", block, anchor, minutes, false, done, blockers, 0, status,
-                            segmentStart = if (timed) left else null, segmentEnd = if (timed) right else null), block.id)
+                            segmentStart = if (timed) left else null, segmentEnd = if (timed) right else null,
+                            endsLate = !done && !locked && deadline != null && block.endsAfter(deadline, zone)), block.id)
                         d = d.shift(1)
                     }
                 }

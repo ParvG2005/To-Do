@@ -127,8 +127,13 @@ class SeriesEngine(val env: Environment, val exceptions: Map<String, Occurrence>
     fun find(task: Task, id: String): Occurrence {
         require(id.startsWith(task.id + "@")) { "Occurrence belongs to a different task" }
         exceptions[id]?.let { return it }
+        return requireNotNull(planned(task, id)) { "Unknown occurrence" }
+    }
+
+    /** That date as the series alone gives it, before any change to it; null once the rule no longer has it. */
+    fun planned(task: Task, id: String): Occurrence? {
         val date = LocalDate.parse(id.substringAfter('@').take(10))
-        return requireNotNull(base(task, date, date).firstOrNull { it.id == id }) { "Unknown occurrence" }
+        return base(task, date, date).firstOrNull { it.id == id }
     }
 
     fun firstDay(task: Task): LocalDate {

@@ -158,6 +158,60 @@ internal class SeriesChanges(private val state: State, private val env: Environm
         return if (days == 0) placed else placed.copy(date = LocalDate.parse(placed.date).shift(days).toString()).validStart(t.zone())
     }
 
+    /** Gives the task [stored], in the form [deadline] returns. Repeats that were moved earlier follow. */
+    fun moveDeadline(t: Task, stored: Deadline?) {
+        if (t.repeatRule == null) tasks[t.id] = t.moveDeadline(stored, now)
+        else { tasks[t.id] = t; if (stored != t.deadline) reach(t, t.copy(deadline = stored)) }
+    }
+
+    fun setDeadline(t: Task, c: DeadlineChange) {
+        require(c.scope in setOf("one", "future", "all")) { "Choose this one, this and future, or all." }
+        val picked = c.deadline?.resolved(env.zone())
+        if (t.repeatRule == null && c.occurrenceId == null) { tasks[t.id] = t.moveDeadline(picked, now); return }
+        require(c.occurrenceId != null || c.scope == "all") { "Choose which date to change." }
+        val occ = c.occurrenceId?.let { series.find(t, it) } ?: series.due(t).first
+        if (c.scope == "one") {
+            if (occ != null && picked != occ.deadline) state.exceptions[occ.id] = occ.moved(deadline = picked, at = now)
+            return
+        }
+        val rule = requireNotNull(t.repeatRule) { "This task no longer repeats. Change this one only." }
+        // The series counts its deadline in days from each date it falls on, without what this one was moved by.
+        val due = picked?.within(t.zone())
+        val days = if (due == null) 0 else if (occ == null) LocalDate.parse(rule.startDate).daysUntil(LocalDate.parse(deadline(t, picked)!!.date))
+            else LocalDate.parse(occ.original.date).daysUntil(LocalDate.parse(due.date)) - drift(occ, series.planned(t, occ.id))
+        fun from(rule: RepeatRule) = due?.copy(date = LocalDate.parse(rule.startDate).shift(days).toString())?.validStart(rule.zone?.let(TimeZone::of) ?: env.zone())
+        val changed = if (c.scope == "future") t.split(occ!!).let { it.copy(deadline = from(it.repeatRule!!)) }
+            else t.copy(deadline = from(rule), versions = t.versions.map { it.copy(deadline = from(it.rule)) })
+        reach(t, changed)
+    }
+
+    private fun Deadline.within(zone: TimeZone) = epochMillis?.let {
+        val local = Instant.fromEpochMilliseconds(it).toLocalDateTime(zone)
+        Deadline(local.date.toString(), local.time.toString().take(5), zone.id, it)
+    } ?: this
+
+    /** How many days this one's deadline was moved from its place in the series. */
+    private fun drift(occ: Occurrence, planned: Occurrence?): Int {
+        val from = planned?.deadline
+        val to = occ.deadline
+        return if (from != null && to != null) LocalDate.parse(from.date).daysUntil(LocalDate.parse(to.date))
+            else if (planned != null && occ.blocks.isEmpty()) LocalDate.parse(planned.start.date).daysUntil(LocalDate.parse(occ.start.date)) else 0
+    }
+
+    /** Saves [changed] and brings its deadline to every open date that has a record of its own. */
+    private fun reach(t: Task, changed: Task) {
+        tasks[t.id] = changed
+        for (occ in state.exceptions.values.filter { it.taskId == t.id && it.active }) {
+            val now = series.planned(changed, occ.id) ?: continue
+            val before = series.planned(t, occ.id)
+            if (now.deadline == before?.deadline) continue
+            val days = drift(occ, before)
+            state.exceptions[occ.id] = occ.moved(deadline = now.deadline?.let {
+                it.copy(date = LocalDate.parse(it.date).shift(days).toString()).validStart(changed.zone())
+            }, at = this.now)
+        }
+    }
+
     fun block(t: Task, block: WorkBlock): WorkBlock {
         val placed = block.resolved(env.zone())
         val days = toSeries(t, placed.date)

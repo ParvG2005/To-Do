@@ -225,6 +225,29 @@ class DaylightStore @JvmOverloads internal constructor(
         edit("catchUp") { Saved(more = codec.encodeToJsonElement(it.catchUp(wanted)).jsonObject) }
     }
 
+    /** Sets or removes a deadline for one task, or for one, later or all dates of a repeating task: see
+     * [DeadlineChange]. Answers like [execute]. */
+    fun setDeadline(change: String): String = respond {
+        val wanted = codec.decodeFromString<DeadlineChange>(change)
+        edit("setDeadline") { it.setDeadline(wanted); Saved() }
+    }
+
+    /** A [DeadlineState] as JSON: the one place to read the deadline of a task or of one date of a repeating task.
+     * Without [occurrenceId] a repeating task answers for its next open date. Null when it can't be shown. */
+    fun deadline(id: String, occurrenceId: String?): String? {
+        val state = projectionState()
+        val task = state.tasks[id] ?: return null
+        if (task.deletedAt != null || !unlocked.value && state.lists[task.listId]?.isPrivate == true) return null
+        val engine = SeriesEngine(env, state.exceptions)
+        val occ = if (occurrenceId != null) runCatching { engine.find(task, occurrenceId) }.getOrNull() ?: return null
+            else if (task.repeatRule != null) engine.due(task).first else null
+        val due = if (occ != null) occ.deadline else task.deadline
+        val open = if (occ != null) occ.active else !task.done
+        return codec.encodeToString(DeadlineState(occ?.id, due, open && due?.isOverdue(env.now(), env.zone()) == true,
+            open && due?.isDueSoon(env.now(), env.zone()) == true,
+            open && due != null && (occ?.blocks ?: task.blocks).any { it.endsAfter(due, env.zone()) }))
+    }
+
     /** Reverses the change a result reported, and nothing else. Once a newer change is on top it does nothing. */
     fun undoChange(change: Long): String = respond {
         require(lastChange() == change) { "Something changed after that. Use Undo in the menu." }

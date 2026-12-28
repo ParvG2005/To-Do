@@ -106,7 +106,9 @@ import kotlinx.serialization.Serializable
     /** For a timed block: the part of the block that falls on this day, as epoch milliseconds [start, end).
      * A block that crosses midnight appears on each day it touches; [start] and [block] keep the whole block,
      * while [minutes] and this segment describe only this day's part. Null for deadlines, occurrences and all-day blocks. */
-    val segmentStart: Long? = null, val segmentEnd: Long? = null
+    val segmentStart: Long? = null, val segmentEnd: Long? = null,
+    /** On a deadline: it is near. On a block: the work ends after its deadline. Never set on finished or locked work. */
+    val dueSoon: Boolean = false, val endsLate: Boolean = false
 )
 @Serializable data class DayPlan(
     val date: String, val minutes: Int, val capacity: Int, val recurringMinutes: Int, val commitments: Int,

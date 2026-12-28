@@ -57,7 +57,9 @@ data class Deadline(
     /** What the series was each time "All" replaced it. */
     @EncodeDefault(NEVER) val earlierRules: List<EarlierRule> = emptyList(),
     /** The template this task was made from. */
-    @EncodeDefault(NEVER) val sourceTemplate: String? = null
+    @EncodeDefault(NEVER) val sourceTemplate: String? = null,
+    /** Worked out when the task is read, like [warning]: its deadline is near, or its work is planned past it. */
+    @EncodeDefault(NEVER) val dueSoon: Boolean = false, @EncodeDefault(NEVER) val endsLate: Boolean = false
 ) {
     /** Sets the deadline and, when a one-off task's existing deadline changes, logs the move. A first deadline
      *  is not a move, and repeating tasks keep their own per-occurrence history. The log keeps the first move
