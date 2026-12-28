@@ -208,7 +208,8 @@ internal fun requirePromptTargets(input: String, calls: Collection<AssistantCall
         array.mapNotNull { it.jsonObject["id"]?.jsonPrimitive?.contentOrNull }
     }.toSet()
     fun check(id: String?) {
-        if (id != null && !id.startsWith('$')) require(id in visible)
+        if (id != null && !id.startsWith('$') && id !in visible)
+            throw AssistantReason("I can’t find that one. What is it called in the app?")
     }
     for (call in calls) {
         val args = call.arguments

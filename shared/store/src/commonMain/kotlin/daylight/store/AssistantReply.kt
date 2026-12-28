@@ -25,7 +25,7 @@ internal class AssistantReply(private val scope: AssistantContext) {
         return if (open.size > 1 && !reopening.containsMatchIn(words(said))) open else group
     }
 
-    private fun which(tasks: List<Task>): String {
+    fun which(tasks: List<Task>): String {
         fun place(t: Task) = t.parentId?.let { state.tasks[it] }?.let { "under “${it.title}”" }
             ?: "in ${state.lists[t.listId]?.name ?: "Inbox"}"
         fun date(t: Task) = if (t.repeatRule != null) "that repeats" else t.deadline?.let { "due " + state.said(it, env, " at ") } ?: "with no date"
@@ -123,7 +123,7 @@ internal class AssistantReply(private val scope: AssistantContext) {
         val alreadyClaim = Regex("""\balready\b""")
         val doneClaim = Regex("""\balready (been )?(marked )?(as )?(complete|completed|done|finished|ticked|checked)\b""")
         val priorityClaim = Regex("""\b(high|medium|low) priority\b""")
-        val dueClaim = Regex("""\balready (due|scheduled)\b|\bdeadline is already\b""")
+        val dueClaim = Regex("""\balready (due|scheduled)\b|\bdeadline is already\b|\balready has (this|that) (time|date)\b""")
         val weekdays = listOf("sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday")
         val weekClaim = Regex("""\bweek already starts on (${weekdays.joinToString("|")})\b""")
         val themeClaim = Regex("""\b(theme|appearance|(dark|light) mode)\b""")
