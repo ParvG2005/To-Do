@@ -194,9 +194,10 @@ class AssistantClientTest {
         client.ask(REQUEST, AssistantTier.FLASH) {}
         val prompts = http.calls.filter { it.url.endsWith("/v1/count") }.map { it.field("prompt") }
         assertTrue(prompts.isNotEmpty())
-        // The fitter retries trimmed prompts; an empty library renders the same prompt at every level.
+        // The fitter retries trimmed prompts; an empty library renders the same prompt at every level but the last,
+        // which leaves out empty sections.
         assertEquals(prompts.distinct(), prompts)
-        assertEquals(1, prompts.size)
+        assertEquals(2, prompts.size)
     }
 
     @Test fun thinkUnavailableNeverSilentlyUsesAnotherModel() = scenario {
