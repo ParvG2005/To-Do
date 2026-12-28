@@ -73,13 +73,18 @@ class PlanningEngine(
      * place in time without a title and is never listed as missed. */
     fun focus(unlocked: Boolean): TodayFocus {
         val now = env.now().toEpochMilliseconds()
+        val (current, next) = nowAndNext(unlocked)
+        return TodayFocus(current, next, if (unlocked) missedWork(now) else
+            missedWork(now).filter { lists[tasks.getValue(it.taskId).listId]?.isPrivate != true })
+    }
+
+    fun nowAndNext(unlocked: Boolean): Pair<PlanEvent?, PlanEvent?> {
+        val now = env.now().toEpochMilliseconds()
         val today = env.today()
         val events = plan(today, today.shift(1), null, null, unlocked).days.flatMap { it.events }.filter { !it.done && it.start.time != null }
         val current = events.filter { e -> e.block?.let { it.epochMillis!! <= now && now < it.ends(zone) } == true }
             .maxByOrNull { it.start.moment(zone) }
-        val next = events.filter { it.start.moment(zone) > now }.minByOrNull { it.start.moment(zone) }
-        return TodayFocus(current, next, if (unlocked) missedWork(now) else
-            missedWork(now).filter { lists[tasks.getValue(it.taskId).listId]?.isPrivate != true })
+        return current to events.filter { it.start.moment(zone) > now }.minByOrNull { it.start.moment(zone) }
     }
 
     /** Work with every block in the past, unless its deadline has passed too: that one is Overdue already. A repeating

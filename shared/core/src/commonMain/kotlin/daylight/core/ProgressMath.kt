@@ -117,7 +117,7 @@ internal class ProgressMath(private val items: WorkItems, private val loads: Day
         }
 
         fun of(part: (Lists) -> Set<String>) = days.flatMapTo(linkedSetOf()) { part(it) }.toList()
-        val begun = days.take(s.reached - s.first + 1)
+        val begun = days.take(maxOf(0, s.reached - s.first + 1))
         val planned = begun.flatMapTo(linkedSetOf()) { it.planned }.toList()
         val finished = items.all.filter { !it.locked && it.doneAt != null && s.happened(it.doneAt) }.mapTo(mutableSetOf()) { it.id }
         val done = planned.filter { it in finished }
@@ -175,10 +175,18 @@ internal class ProgressMath(private val items: WorkItems, private val loads: Day
         it.gone > today && it.dueDay != null && it.dueDay in today..today + 7 && it.closes!! >= clock }.sortedBy { it.closes }.map { it.id }
 }
 
+/** More focus time is neither better nor worse. */
+internal fun focusChange(now: PeriodProgress, before: PeriodProgress): ProgressChange {
+    val nothing = before.focusMinutes == 0 || now.length == 0
+    return ProgressChange("focus", now.focusMinutes, before.focusMinutes, if (nothing) 0 else now.focusMinutes - before.focusMinutes, null, nothing,
+        now.focusMinutes.toDouble() / maxOf(1, now.length), before.focusMinutes.toDouble() / maxOf(1, before.length), null)
+}
+
 private val falling = setOf("postponed", "carriedOver", "missed", "overloaded")
 
 internal fun changes(now: PeriodProgress, before: PeriodProgress): List<ProgressChange> {
-    val empty = with(before) { planned.isEmpty() && finished.isEmpty() && added.isEmpty() && postponed.isEmpty() && minutes == 0 }
+    // Days that have not begun can't be more or less than others.
+    val empty = now.length == 0 || with(before) { planned.isEmpty() && finished.isEmpty() && added.isEmpty() && postponed.isEmpty() && minutes == 0 }
     fun change(what: String, a: Int, b: Int, percent: Boolean, nothing: Boolean): ProgressChange {
         val difference = if (nothing) 0 else a - b
         return ProgressChange(what, a, b, difference, difference.takeIf { percent && !nothing }, nothing, if (percent) 0.0 else a.toDouble() / maxOf(1, now.length),
@@ -188,7 +196,7 @@ internal fun changes(now: PeriodProgress, before: PeriodProgress): List<Progress
     }
     fun count(what: String, size: (PeriodProgress) -> Int) = change(what, size(now), size(before), false, empty)
     fun percent(what: String, value: (PeriodProgress) -> Int?) =
-        change(what, value(now) ?: 0, value(before) ?: 0, true, value(now) == null || value(before) == null)
+        change(what, value(now) ?: 0, value(before) ?: 0, true, now.length == 0 || value(now) == null || value(before) == null)
     fun PeriodProgress.full() = days.take(length).count { it.over > 0 }
     return listOf(count("planned") { it.planned.size }, count("finished") { it.finished.size }, percent("done") { it.percent }, percent("onTime") { it.onTimePercent },
         count("postponed") { it.postponed.size }, count("carriedOver") { it.carriedOver.size }, count("missed") { it.missed.size },

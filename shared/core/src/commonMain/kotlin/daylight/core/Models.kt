@@ -61,6 +61,8 @@ data class Deadline(
     @EncodeDefault(NEVER) val earlierRules: List<EarlierRule> = emptyList(),
     /** The template this task was made from. */
     @EncodeDefault(NEVER) val sourceTemplate: String? = null,
+    /** How long the person thinks it takes. Without it the length of the planned work stands in. */
+    @EncodeDefault(NEVER) val estimateMin: Int? = null,
     /** Worked out when the task is read, like [warning]: its deadline is near, or its work is planned past it. */
     @EncodeDefault(NEVER) val dueSoon: Boolean = false, @EncodeDefault(NEVER) val endsLate: Boolean = false
 ) {
@@ -155,7 +157,13 @@ internal fun List<BlockMove>.logged(from: List<WorkBlock>, to: List<WorkBlock>, 
     @EncodeDefault(NEVER) val noCapacity: List<Int> = emptyList(),
     @EncodeDefault(NEVER) val workHours: WorkHours? = null,
     /** In the order the person keeps them. A snapshot leaves them out: read them with goals(). */
-    @EncodeDefault(NEVER) val goals: List<Goal> = emptyList()
+    @EncodeDefault(NEVER) val goals: List<Goal> = emptyList(),
+    /** In the order the person keeps them. A snapshot leaves them out: read them with smartLists(). */
+    @EncodeDefault(NEVER) val smartLists: List<SmartList> = emptyList(),
+    /** By tracker. A snapshot leaves them out: read them with quickLogs(). */
+    @EncodeDefault(NEVER) val trackerChoices: Map<String, TrackerChoices> = emptyMap(),
+    /** Read it with appPreferences(), which fills in the defaults. */
+    @EncodeDefault(NEVER) val screen: ScreenPreferences = ScreenPreferences()
 ) {
     val capacities: List<Int?> get() = capacity.mapIndexed { i, minutes -> minutes.takeIf { i + 1 !in noCapacity } }
 

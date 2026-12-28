@@ -173,7 +173,8 @@ struct TrackLog: View {
             guard !field.hidden,field.type != "derived",var value = values[field.id] else { return nil }
             if ["count","number","duration"].contains(field.type),let n = Double(value.value.replacingOccurrences(of:",",with:".")) {
                 let stored = field.convert(n,storing:true)
-                value.value = String(field.unit == "glasses" ? (stored*10).rounded()/10 : stored)
+                // Glasses are kept to the millilitre, as in the shared TrackMath.stored.
+                value.value = String(field.unit == "glasses" ? (stored*250).rounded()/250 : stored)
             }
             return value
         }

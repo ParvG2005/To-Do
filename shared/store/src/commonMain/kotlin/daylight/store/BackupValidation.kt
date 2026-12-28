@@ -62,6 +62,7 @@ private fun checkAlerts(values: List<Alert>) {
 internal fun checkTask(task: Task, zone: TimeZone) {
     require(task.id.isNotBlank() && task.title.isNotBlank() && task.priority in setOf("none","low","medium","high"))
     require(!task.trashRoot || task.deletedAt != null)
+    require(task.estimateMin == null || task.estimateMin in 1..1440)
     require(task.readyToStart == task.alerts.any { it.kind == "ready-to-start" })
     validateDeadline(task.deadline, zone)
     for (moves in listOf(task.deadlineMoves, task.otherDeadlineMoves)) checkDeadlineMoves(moves, zone)
@@ -156,7 +157,7 @@ private fun State.checkTracker(t: Tracker, env: Environment) {
 internal fun State.validateBackup(env: Environment) {
     val zone = env.zone()
     val ids = hashSetOf<String>()
-    for (map in listOf(lists,tasks,trackers,trackEntries,templates,ranges,excuses)) {
+    for (map in listOf(lists,tasks,trackers,trackEntries,templates,ranges,excuses,focusTimes)) {
         for (id in map.keys) require(id.isNotBlank() && ids.add(id))
     }
     lists.values.forEach { require(it.name.isNotBlank()) }
@@ -192,6 +193,7 @@ internal fun State.validateBackup(env: Environment) {
         for (moves in listOf(occ.startMoves, occ.deadlineMoves, occ.otherDeadlineMoves)) checkDeadlineMoves(moves, zone)
         occ.completedZone?.let(TimeZone::of)
     }
+    focusTimes.values.forEach { it.validate(); require(it.taskId in tasks) }
     presets.values.forEach { validateSetup(it, zone) }
     memory.values.forEach { m ->
         validateSetup(m.value, zone)
@@ -225,6 +227,9 @@ internal fun State.validateBackup(env: Environment) {
             goal.validate()
             require((goal.trackerId == null || goal.trackerId in trackers) && goal.versions.all { it.rule.listId == null || it.rule.listId in lists })
         }
+        require(smartLists.distinctBy { it.id }.size == smartLists.size)
+        for (smart in smartLists) { smart.validate(); require(smart.filter.listId.let { it == null || it == SearchFilter.INBOX || it in lists }) }
+        require(trackerChoices.keys.all { it in trackers })
         require(noCapacity.all { it in 1..7 } && noCapacity.distinct() == noCapacity)
         capacityChanges.forEach { date(it.since); require(it.from.size == 7 && it.to.size == 7) }
         with(alertDefaults) {

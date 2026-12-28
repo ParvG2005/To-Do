@@ -1,0 +1,90 @@
+package com.parvg.daylight
+
+import android.app.Application
+import com.parvg.daylight.surfaces.*
+import daylight.core.*
+import daylight.store.*
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.*
+import org.junit.Assert.assertTrue
+import java.time.ZonedDateTime
+
+/** Two weeks of a student before placements, made day by day so that its history is real. It ends on Wednesday
+ * 16 Dec 2026 at 10:29 UTC; weeks start on Monday and a day holds six hours. Thursday has more than fits. */
+class SampleLibrary(app: Application) {
+    var now: ZonedDateTime = ZonedDateTime.parse("2026-12-05T18:00:00Z")
+    val store: DaylightStore = openTestStore(app, Environment(now = { kotlinx.datetime.Instant.fromEpochMilliseconds(now.toInstant().toEpochMilli()) },
+        zone = { kotlinx.datetime.TimeZone.UTC }, systemFirstWeekday = { 2 }))
+    val tasks = mutableMapOf<String, String>()
+    val lists = mutableMapOf<String, String>()
+    val goals = mutableListOf<String>()
+
+    private class Plan(val title: String, val list: String, val day: Int, val time: String?, val minutes: Int, val due: Int? = null, val done: String? = null,
+                       val priority: String = "none", val tag: String? = null)
+    private val before = listOf(
+        Plan("Aptitude set 1", "Placement", 7, "09:00", 90, 8, "07T10:40", "high", "practice"),
+        Plan("Operating systems notes", "Semester", 7, "14:00", 120, null, "07T16:05"),
+        Plan("Resume draft", "Placement", 8, "10:00", 120, 9, "08T12:10", "high"),
+        Plan("Lab record 6", "Semester", 8, "15:00", 60, 9, "10T09:20", "medium"),
+        Plan("Array problems", "Placement", 9, "09:00", 90, null, "09T11:00", "medium", "practice"),
+        Plan("Groceries", "Home", 9, "18:00", 45, null, null),
+        Plan("DBMS assignment", "Semester", 10, "10:00", 150, 11, "11T21:30", "high"),
+        Plan("Mock interview 1", "Placement", 11, "16:00", 60, null, "11T17:10", "high"),
+        Plan("Laundry", "Home", 12, "11:00", 45, null, "12T12:00"),
+        Plan("Aptitude set 2", "Placement", 12, "15:00", 90, 13, null, "medium", "practice"))
+    private val week = listOf(
+        Plan("Linked list problems", "Placement", 14, "09:00", 90, null, "14T10:50", "medium", "practice"),
+        Plan("Resume review", "Placement", 14, "14:00", 60, 15, "14T15:20", "high"),
+        Plan("Lab record 7", "Semester", 14, "16:00", 60, 16, "15T09:30", "medium"),
+        Plan("Computer networks notes", "Semester", 15, "10:00", 120, null, "15T12:15"),
+        Plan("Aptitude set 3", "Placement", 15, "15:00", 90, 16, null, "medium", "practice"),
+        Plan("Hostel fee", "Home", 15, null, 30, 14, null, "high"),
+        Plan("Graph problems", "Placement", 16, "09:00", 60, null, "16T10:05", "medium", "practice"),
+        Plan("Mock interview 2", "Placement", 16, "11:00", 60, 16, null, "high"),
+        Plan("Seminar slides", "Semester", 16, "11:30", 90, 18, null, "high"),
+        Plan("Compiler design assignment", "Semester", 17, "09:00", 180, 18, null, "high"),
+        Plan("Company research", "Placement", 17, "13:00", 120, null, null, "medium"),
+        Plan("Tree problems", "Placement", 17, "15:00", 150, null, null, "medium", "practice"),
+        Plan("Groceries again", "Home", 18, "18:00", 45, null, null),
+        Plan("Aptitude set 4", "Placement", 19, "10:00", 90, 20, null, "low", "practice"))
+
+    private fun day(n: Int) = "2026-12-" + n.toString().padStart(2, '0')
+    fun at(time: String) { now = ZonedDateTime.parse("2026-12-${time}:00Z") }
+    fun save(command: Command) = store.command(command).also { assertTrue(it.toString(), it.succeeded) }.resultId.orEmpty()
+    private fun ok(answer: String) = codec.parseToJsonElement(answer).jsonObject.also { assertTrue("$it", it.getValue("ok").jsonPrimitive.boolean) }["id"]?.jsonPrimitive?.contentOrNull.orEmpty()
+    private fun add(plans: List<Plan>) = plans.forEach { p ->
+        tasks[p.title] = save(CreateTask(p.title, lists[p.list], tags = listOfNotNull(p.tag), priority = p.priority,
+            block = WorkBlock(date = day(p.day), time = p.time, durationMin = p.minutes), deadline = p.due?.let { Deadline(day(it)) }))
+    }
+    private fun finish(plans: List<Plan>, until: String, also: Map<String, () -> Unit> = emptyMap()) =
+        (plans.mapNotNull { p -> p.done?.let { it to { save(CompleteTasks(listOf(tasks.getValue(p.title)), true)); Unit } } } + also.toList())
+            .filter { it.first <= until }.sortedBy { it.first }.forEach { (time, run) -> at(time); run() }
+    private fun move(title: String, to: Int, time: String) {
+        val block = store.readSnapshot().tasks.single { it.id == tasks[title] }.blocks.single()
+        save(EditBlock(tasks.getValue(title), block.copy(date = day(to), time = time, epochMillis = null)))
+    }
+
+    init {
+        save(Settings(timeFormat = "12", firstWeekday = 2))
+        ok(store.saveProfile("""{"name":"Asha"}"""))
+        for ((name, color) in listOf("Placement" to "blue", "Semester" to "purple", "Home" to "moss")) lists[name] = save(CreateList(name, color = color))
+        val water = save(SaveTracker(TrackStarters.all(day(5)).first { it.starterKind == "water" }))
+        val run = save(CreateTask("Morning run", block = WorkBlock(date = day(7), time = "06:30", durationMin = 30), repeatRule = RepeatRule("daily", day(7))))
+        tasks["Morning run"] = run
+        for (goal in listOf(GoalInput(metric = "finish", target = 8.0, period = "week", listId = lists["Placement"]),
+            GoalInput(metric = "overload", target = 1.0, period = "week", atMost = true), GoalInput(metric = "tracker", trackerId = water),
+            GoalInput(metric = "deadlines", target = 90.0, period = "week"))) goals += ok(store.saveGoal(codec.encodeToString(goal)))
+        for (id in goals.take(3)) ok(store.pinGoal(id, true))
+        at("06T20:00"); add(before)
+        val runs = listOf(7, 8, 10, 11, 14, 15, 16).associate { n -> day(n).takeLast(2) + "T07:05" to { save(CompleteTasks(listOf(run), true, occurrenceId = "$run@${day(n)}")); Unit } }
+        val moved = mapOf("08T21:00" to { move("Groceries", 10, "18:00") }, "10T08:00" to { move("Groceries", 13, "18:00") }, "13T08:30" to { move("Aptitude set 2", 14, "18:00") })
+        finish(before, "13T19:59", runs.filterKeys { it < "13T19:59" } + moved)
+        at("13T20:00"); add(week)
+        val glasses = mapOf("15T20:00" to { save(LogEntry(water, listOf(TrackValue("amount", "7")), at = now.toInstant().toEpochMilli())); Unit },
+            "16T10:00" to { save(LogEntry(water, listOf(TrackValue("amount", "4")), at = now.toInstant().toEpochMilli())); Unit })
+        finish(week, "16T10:28", runs.filterKeys { it > "13T19:59" } + glasses)
+        at("16T10:29")
+    }
+
+    fun planner(app: Application) = Planner(app, store).apply { secure = true; clock = { this@SampleLibrary.now }; now = this@SampleLibrary.now; selectedDate = today; refresh() }
+}

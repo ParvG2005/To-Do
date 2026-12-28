@@ -38,7 +38,10 @@ struct TodayScreen: View {
                         }
                         Spacer()
                     }
-                    Menu { HistoryButtons() } label: { Image(systemName:"ellipsis").frame(width:44,height:44) }.accessibilityLabel("More")
+                    Menu {
+                        Button("Start from a template",systemImage:"doc.on.doc") { model.path.append(.templates) }
+                        HistoryButtons()
+                    } label: { Image(systemName:"ellipsis").frame(width:44,height:44) }.accessibilityLabel("More")
                     Button { model.path.append(.settings) } label: { Image(systemName:"gearshape").font(.title3).frame(width:44,height:44) }.accessibilityLabel("Settings")
                 }.foregroundStyle(Color.ink)
                 let behind = (late + missed).contains { !$0.locked }
@@ -76,10 +79,7 @@ struct TodayScreen: View {
                             Button { model.capture() } label: {
                                 Label(model.state.tasks.isEmpty ? "Capture your first task" : "Capture a task",systemImage:"plus").fullButton()
                             }.accessibilityIdentifier("FirstCapture")
-                            // Only offered when there is a template to start from; otherwise it led to an empty screen.
-                            if !model.state.templates.isEmpty {
-                                Button("Start from a template") { model.path.append(.templates) }.foregroundStyle(Color.blueInk).font(.bodyText(16,bold:true)).frame(minHeight:44)
-                            }
+                            Button("Start from a template") { model.path.append(.templates) }.foregroundStyle(Color.blueInk).font(.bodyText(16,bold:true)).frame(minHeight:44)
                         }.anchorPreference(key: AssistantAvoidance.self, value: .bounds) { $0 }
                     }.padding(24).surface().frame(maxWidth:400).frame(maxWidth:.infinity).padding(.top,48)
                 }
@@ -394,7 +394,7 @@ struct TaskLine: View {
                         Button("Deadline",systemImage:"flag") { model.modal = .deadline([item.id]) }
                         Button("Work on it",systemImage:"clock") { model.modal = .schedule([item.id]) }
                     }
-                    Button("Save as template",systemImage:"doc.on.doc") { model.send("saveTemplate",["id":item.id],toast:"Template saved") }
+                    Button("Save as template",systemImage:"doc.on.doc") { model.taskToTemplate(item.id) }
                     Button("Delete",systemImage:"trash",role:.destructive) { model.send("deleteTasks",["ids":[item.id]],toast:"Task deleted") }
                 }
             }

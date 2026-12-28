@@ -73,7 +73,12 @@ private val fonts = Typography(
     MaterialTheme(colorScheme=scheme,typography=fonts) { CompositionLocalProvider(LocalContentColor provides ink,content=content) }
 }
 
-@Composable fun Header(title:String, back:(()->Unit)?=null, subtitle:String?=null, actions:@Composable RowScope.()->Unit={}) {
+/** With [profile] this is the header of a main screen, and the avatar stands at its end. */
+@Composable fun Header(title:String, back:(()->Unit)?=null, subtitle:String?=null, profile:Planner?=null, greeting:String?=null, actions:@Composable RowScope.()->Unit={}) {
+    if(profile!=null) return TitleBar(profile,Modifier.padding(start=20.dp,end=8.dp,top=10.dp,bottom=10.dp),actions=actions) {
+        Text(title,style=type.headlineMedium)
+        for(line in listOfNotNull(greeting,subtitle)) Text(line,Modifier.spoken(line),style=type.bodySmall,color=colors.secondary)
+    }
     Row(Modifier.fillMaxWidth().padding(start=if(back==null)20.dp else 6.dp,end=8.dp,top=10.dp,bottom=10.dp),verticalAlignment=Alignment.CenterVertically) {
         if(back!=null) Action(Icons.Rounded.ArrowBack,"Back",back)
         Column(Modifier.weight(1f)) {

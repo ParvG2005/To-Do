@@ -103,7 +103,7 @@ struct NewTask: Codable, Equatable {
 
     /// Steps as the shared store takes them. Blank rows are left out, and what was under them moves up.
     var tree: [[String: Any]] {
-        let rows = steps.filter { !$0.title.clean.isEmpty }
+        let rows = steps.named
         func under(_ from: Int, _ depth: Int) -> ([[String: Any]], Int) {
             var made = [[String: Any]](), i = from
             while i < rows.count, rows[i].depth >= depth {
@@ -122,6 +122,12 @@ extension [String] {
 extension [NewStep] {
     /// Where the rows under `at` end.
     func branchEnd(_ at: Int) -> Int { indices.first { $0 > at && self[$0].depth <= self[at].depth } ?? count }
+    /// Without the rows that have no name. What was under them moves up.
+    var named: [NewStep] {
+        var rows = self
+        for i in indices.reversed() where self[i].title.clean.isEmpty { rows.nest(i, by: -1); rows.remove(at: i) }
+        return rows
+    }
     /// Moves the row `at` and everything under it one level in or out.
     mutating func nest(_ at: Int, by: Int) { for i in at..<branchEnd(at) { self[i].depth += by } }
     /// The row that takes `at` in when it moves one level in: the nearest one above on the same level.
@@ -166,6 +172,8 @@ struct Reading {
 @Observable @MainActor final class Creation {
     private let model: Planner
     let parent: String?
+    /// Set when the fields are those of a step in a template.
+    let scene: StepScene?
     var task: NewTask
     private(set) var parsed = CaptureResult(title: "", deadline: nil, suggestions: [])
     /// The title and list `parsed` was read from. Reading runs in the shared core on the main thread, so the sheet
@@ -181,8 +189,9 @@ struct Reading {
     /// Added or discarded: nothing more is saved from this sheet.
     private var closed = false
 
-    init(_ model: Planner, parent: String?, start: NewTask) {
+    init(_ model: Planner, parent: String?, start: NewTask, scene: StepScene? = nil) {
         self.model = model
+        self.scene = scene
         self.parent = parent
         task = start
         kept = start
@@ -205,10 +214,11 @@ struct Reading {
         return now.started && now != carried
     }
     /// A step is never the one draft: it belongs to the task it was opened from.
-    var keeps: Bool { parent == nil }
+    var keeps: Bool { parent == nil && scene == nil }
     var ready: Bool { !task.input.isEmpty && !closed }
     var isPrivate: Bool {
-        !model.state.isPublic([parent].compactMap(\.self) + task.waitsOn + task.holdsUp) || !model.state.isPublicList(task.listId)
+        if let scene { return scene.isPrivate }
+        return !model.state.isPublic([parent].compactMap(\.self) + task.waitsOn + task.holdsUp) || !model.state.isPublicList(task.listId)
             || task.tracker.map { model.state.tracking.item($0.trackerId)?.isPrivate != false } == true
     }
 

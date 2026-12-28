@@ -31,20 +31,18 @@ import java.util.Locale
 
 import java.util.UUID
 import java.time.temporal.ChronoUnit
-import kotlin.math.round
 
 private fun TrackField.displayEntry(v:TrackValue):TrackValue {
     if (unit==displayUnit) return v
     val value=v.value.toDoubleOrNull() ?: return v
     return v.copy(value=shown(value).short(if(displayUnit=="ml") 0 else 1))
 }
-private fun TrackField.stored(v:TrackValue,original:TrackValue?):TrackValue {
+internal fun TrackField.stored(v:TrackValue,original:TrackValue?):TrackValue {
     if(type !in setOf("number","duration","count")) return v
     if(original!=null && displayEntry(original)==v) return original
     val n = v.value.replace(',','.').toDoubleOrNull() ?: return v
     if(displayUnit==unit) return v.copy(value=v.value.replace(',','.'))
-    val amount=TrackMath.convert(n,displayUnit,unit)
-    return v.copy(value=(if(unit=="glasses") round(amount*10)/10 else amount).toString())
+    return v.copy(value=TrackMath.stored(this,n,displayUnit).toString())
 }
 
 @Composable internal fun ColumnScope.EntrySheet(model:Planner,original:Tracker,parts:List<String>,close:()->Unit) {

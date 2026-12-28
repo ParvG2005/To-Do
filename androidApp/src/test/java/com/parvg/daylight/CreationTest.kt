@@ -415,4 +415,10 @@ class CreationTest : CoreScreenTest() {
         tap("Description")
         group.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Expanded"))
     }
+
+    @Test fun whatIsUnderASubtaskWithoutANameMovesUp() {
+        val task = NewTask(steps = listOf(NewStep("a", "Pack"), NewStep("b"), NewStep("c", "Tickets", 1), NewStep("d", "Seats", 2)))
+        assertEquals(listOf("Pack", "Tickets"), task.tree().map { it.title })
+        assertEquals(listOf("Seats"), task.tree()[1].steps.map { it.title })
+    }
 }

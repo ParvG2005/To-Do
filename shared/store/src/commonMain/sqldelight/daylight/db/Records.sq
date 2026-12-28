@@ -32,6 +32,12 @@ SELECT payload FROM entity WHERE key = ?;
 presetInputs:
 SELECT * FROM entity WHERE key GLOB 'preset:*' OR key GLOB 'list:*' OR key GLOB 'memory:*' OR key GLOB 'forgotten:*' OR key GLOB 'tracker:*';
 
+-- Now & Next for a widget: no trackers, entries, templates or learned patterns, and no task without any date. Quotes
+-- inside a title or a note are escaped, so only the fields themselves can match.
+planRows:
+SELECT * FROM entity WHERE key GLOB 'task:*' AND (payload NOT LIKE '%"deadline":null,"done":%' OR payload NOT LIKE '%"blocks":[],"repeatRule":null,"versions":[],%')
+OR key GLOB 'list:*' OR key GLOB 'occurrence:*' OR key = 'settings';
+
 historyFlags:
 SELECT undone FROM operation WHERE created > ? ORDER BY seq DESC LIMIT 100;
 

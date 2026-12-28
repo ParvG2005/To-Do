@@ -103,6 +103,7 @@ class DaylightStore @JvmOverloads internal constructor(
                 commit(rows, state.records(), editor, "purge")
             }
             db.markHistory(state, env)
+            keepFocus()
         }
     }
 
@@ -414,7 +415,9 @@ class DaylightStore @JvmOverloads internal constructor(
         if (key.startsWith("task:")) {
             val id = key.substringAfter(':')
             queries.deleteTags(id)
-            if (value != null) codec.decodeFromString<Task>(value).tags.forEach { queries.addTag(id, it) }
+            val task = value?.let { codec.decodeFromString<Task>(it) }
+            task?.tags?.forEach { queries.addTag(id, it) }
+            if (task?.deletedAt != null || task == null) focusLost(id)
         }
     }
 

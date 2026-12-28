@@ -9,7 +9,9 @@ class ReviewLibrary(
     val trackers: Map<String, Tracker>, val entries: Collection<TrackEntry>, val excuses: Collection<Excuse>,
     val preferences: Preferences, val saved: (String) -> TrackWindow?,
     /** The first day from which every change was recorded. Null: from the start. */
-    val historySince: LocalDate? = null
+    val historySince: LocalDate? = null,
+    /** Time measured by finished focus sessions. */
+    val focus: Collection<FocusTime> = emptyList()
 )
 
 /** Days [first] to [last], and what had happened in them by [cut] on the clock. [live] runs to this very moment, so
@@ -106,13 +108,37 @@ class Review(private val library: ReviewLibrary, private val env: Environment, p
         val readings = Readings(listOf(reach, other) + goals.windows())
         fun math(window: TrackWindow) = readings.of(window).let { ProgressMath(it.items, it.loads, scope, since, day) }
         val math = math(reach)
-        val current = math.period(soFar(window))
-        val earlier = math(other).period(samePart(other, window))
+        val current = soFar(window).let { math.period(it).withFocus(it, scope) }
+        val earlier = samePart(other, window).let { math(other).period(it).withFocus(it, scope) }
         val now = if (!holdsToday) null else ProgressNow(overdue(scope), math.coming(clock), math.period(whole(today.shift(-1).let { TrackWindow(it, it) })).carriedOver)
-        val named = listOf(current, earlier).flatMap { it.planned + it.ahead + it.added + it.finished + it.postponed + it.skipped + it.onTime + it.late }
+        val named = listOf(current, earlier).flatMap { it.planned + it.ahead + it.added + it.finished + it.postponed + it.skipped + it.onTime + it.late + it.focused }
         return ProgressView(request.period, current, earlier, changes(current, earlier), current.length == earlier.length, enough(scope), now,
             goals.map { view(it, readings) },
-            named.map { it.substringBefore('@') }.distinct().filter { library.tasks[it]?.deletedAt != null })
+            named.map { it.substringBefore('@') }.distinct().filter { library.tasks[it]?.deletedAt != null }, focusChange(current, earlier))
+    }
+
+    /** Adds the time measured on the days of [s]. A session across midnight counts for both days, by the clock where it was. */
+    private fun PeriodProgress.withFocus(s: Stretch, scope: Scope): PeriodProgress {
+        val seconds = LongArray(s.last - s.first + 1)
+        val on = linkedSetOf<String>()
+        for (time in library.focus) {
+            val task = library.tasks[time.taskId] ?: continue
+            val list = library.lists[task.listId]
+            if (task !in scope || !unlocked && list?.isPrivate == true) continue
+            // As for everything else here: nothing counts from the day it was deleted, or once its list is archived.
+            val gone = task.deletedAt?.let { dayOf(wallClock(it, env.zone())) } ?: if (list?.archived == true) today.index() else Int.MAX_VALUE
+            val zone = TimeZone.of(time.zone)
+            for (run in time.runs) {
+                val start = wallClock(run.at, zone)
+                val end = if (s.live) wallClock(run.at + run.ms, zone) else minOf(wallClock(run.at + run.ms, zone), s.cut)
+                for (day in maxOf(s.first, dayOf(start))..minOf(s.last, dayOf(end - 1), gone - 1)) {
+                    val part = minOf(end, (day + 1) * DAY_SECONDS) - maxOf(start, day * DAY_SECONDS)
+                    if (part > 0) { seconds[day - s.first] += part; on += time.occurrenceId ?: time.taskId }
+                }
+            }
+        }
+        val minutes = seconds.map { (it / 60.0).roundToInt() }
+        return copy(focusMinutes = minutes.sum(), focused = on.toList(), days = days.mapIndexed { i, day -> day.copy(focusMinutes = minutes[i]) })
     }
 
     private fun Task.shown() = deletedAt == null && library.lists[listId]?.let { it.archived || it.isPrivate && !unlocked } != true

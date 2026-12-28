@@ -40,9 +40,10 @@ struct LateWork: View {
     @Environment(Planner.self) var model
     let block:WorkBlock
     let due:Due?
+    var days:TemplateDays?
     var body: some View {
         if let due, block.end > due.closes {
-            Label("Ends after the deadline, " + model.inline(due),systemImage:"info.circle").font(.bodyText(13)).foregroundStyle(Color.muted)
+            Label("Ends after the deadline, " + model.inline(due,days),systemImage:"info.circle").font(.bodyText(13)).foregroundStyle(Color.muted)
                 .frame(maxWidth:.infinity,alignment:.leading)
         }
     }

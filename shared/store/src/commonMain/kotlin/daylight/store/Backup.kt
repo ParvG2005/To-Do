@@ -53,6 +53,9 @@ private val members = setOf("manifest.json", "tasks.json", "lists.json", "templa
     "trackers.json", "entries.json", "trackerLinks.json", "excuses.json", "settings.json")
 /** Only in a backup that was asked to include the name. */
 private const val PROFILE = "profile.json"
+/** Only in a backup that has any. */
+private const val FOCUS_TIMES = "focus.json"
+private val optional = setOf(PROFILE, FOCUS_TIMES)
 
 private inline fun <reified T> json(value: T) = codec.encodeToString(value).encodeToByteArray()
 
@@ -81,6 +84,7 @@ private class Backup(val manifest: BackupManifest, val state: State, val profile
         )
         check(files.keys == members)
         profile?.let { files[PROFILE] = json(it) }
+        if (focusTimes.isNotEmpty()) files[FOCUS_TIMES] = json(focusTimes.values.toList())
         if (DaylightZip.encodedSize(files) > MAX_ARCHIVE_BYTES) throw BackupError(SIZE_ERROR)
         Base64.encode(DaylightZip.write(files))
     }
@@ -105,7 +109,9 @@ private fun State.excludePrivate(env: Environment) {
         prerequisites = p.prerequisites.filterNot { it in privateTitles },
         steps = p.steps.filterNot { it in privateTitles }
     )
-    preferences = preferences.copy(goals = preferences.goals.filterNot(::isPrivate))
+    preferences = preferences.copy(goals = preferences.goals.filterNot(::isPrivate),
+        smartLists = preferences.smartLists.filterNot { it.filter.listId in privateLists },
+        trackerChoices = preferences.trackerChoices.filterKeys { it !in privateTrackers })
     lists.keys.removeAll(privateLists)
     tasks.keys.removeAll(privateTasks)
     tasks.replaceAllValues(::withoutPrivateSource)
@@ -120,6 +126,7 @@ private fun State.excludePrivate(env: Environment) {
     edges.entries.removeAll { it.value.from in privateTasks || it.value.to in privateTasks }
     ranges.keys.removeAll(hiddenRanges.keys)
     exceptions.entries.removeAll { it.value.taskId in privateTasks }
+    focusTimes.entries.removeAll { it.value.taskId in privateTasks }
     exceptions.replaceAllValues { it.copy(completedSteps = it.completedSteps.filterNot(privateTasks::contains)) }
     trackers.keys.removeAll(privateTrackers)
     trackers.replaceAllValues { t -> t.copy(goal = scrubGoal(t.goal),
@@ -184,8 +191,8 @@ private fun decodeBackup(data: String, env: Environment): Backup {
     val manifest = codec.decodeFromString<BackupManifest>(rawManifest)
     require(manifest.schemaVersion in 1..backupVersion && manifest.appVersion.isNotBlank())
     Instant.parse(manifest.exportDate)
-    require(files.keys.all { it in members || it == PROFILE } && "tasks.json" in files)
-    if (manifest.schemaVersion == backupVersion) require(files.keys - PROFILE == members)
+    require(files.keys.all { it in members || it in optional } && "tasks.json" in files)
+    if (manifest.schemaVersion == backupVersion) require(files.keys - optional == members)
     val state = State(emptyMap())
     with(state) {
         files.load("lists.json", lists) { it.id }
@@ -200,6 +207,7 @@ private fun decodeBackup(data: String, env: Environment): Backup {
         files.load("entries.json", trackEntries) { it.id }
         files.load("trackerLinks.json", trackLinks) { it.taskId }
         files.load("excuses.json", excuses) { it.id }
+        files.load(FOCUS_TIMES, focusTimes) { it.id }
         files["forgotten.json"]?.let { forgotten.addAll(codec.decodeFromString<List<String>>(it.utf8())) }
         files["settings.json"]?.let { preferences = codec.decodeFromString(it.utf8()) }
         if (!manifest.includesPrivate) require(lists.values.none { it.isPrivate } && trackers.values.none { it.isPrivate })
@@ -238,6 +246,8 @@ internal fun DaylightStore.readBackup(data: String, replace: Boolean, confirmed:
             db.recordsQueries.clearTagIndex()
             db.recordsQueries.clearLibrary()
             db.draftQueries.clear()
+            db.forgetFocus()
+            db.forgetRecent()
             backup.profile?.let(db::storeProfile)
             db.markHistory(state, env, again = true)
             db.healthQueries.clearCursors()

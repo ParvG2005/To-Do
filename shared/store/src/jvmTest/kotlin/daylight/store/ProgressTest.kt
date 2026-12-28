@@ -327,6 +327,31 @@ class ProgressTest {
             assertTrue("\"ok\":false" in store.progress(codec.encodeToString(bad)), "$bad")
     }
 
+    /** Tuesday 15 December. Everything on days to come lies ahead, and there is nothing yet to compare. */
+    @Test fun daysToComeAreAllAhead() = scenario { with(Library(this)) {
+        val exam = run(CreateTask("Exam form", study, block = block(22, "10:00", 90), deadline = due(23)))
+        for (request in listOf(ProgressRequest("day", "2026-12-22"), ProgressRequest("week", "2026-12-21"), ProgressRequest("week", "2026-12-28"),
+            ProgressRequest("month", "2027-01-05"), ProgressRequest("custom", start = "2026-12-20", end = "2027-01-09"))) {
+            val view = progress(request)
+            val p = view.current
+            assertEquals(0, p.length, "$request")
+            assertNull(p.percent)
+            same(emptyList(), p.planned + p.finished + p.added + p.late + p.carriedOver + p.missed)
+            assertEquals(0, p.minutes)
+            assertEquals(p.days.sumOf { it.minutes }, p.minutesAhead)
+            assertTrue(p.ahead.isNotEmpty())
+            assertTrue((view.changes + view.focus!!).all { it.nothing && it.difference == 0 }, "$request ${view.changes}")
+        }
+        val week = progress(ProgressRequest("week", "2026-12-21")).current
+        same((21..27).map { on(gym, it) } + exam, week.ahead)
+        assertEquals(7 * 45 + 90, week.minutesAhead)
+        // Tomorrow has always worked, and says the same.
+        assertTrue(progress(ProgressRequest("day", "2026-12-16")).changes.all { it.nothing })
+        // A deadline there that is already met still counts as met.
+        done(exam)
+        same(listOf(exam), progress(ProgressRequest("week", "2026-12-21")).current.onTime)
+    } }
+
     @Test fun anEmptyPeriodSaysSo() = scenario {
         val view = progress(ProgressRequest("week"))
         assertNull(view.current.percent); assertNull(view.current.onTimePercent)

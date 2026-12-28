@@ -34,7 +34,7 @@ internal fun clashes(day: DayPlan): List<Clash> {
     return timed.flatMapIndexed { i, a -> timed.drop(i + 1).filter { it.busy.first < a.busy.last + 1 && a.busy.first < it.busy.last + 1 }.map { Clash(a, it) } }
         .filter { !it.mine.locked }
 }
-private fun Planner.label(e: PlanEvent) = if (e.locked) "private work" else item(e.taskId)?.title ?: "Task"
+internal fun Planner.label(e: PlanEvent) = if (e.locked) "private work" else item(e.taskId)?.title ?: "Task"
 private fun Planner.span(e: PlanEvent): String {
     val from = e.segmentStart ?: return "Any time"
     fun at(millis: Long) = time(Instant.ofEpochMilli(millis).atZone(now.zone).toLocalTime().toString())

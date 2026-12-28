@@ -200,15 +200,18 @@ extension [TaskReminder] {
 }
 extension Planner {
     /// "Fri 1 Jan 5 PM", or "Fri 1 Jan · End of day".
-    func label(_ due:Due) -> String { due.label(now,state.settings.timeFormat) + (due.time == nil ? " · End of day" : "") }
+    func label(_ due:Due) -> String { label(due,nil) }
+    func label(_ due:Due, _ days:TemplateDays?) -> String { name(due,days) + (due.time == nil ? " · End of day" : "") }
+    /// The day and time: "Fri 1 Jan 5 PM", or "Day 4, 5 PM" in a template.
+    func name(_ due:Due, _ days:TemplateDays?) -> String { days?.name(due,state.settings.timeFormat) ?? due.label(now,state.settings.timeFormat) }
     /// "Every week · Fri · 5 PM".
     func label(_ rule:RepeatRule) -> String {
         ([rule.description] + (rule.times.isEmpty ? [] : [rule.times.map { $0.reminderTime(state.settings.timeFormat) }.joined(separator:", ")])).joined(separator:" · ")
     }
     /// The same inside a sentence: "tomorrow 5 PM".
-    func inline(_ due:Due) -> String {
-        let label = due.label(now,state.settings.timeFormat)
-        return label.hasPrefix("To") ? label.prefix(1).lowercased() + label.dropFirst() : label
+    func inline(_ due:Due, _ days:TemplateDays? = nil) -> String {
+        let label = name(due,days)
+        return label.hasPrefix("To") || days != nil ? label.prefix(1).lowercased() + label.dropFirst() : label
     }
     /// The history is read again on other days, so it names dates and never says today or tomorrow.
     func label(_ move:DeadlineMove) -> String {
@@ -226,8 +229,8 @@ extension Planner {
         return (done + (item.deadlineHistory + own).map { (at:$0.at,text:label($0)) }).sorted { $0.at > $1.at }
     }
     /// "Tomorrow 7 AM · 1h", or "Tomorrow · All day".
-    func label(_ block:WorkBlock) -> String {
-        block.start.label(now,state.settings.timeFormat) + " · " + (block.time != nil ? block.durationMin.durationLabel : block.days > 1 ? "\(block.days) days" : "All day")
+    func label(_ block:WorkBlock, _ days:TemplateDays? = nil) -> String {
+        name(block.start,days) + " · " + (block.time != nil ? block.durationMin.durationLabel : block.days > 1 ? "\(block.days) days" : "All day")
     }
 }
 extension Item {

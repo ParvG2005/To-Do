@@ -54,20 +54,14 @@ struct FoldersScreen: View {
                         }
                     }.surface()
                 }
-                HStack { Text("Templates").sectionLabel(); Spacer(); Button("View all") { model.path.append(.templates) } }
-                if model.state.templates.isEmpty {
-                    Button { model.path.append(.templates) } label: {
-                        Label("Create a reusable checklist",systemImage:"doc.on.doc").frame(maxWidth:.infinity,alignment:.leading).padding().surface()
+                Text("Templates").sectionLabel()
+                VStack(spacing:0) {
+                    ForEach(model.state.templates.prefix(3)) { template in
+                        Button { model.path.append(.template(template.id)) } label: { TemplateLink(name:template.name,detail:stepCount(template.count-1)) }
+                        Divider()
                     }
-                } else {
-                    VStack(spacing:0) {
-                        ForEach(model.state.templates.prefix(3)) { template in
-                            Button { model.modal = .template(template) } label: {
-                                HStack { Image(systemName:"doc.on.doc"); Text(template.name); Spacer(); Text("\(template.count) items").foregroundStyle(Color.muted) }.padding()
-                            }.foregroundStyle(Color.ink)
-                        }
-                    }.surface()
-                }
+                    Button { model.path.append(.templates) } label: { TemplateLink(name:"All templates",detail:nil) }
+                }.surface()
                 Button { model.path.append(.archive) } label: {
                     let archived = model.state.lists.filter { $0.archived && $0.deletedAt == nil }.count
                     HStack { Text(archived == 1 ? "Archived · 1 list" : "Archived · \(archived) lists"); Spacer(); Image(systemName:"chevron.right") }
@@ -75,6 +69,19 @@ struct FoldersScreen: View {
                 }
             }.padding(20)
         }.background(Color.paper)
+    }
+}
+private struct TemplateLink: View {
+    let name: String
+    let detail: String?
+    var body: some View {
+        HStack(spacing:12) {
+            Image(systemName:"doc.on.doc").foregroundStyle(Color.muted).accessibilityHidden(true)
+            Text(name).multilineTextAlignment(.leading)
+            Spacer(minLength:0)
+            if let detail { Text(detail).font(.bodyText(13)).foregroundStyle(Color.muted) }
+            Image(systemName:"chevron.right").foregroundStyle(Color.muted).accessibilityHidden(true)
+        }.foregroundStyle(Color.ink).padding(.horizontal,16).padding(.vertical,8).frame(minHeight:52).contentShape(Rectangle())
     }
 }
 struct FolderRow: View {
@@ -174,6 +181,7 @@ struct FolderContent: View {
                             if !folder.archived {
                                 Button("Edit list") { model.modal = .folder(folder.id) }
                                 Button("Select tasks") { model.selecting = true }.disabled(roots.isEmpty)
+                                Button("Save as template") { model.listToTemplate(folder.id) }.disabled(roots.isEmpty)
                                 HistoryButtons()
                                 Button("Delete list",role:.destructive) {
                                     if model.send("deleteList",["id":folder.id],toast:"List deleted") { model.path.removeLast() }

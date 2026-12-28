@@ -77,6 +77,7 @@ struct RootScreen: View {
                     case .tracker(let id): TrackDetail(id:id)
                     case .trackExcuses(let id): TrackExcuses(id:id)
                     case .templates: TemplatesScreen()
+                    case .template(let id): TemplateScreen(id:id)
                     case .search: SearchScreen()
                     case .tags: TagsScreen()
                     }
@@ -108,6 +109,8 @@ struct RootScreen: View {
                 case .catchUp: CatchUpSheet()
                 case .trackEdit(let t): TrackEdit(original:t)
                 case .trackLog(let config): TrackLog(context:config)
+                case .pickTemplate(let lists): TemplateSourcePicker(lists:lists)
+                case .editTemplate(let id): TemplateEditor(id:id)
                 default: ActionSheetContent(modal:modal)
                 }
             }.font(.bodyText()).foregroundStyle(Color.ink).tint(.blueInk)
@@ -368,7 +371,7 @@ struct BottomBar: View {
     }
     var showTabs: Bool {
         switch model.path.last {
-        case .notifications, .healthAccess, .backup, .settings, .pro, .trash, .archive, .item, .capacity, .memory: false
+        case .notifications, .healthAccess, .backup, .settings, .pro, .trash, .archive, .item, .capacity, .memory, .template: false
         default: true
         }
     }

@@ -13,23 +13,11 @@ import com.github.takahirom.roborazzi.RoborazziComposeOptions
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.github.takahirom.roborazzi.fontScale
 import com.github.takahirom.roborazzi.size
-import com.parvg.daylight.DaylightTheme
-import com.parvg.daylight.NewStep
-import com.parvg.daylight.Planner
-import com.parvg.daylight.creation
-import com.parvg.daylight.TodayScreen
-import com.parvg.daylight.TemplateEditorScreen
-import com.parvg.daylight.TemplateScreen
-import com.parvg.daylight.TemplatesScreen
-import com.parvg.daylight.templateShelf
-import com.parvg.daylight.templateView
+import com.parvg.daylight.*
 import com.parvg.daylight.alerts.AlertStatus
 import com.parvg.daylight.alerts.Explain
 import com.parvg.daylight.alerts.ExplanationSheet
 import com.parvg.daylight.alerts.NotificationSettingsScreen
-import com.parvg.daylight.PlanScreen
-import com.parvg.daylight.planWeek
-import com.parvg.daylight.Route
 import com.github.takahirom.roborazzi.InternalRoborazziApi
 import com.github.takahirom.roborazzi.runWithRoborazziComposeActivity
 import com.github.takahirom.roborazzi.setRoborazziContent
@@ -37,11 +25,10 @@ import com.github.takahirom.roborazzi.fetchRobolectricWindowRoots
 import androidx.compose.runtime.Composable
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import daylight.store.openTestStore
 import org.robolectric.shadows.ShadowLooper
 import java.util.concurrent.TimeUnit
-import com.parvg.daylight.SheetContent
 import daylight.core.*
+import daylight.store.openTestStore
 import java.time.ZonedDateTime
 import java.util.TimeZone
 import org.junit.Assert.*
@@ -132,18 +119,37 @@ class DaylightSnapshotTest {
             assertTrue(events.count { it.overlap } >= 2)
             val monday = planWeek(model.today, 2)
             val month = model.today.withDayOfMonth(1)
+            // As the page itself reads it: past days and the count of Month come from the shared calculation.
+            fun shown(from: java.time.LocalDate, to: java.time.LocalDate) = model.schedule(from, to).recorded(
+                model.store.progressAnswer(ProgressRequest("custom", start = from.toString(), end = to.toString())).view!!.current, model.today)
             val calendar = mapOf(
                 "plan-day" to (0 to fixedDay),
-                "plan-week" to (1 to model.schedule(monday, monday.plusDays(6))),
-                "plan-month" to (2 to model.schedule(month, month.plusMonths(1).minusDays(1))),
+                "plan-week" to (1 to shown(monday, monday.plusDays(6))),
+                "plan-month" to (2 to shown(month, month.plusMonths(1).minusDays(1))),
                 "plan-custom" to (3 to model.schedule(model.today, model.today.plusDays(13)))
             )
+            // Profile, goals and My progress need two weeks of history, so they have a library of their own.
+            val sample = SampleLibrary(app)
+            val student = sample.planner(app)
+            val goals = student.store.goalList()
+            val week = student.store.progressAnswer(ProgressRequest("week")).view
+            val ownDay = student.store.progressAnswer(ProgressRequest()).view?.current
+            val own = mapOf<String, @Composable () -> Unit>(
+                "welcome" to { WelcomeScreen(student) },
+                "profile" to { ProfileScreen(student, goals, ownDay) },
+                "editProfile" to { EditProfileScreen(student) },
+                "goals" to { GoalsScreen(student, goals) },
+                "goal" to { GoalScreen(student, goals.first().id, goals.first()) },
+                "editGoal" to { GoalEditorScreen(student, goals.first().id, goals) },
+                "newGoal" to { GoalEditorScreen(student, NEW_GOAL, goals) },
+                "progress" to { ProgressScreen(student, provided = week) },
+                "progressTasks" to { ProgressTasksScreen(student, tasksRoute("planned", ProgressRequest("week")).substringAfter('/'), week) })
             // Read here, because these pages load in the background.
             val library = model.templateShelf("", null)
             val template = model.templateView(TemplateUse("placement-preparation"))
             val pages = calendar.keys + listOf("today", "inbox", "lists", "track", "settings", "search", "archive",
                 "trash", "backup", "memory", "health", "notifications", "templates", "template/placement-preparation", "editTemplate/placement-preparation", "tags", "capacity",
-                "list/$list", "task/$task", "tracker/$water", "lock", "picker")
+                "list/$list", "task/$task", "tracker/$water", "lock", "picker") + own.keys
             val sheets = listOf("exact-alerts", "allow-notifications", "capture", "newList", "editList/$list", "move", "bulkTags", "addStep/$task", "trackLog/$water", "trackNew", "trackEdit/$water",
                 "trackExcuse/$water", "schedule/$task", "deadline/$task", "deadline/$lab", "capture-filled", "capture-more", "capture-fewer", "repeat/$birthday", "alerts/$task", "edit/$task")
             val chosen = System.getenv("DAYLIGHT_SNAPSHOT_ROUTES")?.split(',')
@@ -190,7 +196,8 @@ class DaylightSnapshotTest {
                                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
                                         Column(Modifier.widthIn(max = 600.dp).fillMaxSize()) {
                                             key(route) {
-                                                if (page == "picker") TrackerPicker(model.state.tracking!!.choices(), water) {}
+                                                if (page in own) own.getValue(page)()
+                                                else if (page == "picker") TrackerPicker(model.state.tracking!!.choices(), water) {}
                                                 else if (page == "today") TodayScreen(model, fixedDay)
                                                 else if (page == "notifications") NotificationSettingsScreen({}, model.state.settings,
                                                     AlertStatus(loaded = true, allowed = true, exact = false, hasAlerts = true, coverage = "2027-01-31"))
