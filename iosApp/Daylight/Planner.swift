@@ -36,6 +36,7 @@ struct Item: Decodable, Identifiable {
     var dueSoon: Bool?
     /// Changes to the deadline. The shared core counts slips from the first list, so the rest are kept apart. Both are left out when empty.
     var deadlineMoves, otherDeadlineMoves: [DeadlineMove]?
+    var createdAt: Int64?
     var deadlineHistory: [DeadlineMove] { ((deadlineMoves ?? []) + (otherDeadlineMoves ?? [])).sorted { $0.at < $1.at } }
     var ready: Bool { !done && blockedBy.isEmpty }
 }
@@ -143,6 +144,7 @@ struct LibraryState: Decodable {
 enum Page: Hashable {
     case tracker(String), trackExcuses(String)
     case notifications, healthAccess, backup, pro
+    case template(String)
     case folder(String), item(String), settings, trash, search, templates, archive, memory, capacity, tags
 }
 enum Modal: Identifiable {
@@ -150,7 +152,7 @@ enum Modal: Identifiable {
     case capture(String?, String?, Bool), folder(String?), schedule([String]), move([String]), tags([String])
     case deadline([String],occurrence:String? = nil), block(String,WorkBlock,String?), repeatTask(String), links(String,Bool)
     case postpone(PlanEvent), memory(Suggestion), catchUp
-    case template(Recipe), pickTemplate, edit(Item)
+    case pickTemplate(lists: Bool), edit(Item)
     var id: String { String(describing: self) }
 }
 enum SectionTab: String, CaseIterable { case today = "Today", inbox = "Inbox", lists = "Lists", plan = "Plan", track = "Track" }
@@ -170,7 +172,9 @@ struct PlanFocus: Equatable {
     let pro: DaylightPro
     private let clock: () -> Date
     var now: Date
-    var state = LibraryState()
+    var state = LibraryState() { didSet { changes += 1 } }
+    /// Counts what was read into `state`, so a screen that reads more in the background knows when to read again.
+    private(set) var changes = 0
     /// Now, next and missed work. Read with the library, never while drawing.
     private(set) var focus = TodayFocus()
     var tab: SectionTab = .today
@@ -314,6 +318,7 @@ struct PlanFocus: Equatable {
     }
     func syncPrivacy() {
         if !lock.isUnlocked && state.unlocked {
+            let pages = publicTemplatePages
             // Only a draft known to be public stays open.
             let keep = !drafts.isEmpty && !drafts.values.contains(true)
             if !keep { modal = nil; creating = nil }
@@ -323,7 +328,7 @@ struct PlanFocus: Equatable {
             blockedAction = nil
             finishing = nil
             toConfirm = []
-            if !keep || modal != nil { path = [] }
+            if !keep || modal != nil { path = pages }
             message = nil
         }
         store.setUnlocked(unlocked: lock.isUnlocked)
@@ -352,6 +357,13 @@ struct PlanFocus: Equatable {
               let result = receive(store.createDetailed(task: String(decoding: data, as: UTF8.self))) else { return false }
         show(result, message, task: view ? result.id.flatMap { shows($0) ? nil : $0 } : nil)
         return true
+    }
+    /// Saves through a shared call that is not a command, and says what it did. nil when it was refused.
+    @discardableResult
+    func save(_ message: String, _ call: (DaylightStore) -> String) -> Result? {
+        guard let result = receive(call(store)) else { return nil }
+        show(result, message)
+        return result
     }
     /// Reads the answer to a save. nil when it was refused; `error` then says why.
     private func receive(_ response: String) -> Result? {

@@ -15,7 +15,7 @@ struct DetailScreen: View {
                             Button("Edit") { model.modal = .edit(item) }
                             Menu {
                                 Button("Move or nest",systemImage:"folder") { model.modal = .move([id]) }
-                                Button("Save as template",systemImage:"doc.on.doc") { model.send("saveTemplate",["id":id],toast:"Template saved") }
+                                Button("Save as template",systemImage:"doc.on.doc") { model.taskToTemplate(id) }
                                 if model.state.folder(item.listId)?.isPrivate != true {
                                     Button("Save as preset",systemImage:"bookmark") {
                                         if !model.send("savePreset",["id":id],toast:"Preset saved"), model.error == "Confirm replacement" {
@@ -121,9 +121,7 @@ struct ActionSheetContent: View {
     @State private var parent: String?
     @State private var due: Due?
     @State private var firstDue: Due?
-    @State private var anchor: Date?
     @State private var tags = ""
-    @State private var query = ""
     @State private var newList = false
     @State private var suggested = [Planner.ListSuggestion]()
     var body: some View {
@@ -190,32 +188,6 @@ struct ActionSheetContent: View {
                     // Suggestions only make sense for one task; several selected tasks rarely share a destination.
                     suggested = ids.count == 1 ? model.suggestLists(ids[0]) : []
                 }
-            case .pickTemplate:
-                NavigationStack {
-                    List(model.state.visible.filter { query.isEmpty || $0.title.localizedStandardContains(query) }) { item in
-                        Button(item.title) {
-                            if model.send("saveTemplate",["id":item.id],toast:"Template saved") { dismiss() }
-                        }
-                    }.searchable(text:$query).navigationTitle("Choose a task")
-                        .toolbar { Button("Cancel") { dismiss() } }
-                }
-            case .template(let recipe):
-                EditorForm(title:"Use template",enabled:true,save:{
-                    var fields:[String:Any] = ["id":recipe.id,"anchor":Dates.day(anchor ?? model.now)]
-                    fields["listId"] = list
-                    if model.send("applyTemplate",fields,toast:"Template applied") {
-                        if let list { model.tab = .lists; model.path = [.folder(list)] }
-                        else { model.tab = .inbox; model.path = [] }
-                        return true
-                    }
-                    return false
-                },changed:list != nil || anchor != nil,isPrivate:true) {
-                    Text(recipe.name).font(.head(24))
-                    DestinationPicker(selection:$list)
-                    Button("New list") { newList = true }
-                    DatePicker("Anchor date",selection:Binding(get:{ anchor ?? model.now },set:{anchor = $0}),displayedComponents:.date)
-                    Text("Deadlines move with this date. Each step starts unchecked.").font(.bodyText(14)).foregroundStyle(Color.muted)
-                }.sheet(isPresented:$newList) { FolderEditor(id:nil) { list = $0 } }
             default: EmptyView()
             }
         }.presentationDetents(asksDates ? [.large] : [.medium,.large])

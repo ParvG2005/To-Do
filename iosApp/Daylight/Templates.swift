@@ -1,130 +1,204 @@
 import SwiftUI
 
+/// The template library: the person's own templates first, then Daylight's in their categories.
 struct TemplatesScreen: View {
     @Environment(Planner.self) private var model
-    @State private var renaming: Recipe?
-    @State private var name = ""
+    @State private var query = ""
+    @State private var category: String?
+    @State private var shelf: TemplateShelf?
+    @State private var renaming: TemplateEntry?
+    private struct Reading: Hashable { let query: String; let category: String?; let change: Int }
 
     var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 12) {
-                PageHeader(back: model.backTitle, title: "Templates")
-                    .overlay(alignment: .topTrailing) {
-                        Button { model.modal = .pickTemplate } label: {
-                            Label("New from task", systemImage: "plus")
-                                .font(.bodyText(14, bold: true)).frame(minHeight: 44)
+        // A shelf read before Private locked is replaced a moment later. Its Private rows go at once.
+        let shown = shelf?.templates.filter { !$0.isPrivate || model.state.unlocked } ?? []
+        ScrollViewReader { page in
+            ScrollView {
+                // All of it scrolls, so a phone on its side or large text still leaves room for the rows.
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(alignment: .bottom) {
+                        PageHeader(back: model.backTitle, title: "Templates")
+                        TemplateMaker()
+                    }.padding(.horizontal, 20).padding(.bottom, 12).id("top")
+                    search.padding(.horizontal, 20)
+                    categories
+                    LazyVStack(alignment: .leading, spacing: 10) {
+                        if !query.clean.isEmpty {
+                            // The best match comes first, so results are not split up and each names its category.
+                            Text(shown.count == 1 ? "1 result" : "\(shown.count) results").sectionLabel()
+                            group(shown, place: true)
+                        } else {
+                            ForEach(Self.sections(shown), id: \.name) { section in
+                                Text("\(section.name) · \(section.entries.count)").sectionLabel().padding(.top, 8)
+                                group(section.entries, place: false)
+                            }
                         }
-                        .foregroundStyle(Color.blueInk)
-                        .disabled(model.state.visible.isEmpty)
-                    }
-                Text("Reusable tasks with their steps. Using one makes a fresh copy.")
-                    .font(.bodyText(15)).foregroundStyle(Color.muted).padding(.bottom, 4)
-                if model.state.templates.isEmpty {
-                    if model.state.visible.isEmpty {
-                        NoTasks(icon: "doc.on.doc", title: "No templates yet",
-                                message: "A template is a task you reuse, steps included. Capture a task and add its steps, then choose Save as template from the task’s menu.",
-                                button: "Capture a task") { model.capture() }.surface()
-                    } else {
-                        NoTasks(icon: "doc.on.doc", title: "No templates yet",
-                                message: "Choose a task you repeat often. Its steps are saved with it, and using the template makes a fresh copy.",
-                                button: "New from task") { model.modal = .pickTemplate }.surface()
-                    }
-                } else {
-                    ForEach(model.state.templates) { recipe in
-                        card(recipe)
-                    }
-                    Label("Save any task with its steps as a template from Task detail.", systemImage: "info.circle")
-                        .font(.bodyText(14)).foregroundStyle(Color.muted)
-                        .padding(14).frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color.tray, in: RoundedRectangle(cornerRadius: 12))
-                        .padding(.top, 8)
+                        if shelf != nil, shown.isEmpty {
+                            Text("No templates match “\(query.clean)”").foregroundStyle(Color.muted).padding(.vertical, 8)
+                        }
+                        if !model.state.unlocked && model.state.folders.contains(where: \.isPrivate) {
+                            Button { Task { await model.unlock() } } label: {
+                                Label("Unlock private templates", systemImage: "lock").frame(minHeight: 44)
+                            }.foregroundStyle(Color.blueInk).padding(.top, 8)
+                        }
+                    }.padding(.horizontal, 20).padding(.bottom, 20)
                 }
-                if !model.state.unlocked && model.state.folders.contains(where: \.isPrivate) {
-                    Button {
-                        Task { await model.unlock() }
-                    } label: {
-                        Label("Unlock private templates", systemImage: "lock").frame(minHeight: 44)
-                    }
-                }
-            }.padding(.horizontal, 20).padding(.bottom, 20)
+            }.scrollDismissesKeyboard(.immediately)
+                .onChange(of: query) { page.scrollTo("top", anchor: .top) }
+                .onChange(of: category) { page.scrollTo("top", anchor: .top) }
         }
         .background(Color.paper)
-        .alert("Rename template", isPresented: Binding(get: { renaming != nil }, set: {
-            if !$0 { renaming = nil }
-        }), presenting: renaming) { template in
-            TextField("Template name", text: $name)
-            Button("Save") {
-                model.send("renameTemplate", ["id": template.id, "name": name])
-            }.disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            Button("Cancel", role: .cancel) {}
+        .task(id: Reading(query: query, category: category, change: model.changes)) {
+            let read = await model.shelf(query, category)
+            guard !Task.isCancelled else { return }
+            shelf = read
+            // The last template of one's own can go while its category is open.
+            if let category, read?.categories.contains(where: { $0.name == category }) == false { self.category = nil }
         }
+        .onChange(of: model.state.unlocked) { if !model.state.unlocked { query = ""; renaming = nil } }
+        .renameTemplate($renaming)
     }
 
-    private func card(_ recipe: Recipe) -> some View {
-        let sections = recipe.sections ?? []
-        let steps = max(0, recipe.count - 1)
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: 12) {
-                Image(systemName: "doc.on.doc").iconFont(17).foregroundStyle(Color.muted)
-                    .frame(width: 40, height: 40)
-                    .background(Color.tray, in: RoundedRectangle(cornerRadius: 10))
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(recipe.name).font(.bodyText(18, bold: true))
-                    Text(details(steps, sections.count)).font(.bodyText(13)).foregroundStyle(Color.muted)
+    static func sections(_ entries: [TemplateEntry]) -> [(name: String, entries: [TemplateEntry])] {
+        entries.map(\.category).distinct.map { name in (name, entries.filter { $0.category == name }) }
+    }
+    private var search: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass").foregroundStyle(Color.muted).accessibilityHidden(true)
+            TextField("Search templates", text: $query, prompt: Text("Search templates").foregroundStyle(Color.muted))
+                .submitLabel(.search).autocorrectionDisabled().textInputAutocapitalization(.never)
+            if !query.isEmpty {
+                Button { query = "" } label: {
+                    Image(systemName: "xmark.circle.fill").iconFont(22).foregroundStyle(Color.muted.opacity(0.75)).frame(width: 44, height: 44)
+                }.accessibilityLabel("Clear search")
+            }
+        }.padding(.leading, 16).frame(minHeight: 44).background(Color.tray, in: Capsule())
+            .overlay(Capsule().strokeBorder(Color.line, lineWidth: 1).allowsHitTesting(false))
+    }
+    private var categories: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                chip("All", category == nil) { category = nil }
+                ForEach(shelf?.categories ?? []) { item in
+                    chip(item.name, category == item.name) { category = category == item.name ? nil : item.name }
                 }
-                Spacer(minLength: 0)
-                Menu {
-                    Button("Rename", systemImage: "pencil") {
-                        name = recipe.name
-                        renaming = recipe
-                    }
-                    Button("Delete template", systemImage: "trash", role: .destructive) {
-                        model.send("deleteTemplate", ["id": recipe.id], toast: "Template deleted")
-                    }
-                } label: {
-                    Image(systemName: "ellipsis").foregroundStyle(Color.muted)
-                        .frame(width: 44, height: 44).contentShape(Rectangle())
-                }.accessibilityLabel("Manage \(recipe.name)")
-            }
-            if !sections.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(sections.indices, id: \.self) { index in
-                            Text(sections[index]).font(.bodyText(12, bold: true))
-                                .padding(.horizontal, 10).padding(.vertical, 5)
-                                .background(Color.tray, in: Capsule())
-                        }
-                    }
-                }.padding(.leading, 52)
-            }
-            Divider()
-            HStack {
-                Group {
-                    if let used = recipe.lastUsedAt {
-                        let date = Date(timeIntervalSince1970: Double(used) / 1000)
-                        Text("Last used \(date.label("d MMM"))")
-                    } else {
-                        Text("Not used yet")
-                    }
-                }.font(.bodyText(13)).foregroundStyle(Color.muted)
-                Spacer()
-                Button { model.modal = .template(recipe) } label: {
-                    Text("Use").font(.bodyText(14, bold: true)).foregroundStyle(.white)
-                        .padding(.horizontal, 18).frame(minHeight: 36)
-                        .background(Color.action, in: Capsule())
-                        .frame(minHeight: 44).contentShape(Rectangle())
-                }.accessibilityLabel("Use \(recipe.name)")
+            }.padding(.horizontal, 20)
+        }.padding(.vertical, 6)
+    }
+    private func chip(_ name: String, _ on: Bool, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) { Text(name).chip(active: on).frame(minHeight: 44).contentShape(Rectangle()) }
+            .accessibilityAddTraits(on ? .isSelected : [])
+    }
+    private func group(_ entries: [TemplateEntry], place: Bool) -> some View {
+        LazyVStack(spacing: 0) {
+            ForEach(entries) { entry in
+                TemplateLine(entry: entry, place: place) { renaming = entry }
+                    .rowSurface(first: entry.id == entries.first?.id, last: entry.id == entries.last?.id)
             }
         }
-        .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 10)
-        .surface()
     }
+}
 
-    private func details(_ steps: Int, _ sections: Int) -> String {
-        let label = steps == 1 ? String(localized: "1 step") : String(localized: "\(steps) steps")
-        if sections == 0 { return label }
-        return sections == 1 ? String(localized: "\(label) · 1 section") :
-            String(localized: "\(label) · \(sections) sections")
+private struct TemplateLine: View {
+    @Environment(Planner.self) private var model
+    let entry: TemplateEntry
+    let place: Bool
+    let rename: () -> Void
+    var body: some View {
+        Button { model.path.append(.template(entry.id)) } label: {
+            HStack(spacing: 14) {
+                Image(systemName: entry.symbol).iconFont(18).foregroundStyle(Color.muted).frame(width: 28).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(entry.name).font(.type(.titleMd)).foregroundStyle(Color.ink)
+                    Text(entry.facts(place: place)).font(.type(.bodySm)).foregroundStyle(Color.muted)
+                    if entry.customised { ChangedMark() }
+                }.multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+                if entry.isPrivate { Image(systemName: "lock").foregroundStyle(Color.muted).accessibilityLabel("Private") }
+                Image(systemName: "chevron.right").iconFont(13, weight: .semibold).foregroundStyle(Color.muted).accessibilityHidden(true)
+            }.padding(.horizontal, 14).padding(.vertical, 9).frame(minHeight: 60).contentShape(Rectangle())
+        }.buttonStyle(.plain).contextMenu { TemplateOptions(entry: entry, rename: rename) }
+    }
+}
+struct ChangedMark: View {
+    var body: some View { Label("Changed by you", systemImage: "pencil").labelStyle(TightLabel()).font(.type(.bodySm)).foregroundStyle(Color.blueInk) }
+}
+/// An icon that stays beside the first line of its text.
+struct TightLabel: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 5) { configuration.icon.accessibilityHidden(true); configuration.title }
+    }
+}
+/// What can be done with a template besides adding it.
+struct TemplateOptions: View {
+    @Environment(Planner.self) private var model
+    let entry: TemplateEntry
+    let rename: () -> Void
+    var body: some View {
+        Button("Rename", systemImage: "character.cursor.ibeam", action: rename)
+        Button("Duplicate", systemImage: "plus.square.on.square") { model.duplicate(entry) }
+        if entry.customised { Button("Reset to original", systemImage: "arrow.counterclockwise") { model.reset(entry) } }
+        if !entry.builtIn { Button("Delete", systemImage: "trash", role: .destructive) { model.delete(entry) } }
+    }
+}
+extension View {
+    func renameTemplate(_ entry: Binding<TemplateEntry?>) -> some View { modifier(TemplateRename(entry: entry)) }
+    /// One row of a rounded group whose rows load as they scroll into view. Its edge is the line between rows.
+    func rowSurface(first: Bool, last: Bool) -> some View {
+        let top: CGFloat = first ? 12 : 0, bottom: CGFloat = last ? 12 : 0
+        let shape = UnevenRoundedRectangle(topLeadingRadius: top, bottomLeadingRadius: bottom, bottomTrailingRadius: bottom, topTrailingRadius: top)
+        return background(Color.sheet, in: shape).overlay(shape.stroke(Color.line, lineWidth: 0.7).allowsHitTesting(false))
+    }
+}
+private struct TemplateRename: ViewModifier {
+    @Environment(Planner.self) private var model
+    @Binding var entry: TemplateEntry?
+    @State private var name = ""
+    func body(content: Content) -> some View {
+        content.alert("Rename template", isPresented: Binding(get: { entry != nil }, set: { if !$0 { entry = nil } }), presenting: entry) { entry in
+            TextField("Template name", text: $name)
+            Button("Rename") { model.rename(entry, to: name.clean) }.disabled(name.clean.isEmpty)
+            Button("Cancel", role: .cancel) {}
+        }.onChange(of: entry) { if let entry { name = entry.name } }
+    }
+}
+
+/// A new template from something that exists.
+private struct TemplateMaker: View {
+    @Environment(Planner.self) private var model
+    var body: some View {
+        Menu {
+            Button("From a task", systemImage: "checkmark.circle") { model.modal = .pickTemplate(lists: false) }
+            Button("From a list", systemImage: "list.bullet") { model.modal = .pickTemplate(lists: true) }
+        } label: { Image(systemName: "plus").foregroundStyle(.white).frame(width: 44, height: 44).background(Color.action, in: Circle()) }
+            .accessibilityLabel("New template")
+    }
+}
+struct TemplateSourcePicker: View {
+    @Environment(Planner.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let lists: Bool
+    @State private var query = ""
+    var body: some View {
+        let found = model.templateSources(lists: lists, query)
+        NavigationStack {
+            List {
+                if found.isEmpty {
+                    Text(!query.clean.isEmpty ? "Nothing matches" : lists ? "No lists yet" : "No tasks yet").foregroundStyle(Color.muted)
+                }
+                ForEach(found) { source in
+                    Button {
+                        if lists ? model.listToTemplate(source.id) : model.taskToTemplate(source.id) { dismiss() }
+                    } label: {
+                        VStack(alignment: .leading) {
+                            Text(source.name).foregroundStyle(Color.ink)
+                            if !source.place.isEmpty { Text(source.place).font(.type(.bodySm)).foregroundStyle(Color.muted) }
+                        }.multilineTextAlignment(.leading)
+                    }
+                }
+            }.searchable(text: $query, prompt: lists ? "Search lists" : "Search tasks")
+                .navigationTitle(lists ? "Save a list as a template" : "Save a task as a template").navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+        }
     }
 }
