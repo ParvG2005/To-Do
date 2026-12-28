@@ -69,8 +69,8 @@ object QuickLog {
     fun shown(f: TrackField, value: Double): Double = round(TrackMath.convert(value, f.unit, unit(f)), if (unit(f) == "ml") 0 else 1)
     /** The nearest amount this field can hold. */
     fun stored(f: TrackField, shown: Double): String {
-        val value = TrackMath.convert(shown, unit(f), f.unit)
-        return text(round(value, when { f.unit == "glasses" -> 1; f.type == "count" || f.type == "duration" -> 0; else -> 2 }))
+        val value = TrackMath.stored(f, shown, unit(f))
+        return text(if (f.unit == "glasses") value else round(value, if (f.type == "count" || f.type == "duration") 0 else 2))
     }
     private fun round(value: Double, places: Int): Double = (0 until places).fold(1.0) { x, _ -> x * 10 }.let { kotlin.math.round(value * it) / it }
     private fun text(value: Double) = if (value % 1.0 == 0.0) value.toLong().toString() else value.toString()

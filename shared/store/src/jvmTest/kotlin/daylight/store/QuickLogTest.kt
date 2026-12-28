@@ -41,18 +41,19 @@ class QuickLogTest {
 
     @Test fun ownAmountsAndUnits() = onPhone {
         val water = add("water")
-        // A glass is stored to a tenth. The answer says what was really kept.
-        assertEquals(QuickAmount("1.3", 325.0), ok(log(QuickLogRequest(water, amount = 330.0))).read("logged"))
+        // A can is 330 ml, not the nearest tenth of a glass.
+        assertEquals(QuickAmount("1.32", 330.0), ok(log(QuickLogRequest(water, amount = 330.0))).read("logged"))
+        for (ml in 1..1000) assertEquals(ml.toDouble(), QuickLog.shown(starter("water").fields[0], QuickLog.stored(starter("water").fields[0], ml.toDouble()).toDouble()))
         assertEquals("Enter an amount above 0.", refused(log(QuickLogRequest(water, amount = 0.0))))
-        assertEquals("Enter an amount above 0.", refused(log(QuickLogRequest(water, amount = 5.0))), "less than a tenth of a glass")
+        assertEquals("Enter an amount above 0.", refused(log(QuickLogRequest(water, amount = 0.4))), "less than a millilitre")
         ok(choose(TrackerChoicesInput(water, amounts = listOf(750.0, 200.0))))
         quick(water).let { assertEquals("chosen", it.from); assertEquals(listOf(200.0, 750.0), it.amounts.map { a -> a.shown }) }
         run(Undo); assertEquals("usual", quick(water).from); run(Redo)
         ok(choose(TrackerChoicesInput(water, amounts = emptyList())))
         assertEquals("usual", quick(water).from)
-        assertEquals("Choose up to four different amounts above 0.", refused(choose(TrackerChoicesInput(water, amounts = listOf(1.0, 2.0)))))
+        assertEquals("Choose up to four different amounts above 0.", refused(choose(TrackerChoicesInput(water, amounts = listOf(200.0, 200.2)))))
         run(SaveTracker(snapshot().tracking!!.trackers.single().let { t -> t.copy(fields = t.fields.map { it.copy(displayUnit = "oz") }) }))
-        quick(water).let { assertEquals("oz", it.unit); assertTrue(it.amounts.first().shown in 7.0..9.0, "$it") }
+        quick(water).let { assertEquals("oz", it.unit); assertEquals(listOf(8.0, 16.0, 32.0), it.amounts.map { a -> a.shown }) }
     }
 
     @Test fun amountsFitTheTracker() = onPhone {

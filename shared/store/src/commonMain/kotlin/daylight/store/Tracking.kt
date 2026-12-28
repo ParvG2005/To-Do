@@ -242,9 +242,7 @@ internal fun healthEntries(t: Tracker, input: List<HealthSample>, zone: TimeZone
     return when (t.starterKind) {
         "water" -> samples.associate { sample ->
             val f = t.fields.first { it.id == "amount" }
-            val amount = TrackMath.convert(sample.value.toDouble(), "ml", f.unit)
-            val rounded = if (f.unit == "glasses") (amount * 10).roundToInt() / 10.0 else amount
-            sample.sampleId to (sample.start to listOf(TrackValue(f.id, rounded.toString())))
+            sample.sampleId to (sample.start to listOf(TrackValue(f.id, TrackMath.stored(f, sample.value.toDouble(), "ml").toString())))
         }
         "fitness" -> samples.associate { sample ->
             sample.sampleId to (sample.start to listOf(choice("workout", sample.value),
