@@ -62,7 +62,21 @@ import java.time.temporal.ChronoUnit
         val alerts=alerts?:p.alerts.ifEmpty{preset?.alerts.orEmpty()}.ifEmpty{null}
         // "Fri" or "today" is a day that can be either; "5 PM" on a chosen day already belongs to that day.
         val day=typed?.date?.takeIf{this.due==null && if(asWork)this.work==null && !dropWork else work==null && !dropDue}
+        // "every Tue" begins on its first Tuesday, not on the day it was typed or the sheet was opened on.
+        val anchor=listOfNotNull(due,work?.start()).minOfOrNull{it.date}
+        if(rule!=null && rule==p.repeatRule && this.due==null && this.work==null && anchor!=null) {
+            val begun=rule.copy(startDate=anchor)
+            firstDate(begun)?.let{first->
+                val days=ChronoUnit.DAYS.between(LocalDate.parse(anchor),LocalDate.parse(first))
+                fun later(date:String)=LocalDate.parse(date).plusDays(days).toString()
+                return Reading(p.title,due?.copy(date=later(due.date),epochMillis=null),work?.copy(date=later(work.date),epochMillis=null),begun.copy(startDate=first),alerts,day)
+            }
+        }
         return Reading(p.title,due,work,rule,alerts,day)
+    }
+    private fun firstDate(rule:RepeatRule):String? {
+        val from=kotlinx.datetime.LocalDate.parse(rule.startDate)
+        return Recurrence.expand("",rule,from,kotlinx.datetime.LocalDate.fromEpochDays(from.toEpochDays()+366),kotlinx.datetime.TimeZone.UTC).firstOrNull()?.start?.date
     }
     fun tree():List<DetailedTask> {
         val rows=steps.named()

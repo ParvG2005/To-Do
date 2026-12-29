@@ -350,4 +350,20 @@ class WalkthroughScreenTest : ScreenTest("2026-12-15T10:29:00Z") {
             reach(hasText(words))
         }
     }
+
+    @Test fun aWeekdayTypedOnAnotherDayShowsItsOwnFirstDate() {
+        fun sheet(text: String, opened: String, shown: String, vararg saved: String) {
+            planner.selectedDate = java.time.LocalDate.parse(opened)
+            ui.runOnUiThread { planner.sheet("captureDate") }; ui.waitForIdle()
+            type(text)
+            find(hasText(shown, substring = true), true)
+            tap("Add another")
+            val made = planner.state.tasks.last()
+            assertEquals(saved.toList(), planner.schedule(planner.today, planner.today.plusDays(14)).days.flatMap { it.events }.filter { it.taskId == made.id }.map { it.start.date })
+            ui.runOnUiThread { planner.dismiss() }; ui.waitForIdle()
+        }
+        show("plan")
+        sheet("DBMS lecture every fri 9am for 1h", day, "Fri 18 Dec 9 AM · 1h", "2026-12-18", "2026-12-25")
+        sheet("Gym every fri", "2026-12-17", "Fri 18 Dec", "2026-12-18", "2026-12-25")
+    }
 }
