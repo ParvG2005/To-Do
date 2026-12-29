@@ -286,6 +286,17 @@ class FocusTest {
         assertEquals(5, progress().current.focusMinutes)
     }
 
+    /** Nobody pauses on a whole second. The parts of a second at each pause add up to the same time in both places. */
+    @Test fun aPauseCostsNoMinuteInProgress() = onPhone {
+        ok(start(run(CreateTask("Essay")), 25))
+        pass(10, millis = 900); ok(store.pauseFocus())
+        pass(5, millis = 100); ok(store.resumeFocus())
+        pass(20)
+        assertEquals(25 * minute, ok(store.finishFocus(session()!!.id)).getValue("measured").jsonPrimitive.long)
+        assertEquals(25, progress().current.focusMinutes)
+        assertEquals(25, progress().current.days.single().focusMinutes)
+    }
+
     @Test fun focusTimeInProgress() = onPhone {
         val uni = run(CreateList("Uni"))
         val essay = run(CreateTask("Essay", listId = uni, tags = listOf("term"), block = WorkBlock(date = "2026-12-15", time = "09:00", durationMin = 60)))

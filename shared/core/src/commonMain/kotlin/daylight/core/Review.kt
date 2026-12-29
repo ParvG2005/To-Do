@@ -119,7 +119,10 @@ class Review(private val library: ReviewLibrary, private val env: Environment, p
 
     /** Adds the time measured on the days of [s]. A session across midnight counts for both days, by the clock where it was. */
     private fun PeriodProgress.withFocus(s: Stretch, scope: Scope): PeriodProgress {
-        val seconds = LongArray(s.last - s.first + 1)
+        val measured = LongArray(s.last - s.first + 1)
+        // In milliseconds, because a pause falls anywhere in a second and whole seconds would lose some at each one.
+        fun wall(at: Long, zone: TimeZone) = wallClock(at, zone) * 1000 + at.mod(1000L)
+        val length = DAY_SECONDS * 1000
         val on = linkedSetOf<String>()
         for (time in library.focus) {
             val task = library.tasks[time.taskId] ?: continue
@@ -129,16 +132,16 @@ class Review(private val library: ReviewLibrary, private val env: Environment, p
             val gone = task.deletedAt?.let { dayOf(wallClock(it, env.zone())) } ?: if (list?.archived == true) today.index() else Int.MAX_VALUE
             val zone = TimeZone.of(time.zone)
             for (run in time.runs) {
-                val start = wallClock(run.at, zone)
-                val end = if (s.live) wallClock(run.at + run.ms, zone) else minOf(wallClock(run.at + run.ms, zone), s.cut)
-                for (day in maxOf(s.first, dayOf(start))..minOf(s.last, dayOf(end - 1), gone - 1)) {
-                    val part = minOf(end, (day + 1) * DAY_SECONDS) - maxOf(start, day * DAY_SECONDS)
-                    if (part > 0) { seconds[day - s.first] += part; on += time.occurrenceId ?: time.taskId }
+                val start = wall(run.at, zone)
+                val end = if (s.live) wall(run.at + run.ms, zone) else minOf(wall(run.at + run.ms, zone), s.cut * 1000)
+                for (day in maxOf(s.first, start.floorDiv(length).toInt())..minOf(s.last, (end - 1).floorDiv(length).toInt(), gone - 1)) {
+                    val part = minOf(end, (day + 1) * length) - maxOf(start, day * length)
+                    if (part > 0) { measured[day - s.first] += part; on += time.occurrenceId ?: time.taskId }
                 }
             }
         }
         // Whole minutes, as in the message after a session.
-        return copy(focusMinutes = (seconds.sum() / 60).toInt(), focused = on.toList(), days = days.mapIndexed { i, day -> day.copy(focusMinutes = (seconds[i] / 60).toInt()) })
+        return copy(focusMinutes = (measured.sum() / 60_000).toInt(), focused = on.toList(), days = days.mapIndexed { i, day -> day.copy(focusMinutes = (measured[i] / 60_000).toInt()) })
     }
 
     private fun Task.shown() = deletedAt == null && library.lists[listId]?.let { it.archived || it.isPrivate && !unlocked } != true

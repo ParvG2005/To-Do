@@ -18,8 +18,8 @@ internal class Phone(val db: DaylightDatabase) {
 
     fun restart() { store = open() }
     /** Time goes by, with the phone on. */
-    fun pass(minutes: Int, seconds: Int = 0) {
-        val ms = (minutes * 60 + seconds) * 1000L
+    fun pass(minutes: Int, seconds: Int = 0, millis: Int = 0) {
+        val ms = (minutes * 60 + seconds) * 1000L + millis
         now = Instant.fromEpochMilliseconds(now.toEpochMilliseconds() + ms)
         up = up?.let { it.copy(ms = it.ms + ms) }
     }
