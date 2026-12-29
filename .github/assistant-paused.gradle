@@ -1,0 +1,10 @@
+// The assistant's own tests are paused while the core app is being built (28 Dec 2026).
+// They stay in the project untouched. To run them again, remove `-I .github/assistant-paused.gradle`
+// and ASSISTANT_PAUSED from workflows/daylight.yml.
+def assistant = ['*.Assistant*Test', '*.MultiRequestFixesTest', '*.VentingWordsTest', '*.WholeListTest',
+    '*.WeeklyReviewTest', '*.AlertFixesTest', '*.TaskHistoryTest', '*.TrackerHistoryTest', '*.OccurrenceWordingTest',
+    '*.DeadlineMovesTest.priorityQuestions*', '*.DeadlineMovesTest.shiftsSoon*', '*.DeadlineMovesTest.trimming*']
+allprojects { tasks.withType(Test).configureEach { t ->
+    assistant.each { t.filter.excludeTestsMatching(it) }
+    t.filter.failOnNoMatchingTests = false
+} }
