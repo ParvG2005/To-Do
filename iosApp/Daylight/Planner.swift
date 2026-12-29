@@ -598,14 +598,22 @@ struct PlanFocus: Equatable {
             return item
         }]
         request["time"] = time
+        func over() -> Int { report(date, date).days.first?.overBy ?? 0 }
+        let before = over()
         guard let data = try? JSONSerialization.data(withJSONObject: request),
               let result = receive(store.catchUp(request: String(decoding: data, as: UTF8.self))) else { return false }
-        show(result, Self.caughtUp(moved: result.moved ?? 0, late: result.late ?? 0, left: result.left ?? 0))
+        let after = over(), ids = Set(events.map(\.taskId))
+        // The store counts older deadlines. The last date of a repeat can leave older work behind too.
+        let left = (result.left ?? 0) + focus.missed.count { $0.occurrenceId != nil && ids.contains($0.taskId) }
+        show(result, Self.caughtUp(moved: result.moved ?? 0, late: result.late ?? 0, left: left, over: after > before ? after : 0,
+                                   today: Calendar.current.isDate(date, inSameDayAs: now)))
         return true
     }
-    static func caughtUp(moved: Int, late: Int, left: Int) -> String {
+    static func caughtUp(moved: Int, late: Int, left: Int, over: Int = 0, today: Bool = false) -> String {
+        guard moved > 0 else { return "Nothing to move" }
         var parts = ["\(moved) moved"]
         if late > 0 { parts.append(late == 1 ? "1 now ends after its deadline" : "\(late) now end after their deadlines") }
+        if over > 0 { parts.append((today ? "Today" : "That day") + " is over by " + over.durationLabel) }
         if left > 0 { parts.append("older misses remain") }
         return parts.joined(separator: " · ")
     }
