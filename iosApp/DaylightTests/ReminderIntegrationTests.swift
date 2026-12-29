@@ -22,6 +22,31 @@ struct ReminderIntegrationTests {
         #expect("07:05".reminderTime("24") == "07:05")
     }
 
+    /// A daily alert always has dates that lie too far ahead. It is only in doubt when none of them will ring.
+    @Test func laterDatesOfARepeatAreNoFault() throws {
+        let model = try planner(), engine = AlertScheduler(store:model.store)
+        let rule = RepeatRule(startDate:Dates.day(model.now.daysLater(1)),times:["07:30"])
+        #expect(model.send("createTask",["title":"Water plants","repeatRule":rule.payload,"alerts":[TaskReminder(id:"",anchor:"occurrence").payload]]))
+        for n in 0..<70 {
+            #expect(model.send("createTask",["title":"Task \(n)","deadline":["date":Dates.day(model.now.daysLater(n < 58 ? 2 : 4)),"time":"07:30"]]))
+        }
+        let raw = engine.prepare(pendingJson:"[]",allowed:true)
+        let report = try JSONDecoder().decode(ReminderReport.self,from:Data(raw.utf8))
+        let daily = try #require(model.state.visible.first { $0.title == "Water plants" })
+        let alert = try #require(daily.alerts.first)
+        #expect(report.beyond[daily.id] == [alert.id])
+        let service = ReminderService()
+        service.report = report
+        service.ringing = ReminderService.ringing(kept:[],report)
+        #expect(service.silent(daily.id).isEmpty, "Its next date rings")
+        let far = try #require(model.state.visible.first { $0.title == "Task 69" })
+        #expect(service.silent(far.id) == far.alerts.map(\.id) && !far.alerts.isEmpty)
+        // What is on the phone already counts, unless it is taken off.
+        let kept = try #require(report.add.first { $0.ownerId == daily.id })
+        #expect(ReminderService.ringing(kept:[kept],ReminderReport()) == [daily.id + "/" + alert.id])
+        #expect(ReminderService.ringing(kept:[kept],ReminderReport(remove:[kept.key])).isEmpty)
+    }
+
     @Test func authorizationAndReconciliation() throws {
         let model = try planner()
         let day = Dates.day(model.now.daysLater(2))

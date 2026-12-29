@@ -5,7 +5,7 @@ struct TaskReminders: View {
     let item: Item
     @State private var editing: TaskReminder?
     private var regular: [TaskReminder] { item.alerts.filter { $0.kind == "normal" } }
-    private var beyond: [String] { model.reminders.report.beyond[item.id] ?? [] }
+    private var beyond: [String] { model.reminders.silent(item.id) }
     var body: some View {
         // With notifications off nothing is scheduled, so coverage would contradict the "Enable notifications" note below.
         if !beyond.isEmpty && !model.reminders.unavailable {
@@ -23,7 +23,7 @@ struct TaskReminders: View {
                             Image(systemName: "bell").foregroundStyle(Color.muted)
                             Text(alert.label(model.state.settings.timeFormat)).foregroundStyle(Color.ink).multilineTextAlignment(.leading)
                             Spacer(minLength: 0)
-                            if beyond.contains(alert.id) || model.reminders.failed.contains(where: { $0.hasSuffix("/" + alert.id) }) {
+                            if beyond.contains(alert.id) || !model.reminders.ringing.contains(item.id + "/" + alert.id) && model.reminders.failed.contains(where: { $0.hasSuffix("/" + alert.id) }) {
                                 Text("Not yet scheduled").font(.bodyText(12, bold: true)).foregroundStyle(Color.plum)
                                     .padding(.horizontal, 9).padding(.vertical, 4).background(Color.plum.opacity(0.1), in: Capsule())
                             }

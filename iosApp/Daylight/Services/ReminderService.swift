@@ -79,6 +79,15 @@ struct ReminderReport: Decodable {
     var timeSensitive = false
     var explain = false
     var failed = Set<String>()
+    /// The alerts with at least one date that is scheduled, as "task/alert".
+    var ringing = Set<String>()
+    /// `kept` is what the phone had already, and `failed` what it refused.
+    static func ringing(kept: [DeviceReminder], _ report: ReminderReport, failed: Set<String> = []) -> Set<String> {
+        Set((kept.filter { !report.remove.contains($0.key) } + report.add).filter { !failed.contains($0.key) }.map { $0.ownerId + "/" + $0.alertId })
+    }
+    /// The alerts of a task that will not ring. A repeat always has later dates that wait their turn, which is no fault.
+    func silent(_ id: String) -> [String] { (report.beyond[id] ?? []).filter { !ringing.contains(id + "/" + $0) } }
+    var waiting: [String] { report.beyond.keys.filter { !silent($0).isEmpty }.sorted() }
     var unavailable: Bool { permission == .denied || permission == .notDetermined }
     var status: String { permission == .denied ? "Not allowed" : permission == .notDetermined ? "Off" : "Allowed" }
 
@@ -157,7 +166,7 @@ struct ReminderReport: Decodable {
         timeSensitive = settings.timeSensitiveSetting == .enabled
         let pending = await center.pendingNotificationRequests()
         var stale = Set<String>()
-        var values: [String] = []
+        var values: [String] = [], kept: [DeviceReminder] = []
         for request in pending where request.identifier.hasPrefix("dl:") {
             guard let raw = request.content.userInfo["delivery"] as? String,
                   let item = try? JSONDecoder().decode(DeviceReminder.self, from: Data(raw.utf8)),
@@ -169,10 +178,12 @@ struct ReminderReport: Decodable {
                 continue
             }
             values.append(raw)
+            kept.append(item)
         }
         let plan = engine.prepare(pendingJson: "[" + values.joined(separator: ",") + "]", allowed: !unavailable)
         guard let batch = try? JSONDecoder().decode(ReminderReport.self, from: Data(plan.utf8)) else { return }
         report = batch
+        ringing = Self.ringing(kept: kept, batch)
         if permission == .notDetermined && batch.hasAlerts && !defaults.bool(forKey: Self.explainedKey) {
             explain = true
         }
@@ -184,6 +195,7 @@ struct ReminderReport: Decodable {
             catch { failures[item.key] = error.localizedDescription }
         }
         failed = Set(failures.keys)
+        if !failed.isEmpty { ringing = Self.ringing(kept: kept, batch, failed: failed) }
         let json = (try? JSONEncoder().encode(failures)) ?? Data("{}".utf8)
         if !engine.acknowledge(revision: batch.revision, failuresJson: String(decoding: json, as: UTF8.self)) {
             requested = true
