@@ -137,8 +137,8 @@ class Review(private val library: ReviewLibrary, private val env: Environment, p
                 }
             }
         }
-        val minutes = seconds.map { (it / 60.0).roundToInt() }
-        return copy(focusMinutes = minutes.sum(), focused = on.toList(), days = days.mapIndexed { i, day -> day.copy(focusMinutes = minutes[i]) })
+        // Whole minutes, as in the message after a session.
+        return copy(focusMinutes = (seconds.sum() / 60).toInt(), focused = on.toList(), days = days.mapIndexed { i, day -> day.copy(focusMinutes = (seconds[i] / 60).toInt()) })
     }
 
     private fun Task.shown() = deletedAt == null && library.lists[listId]?.let { it.archived || it.isPrivate && !unlocked } != true

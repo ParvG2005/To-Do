@@ -274,6 +274,18 @@ class FocusTest {
         assertEquals(1, rows("entry:").size)
     }
 
+    /** The message after a session leaves the seconds out, and so does My progress. The total is of all the seconds. */
+    @Test fun secondsAreLeftOut() = onPhone {
+        val essay = run(CreateTask("Essay"))
+        setClock(14, 10); ok(start(essay)); pass(9, 40); ok(store.finishFocus(session()!!.id))
+        setClock(15, 10); ok(start(essay)); pass(5, 40); ok(store.finishFocus(session()!!.id))
+        progress(ProgressRequest("week")).current.let {
+            assertEquals(listOf(9, 5), it.days.take(2).map { day -> day.focusMinutes })
+            assertEquals(15, it.focusMinutes)
+        }
+        assertEquals(5, progress().current.focusMinutes)
+    }
+
     @Test fun focusTimeInProgress() = onPhone {
         val uni = run(CreateList("Uni"))
         val essay = run(CreateTask("Essay", listId = uni, tags = listOf("term"), block = WorkBlock(date = "2026-12-15", time = "09:00", durationMin = 60)))
