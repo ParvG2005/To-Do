@@ -183,7 +183,7 @@ struct TaskPlanning: View {
         let edges = model.state.dependencies.filter { upstream ? $0.to == item.id : $0.from == item.id }
         let ids = edges.map { upstream ? $0.from : $0.to }
         HStack {
-            Label(upstream ? "Blocked by" : "Blocks",systemImage:"link").sectionLabel()
+            Label(upstream ? "Waits on" : "Blocks",systemImage:"link").sectionLabel()
             Spacer()
             if !model.isArchived {
                 Button { model.modal = .links(item.id,upstream) } label: { Image(systemName:"plus").frame(width:44,height:44) }
@@ -226,7 +226,7 @@ struct LinkEditor: View {
                         if model.send("addDependency",["from":prerequisites ? task.id : id,"to":prerequisites ? id : task.id],toast:"Link added") { dismiss() }
                     } label: { VStack(alignment:.leading) { Text(task.title); Text(model.state.folder(task.listId)?.name ?? "Inbox").foregroundStyle(Color.muted).font(.bodyText(13)) }.multilineTextAlignment(.leading) }
                 }
-            }.navigationTitle(prerequisites ? "Blocked by" : "Blocks").searchable(text:$query)
+            }.navigationTitle(prerequisites ? "Waits on" : "Blocks").searchable(text:$query)
                 .toolbar { Button("Cancel") { dismiss() } }
         }
     }

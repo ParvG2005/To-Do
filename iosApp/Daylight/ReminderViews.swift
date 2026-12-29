@@ -98,7 +98,7 @@ struct NotificationSummary: View {
                         ProgressView(value: Double(min(service.report.scheduled + service.report.reserved, 60)), total: 60).tint(Color.blueInk)
                         ForEach(0..<4, id: \.self) { _ in Circle().stroke(Color.blueInk.opacity(0.65)).frame(width: 5, height: 5) }
                     }
-                    if !service.report.beyond.isEmpty {
+                    if !service.waiting.isEmpty {
                         Label("Some alerts fall after this date. Open Daylight regularly to refresh.", systemImage: "exclamationmark.triangle")
                             .font(.bodyText(14)).foregroundStyle(Color.signal).padding(10).background(Color.signal.opacity(0.09), in: RoundedRectangle(cornerRadius: 9))
                     }
@@ -130,19 +130,19 @@ struct NotificationSettings: View {
                 PageHeader(back: "Settings", title: "Notifications")
                 status
                 if !service.unavailable, let headline = service.report.coverageLabel {
-                    CoverageCard(title: headline, message: service.report.beyond.isEmpty ? "Open Daylight regularly to refresh." :
-                        (service.report.beyond.count == 1 ? "One item has" : "\(service.report.beyond.count) items have") + " alerts after this date. Open Daylight regularly to refresh.") {
-                        if !service.report.beyond.isEmpty {
+                    CoverageCard(title: headline, message: service.waiting.isEmpty ? "Open Daylight regularly to refresh." :
+                        (service.waiting.count == 1 ? "One item has" : "\(service.waiting.count) items have") + " alerts after this date. Open Daylight regularly to refresh.") {
+                        if !service.waiting.isEmpty {
                             Button { showBeyond.toggle() } label: { Label("View items", systemImage: "chevron.right").font(.bodyText(14, bold: true)) }
                             if showBeyond {
-                                ForEach(service.report.beyond.keys.sorted(), id: \.self) { id in
+                                ForEach(service.waiting, id: \.self) { id in
                                     if let item = model.state.item(id) {
                                         Button(item.title) { model.path.append(.item(id)) }.frame(minHeight: 44)
                                     } else if let tracker = model.state.tracking.item(id), !tracker.locked {
                                         Button(tracker.name) { model.path.append(.tracker(id)) }.frame(minHeight:44)
                                     }
                                 }
-                                if !model.state.unlocked && service.report.beyond.keys.contains(where: { model.state.item($0) == nil && model.state.tracking.item($0)?.locked != false }) {
+                                if !model.state.unlocked && service.waiting.contains(where: { model.state.item($0) == nil && model.state.tracking.item($0)?.locked != false }) {
                                     Button("Unlock Private") { Task { await model.unlock() } }.frame(minHeight: 44)
                                 }
                             }

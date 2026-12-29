@@ -26,14 +26,23 @@ final class ArrangementUITests: XCTestCase {
         let found = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", part)).firstMatch
         XCTAssertTrue(found.waitForExistence(timeout: 10), "Couldn't read “\(part)”", file: file, line: line)
     }
+    /// Where the page is: Today also has a small strip that scrolls sideways. Read at once, as a scroll view of the
+    /// screen before can go away while they are asked one by one.
+    @MainActor
+    private func page(_ app: XCUIApplication) -> CGRect? {
+        func frames(_ part: XCUIElementSnapshot) -> [CGRect] {
+            (part.elementType == .scrollView ? [part.frame] : []) + part.children.flatMap(frames)
+        }
+        return (try? app.snapshot()).flatMap { frames($0).max { $0.height < $1.height } }
+    }
     @MainActor
     private func reach(_ element: XCUIElement, in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         for _ in 0..<12 {
-            // The page itself: Today also has a small strip that scrolls sideways.
-            guard let page = app.scrollViews.allElementsBoundByIndex.max(by: { $0.frame.height < $1.frame.height }) else { break }
-            if element.waitForExistence(timeout: 1), element.isHittable, element.frame.maxY < page.frame.maxY - 120 { return }
+            let ready = element.waitForExistence(timeout: 1)
+            guard let page = self.page(app) else { continue }
+            if ready, element.isHittable, element.frame.maxY < page.maxY - 120 { return }
             let before = element.exists ? element.frame : .null
-            page.swipeUp(velocity: 400)
+            app.swipeUp(velocity: 400)
             // At the end of the page there is no more room to give.
             if element.exists, element.isHittable, abs(element.frame.minY - before.minY) < 1 { return }
         }
@@ -178,5 +187,20 @@ final class ArrangementUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Go to sleep"].waitForExistence(timeout: 6) && app.staticTexts["Get up"].exists)
         tap(app.buttons["Undo"])
         wait(for: [expectation(for: NSPredicate(format: "value == '0'"), evaluatedWith: sleep)], timeout: 8)
+    }
+
+    /// The name of a new list can be typed at once, and it has a heading once the placeholder is gone.
+    @MainActor
+    func testANewListTakesItsNameWithoutATap() {
+        let app = start()
+        tap(app.buttons["Lists"])
+        tap(app.buttons["New list"].firstMatch)
+        XCTAssertTrue(app.textFields["List name"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 8), "The field has the keyboard")
+        app.typeText("Home")
+        XCTAssertEqual(app.textFields["List name"].value as? String, "Home")
+        XCTAssertTrue(app.staticTexts["Name"].exists, app.debugDescription)
+        tap(app.buttons["Save"])
+        seen("Home", in: app)
     }
 }

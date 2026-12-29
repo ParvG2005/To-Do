@@ -10,6 +10,8 @@ struct UsedSuggestion: Codable, Equatable {
     let id, name: String
     var prerequisites = [String]()
     var linksTracker = false
+    /// The day it filled in, or one that was typed before it was used.
+    var day: String?
     var before = [NewTask]()
 }
 
@@ -77,6 +79,13 @@ struct NewTask: Codable, Equatable {
     mutating func setWork(_ value: WorkBlock?) { work = value; if value == nil { dropWork = true; dropDay = true } }
     mutating func setRule(_ value: RepeatRule?) { rule = value; if value == nil { dropRule = true } }
 
+    /// The day the next task starts with: one that was chosen, or the one the sheet was opened on. Never one that was only typed.
+    var keptDay: String? {
+        if let work, work.date != suggestion?.day { return work.date }
+        if let suggestion { return work == nil ? nil : suggestion.before.first?.keptDay }
+        return dropDay ? nil : day
+    }
+
     /// The dates, repeat and reminders that a save would use, with `parsed` read from the title.
     func read(_ parsed: CaptureResult) -> Reading {
         // Text with only a time is read as today, or tomorrow once that time has passed. On a chosen day it means that day.
@@ -88,9 +97,18 @@ struct NewTask: Codable, Equatable {
         if let block = typedWork { typedWork?.date = there(block.date); typedWork?.epochMillis = nil }
         else if asWork, let typed { typedWork = WorkBlock(date: typed.date, time: typed.time, zone: typed.zone) }
         let opened = day.flatMap { dropDay || hour == nil && typed?.date == $0 ? nil : WorkBlock(date: $0, time: hour, zone: hour.map { _ in TimeZone.current.identifier }) }
-        let due = self.due ?? (dropDue || asWork ? nil : typed)
-        let work = self.work ?? (dropWork ? nil : typedWork) ?? opened
-        let rule = dropRule ? nil : self.rule ?? parsed.repeatRule
+        var due = self.due ?? (dropDue || asWork ? nil : typed)
+        var work = self.work ?? (dropWork ? nil : typedWork) ?? opened
+        var rule = dropRule ? nil : self.rule ?? parsed.repeatRule
+        // "every Tue" begins on its first Tuesday, not on the day it was typed or the sheet was opened on.
+        if let said = rule, self.rule == nil, self.due == nil, self.work == nil, let from = [due?.date, work?.date].compactMap(\.self).min(),
+           let first = said.first(from: from), let begun = from.planDate, let start = first.planDate {
+            let days = Calendar.current.dateComponents([.day], from: begun, to: start).day ?? 0
+            func later(_ date: String) -> String { date.planDate.map { Dates.day($0.daysLater(days)) } ?? date }
+            rule?.startDate = first
+            if days > 0, let old = due { due = Due(date: later(old.date), time: old.time, zone: old.zone) }
+            if days > 0, let old = work { work?.date = later(old.date); work?.epochMillis = nil }
+        }
         // A typed reminder belongs to the work, else to the deadline. One set by hand keeps the date it was set for.
         let alerts = self.alerts.map { $0.fitted(work: work != nil, deadline: due != nil, repeats: rule != nil) }
             ?? (parsed.alerts.isEmpty ? nil : parsed.alerts.anchored(work: work != nil, deadline: due != nil, repeats: rule != nil))
@@ -257,7 +275,7 @@ struct Reading {
         // The name is a title now, not words to read dates from.
         next.dropDue = true; next.dropWork = true; next.dropRule = true; next.dropDay = true
         next.suggestion = UsedSuggestion(id: preset.id, name: preset.name, prerequisites: preset.prerequisites,
-                                         linksTracker: preset.trackerLink != nil, before: [task])
+                                         linksTracker: preset.trackerLink != nil, day: next.work?.date, before: [task])
         task = next
         reparse()
     }
@@ -279,7 +297,7 @@ struct Reading {
         if keeps { model.forgetDraft() }
     }
 
-    /// Saves the task as one change. With `another` the sheet stays for the next one in the same list and on the same day.
+    /// Saves the task as one change. With `another` the sheet stays for the next one in the same list and on the day that was chosen.
     func save(another: Bool = false) -> Bool {
         // The sheet stays tappable while it closes, and Add can be tapped twice.
         guard ready else { return false }
@@ -305,8 +323,8 @@ struct Reading {
         guard model.create(fields, skipped == 0 ? message : message + " · \(skipped) not linked", view: !another) else { return false }
         if keeps { model.forgetDraft() }
         guard another else { closed = true; return true }
-        var next = NewTask(listId: task.listId, day: task.day, dropDay: task.dropDay, open: task.open)
-        next.work = now.work.map { WorkBlock(date: $0.date) }
+        // As the day the sheet was opened on, so that a date typed next wins over it.
+        var next = NewTask(listId: task.listId, day: task.keptDay, open: task.open)
         task = next
         kept = next
         next.open = []

@@ -77,7 +77,7 @@ extension Planner {
         let r = goal.result, percent = r.percent.map { " · \($0)%" } ?? "", of = r.atMost ? " of at most " : " of "
         switch goal.metric {
         case "deadlines":
-            guard let outOf = r.outOf, outOf > 0 else { return "No deadlines \(called(goal.period, r.start, r.end))" }
+            guard let outOf = r.outOf, outOf > 0 else { return (r.open.isEmpty ? "No deadlines " : "No deadlines have passed yet ") + "\(called(goal.period, r.start, r.end))" }
             return "\(Int(r.value)) of \(Int(outOf)) met\(percent)"
         case "planned": return r.value.minutesLabel + (r.outOf.map { of + $0.minutesLabel } ?? "") + percent + (r.outOf == nil ? " planned" : "")
         case "overload": return counted(Int(r.value), "day") + (r.outOf.map { of + String(Int($0)) } ?? "")
@@ -132,6 +132,16 @@ extension Planner {
         if active.isEmpty { return "Choose something to follow" }
         if pinned == 0 { return counted(active.count, "goal") + " · Pin one to see it here" }
         return "\(pinned) pinned" + (active.count > pinned ? " of \(active.count)" : "")
+    }
+
+    /// What a goal leaves out, for the ones that need a date.
+    static func counts(_ metric: String) -> String? {
+        switch metric {
+        case "finish": "A step counts only when it has a date of its own."
+        case "deadlines": "Counts only tasks with a deadline, once it was met or has passed."
+        case "planned": "Counts only work with a time of day."
+        default: nil
+        }
     }
 
     // MARK: Changes
@@ -301,6 +311,7 @@ struct GoalScreen: View {
         let r = goal.result
         LengthText(model.sentence(goal.draft)).typeStyle(.headlineMd).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader).padding(.vertical, 8)
         GoalSummary(goal: goal, title: false).padding(14).surface()
+        if let counts = Planner.counts(goal.metric) { Text(counts).font(.type(.bodySm)).foregroundStyle(Color.muted) }
         if let trackerId = goal.trackerId {
             PageLink(title: "Open \(model.state.tracking.item(trackerId)?.name ?? "Tracker")", note: counted(r.ids.count, "entry", "entries")) { model.path.append(.tracker(trackerId)) }.surface()
         } else {

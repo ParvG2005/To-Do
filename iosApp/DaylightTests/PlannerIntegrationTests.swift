@@ -576,9 +576,94 @@ struct FirstSetTests {
         #expect(Planner.caughtUp(moved:12,late:0,left:0) == "12 moved")
         #expect(Planner.caughtUp(moved:12,late:1,left:2) == "12 moved · 1 now ends after its deadline · older misses remain")
         #expect(Planner.caughtUp(moved:3,late:2,left:0) == "3 moved · 2 now end after their deadlines")
+        #expect(Planner.caughtUp(moved:2,late:0,left:1,over:30) == "2 moved · That day is over by 30m · older misses remain")
+        #expect(Planner.caughtUp(moved:0,late:0,left:1) == "Nothing to move")
         let now = Date()
         #expect(CatchUpSheet.detail(event("occurrence",Due(date:Dates.day(now)),missed:5),now,"12") == "Today · Latest of 5 missed")
         #expect(CatchUpSheet.detail(event("occurrence",Due(date:Dates.day(now)),missed:1),now,"12") == "Today")
+    }
+
+    @Test func catchUpSaysWhenTheDayIsTooFull() throws {
+        let app = try planner()
+        try #require(app.send("settings",["capacity":Array(repeating:60,count:7)]))
+        let past = app.now.daysLater(-2), next = app.now.daysLater(1)
+        let id = try add(app,"Prepare client demo",["block":WorkBlock(date:Dates.day(past),time:"09:00",zone:TimeZone.current.identifier,durationMin:90).payload])
+        #expect(app.catchUp(app.focus.missed,to:next))
+        #expect(app.state.item(id)?.blocks.first?.date == Dates.day(next))
+        #expect(app.message?.text == "1 moved · That day is over by 30m")
+        // A deadline adds no work to a day that is full already.
+        _ = try add(app,"Send exam form",["deadline":deadline(past)])
+        #expect(app.catchUp(app.report(app.now,app.now).overdue,to:next))
+        #expect(app.message?.text == "1 moved")
+        _ = try add(app,"Client report",["block":WorkBlock(date:Dates.day(past),time:"09:00",zone:TimeZone.current.identifier,durationMin:75).payload])
+        #expect(app.catchUp(app.focus.missed,to:app.now))
+        #expect(app.message?.text == "1 moved · Today is over by 15m")
+    }
+    /// Only the last date of a repeating task moves, so the ones before it are still open.
+    @Test func catchUpSaysWhenOlderDatesOfARepeatRemain() throws {
+        let app = try planner()
+        func standup(_ title:String, _ first:Int) throws {
+            let past = Dates.day(app.now.daysLater(first))
+            _ = try add(app,title,["block":WorkBlock(date:past,time:"00:00",zone:TimeZone.current.identifier,durationMin:15).payload,"repeatRule":RepeatRule(startDate:past).payload])
+        }
+        try standup("Standup",-3)
+        #expect(app.focus.missed.count == 1)
+        #expect(app.catchUp(app.focus.missed,to:app.now.daysLater(1)))
+        #expect(app.message?.text == "1 moved · older misses remain")
+    }
+
+    // MARK: Rows
+
+    @Test func aRowSaysWhenItsWorkIsPlanned() throws {
+        let app = try planner(), zone = TimeZone.current.identifier
+        try #require(app.send("settings",["timeFormat":"12"]))
+        func day(_ n:Int) -> String { Dates.day(app.now.daysLater(n)) }
+        func says(_ id:String) -> String? { app.state.item(id).flatMap(app.plannedText) }
+        let essay = try add(app,"Essay",["block":WorkBlock(date:day(3),time:"17:00",zone:zone).payload])
+        #expect(says(essay) == app.now.daysLater(3).label("EEE") + " 5 PM")
+        let clean = try add(app,"Clean",["block":WorkBlock(date:day(1)).payload])
+        #expect(says(clean) == "Tomorrow")
+        let gym = try add(app,"Gym",["repeatRule":RepeatRule(startDate:day(1),times:["18:30"]).payload])
+        #expect(says(gym) == "Tomorrow 6:30 PM")
+        #expect(says(try add(app,"Someday")) == nil)
+        try #require(app.send("completeTasks",["ids":[essay],"done":true]))
+        #expect(says(essay) == nil)
+    }
+    @Test func theLengthFallsBackOnWhatIsPlanned() throws {
+        let app = try planner(), day = Dates.day(app.now.daysLater(1)), zone = TimeZone.current.identifier
+        let id = try add(app,"Essay",["block":WorkBlock(date:day,time:"09:00",zone:zone,durationMin:90).payload])
+        #expect(app.state.item(id)?.plannedMin == 90)
+        let whole = try add(app,"Clean",["block":WorkBlock(date:day).payload])
+        #expect(app.state.item(whole)?.plannedMin == nil)
+    }
+    @Test func aSecondTapOpensNoSecondPage() throws {
+        let app = try planner()
+        let id = try add(app,"Essay"), other = try add(app,"Lab")
+        app.path.append(.item(id))
+        app.path.append(.item(id))
+        #expect(app.path == [.item(id)])
+        app.path.append(.item(other))
+        app.path.append(.item(id))
+        #expect(app.path == [.item(id),.item(other),.item(id)])
+    }
+    @Test func foldedStepsStayFoldedAfterARestart() throws {
+        let library = try TestLibrary()
+        let essay = try library.task("Essay"), lab = try library.task("Lab")
+        library.app.closed.insert(essay)
+        library.app.closed.insert(lab)
+        library.app.place(essay).folded = [lab]
+        library.app.closed.remove(lab)
+        library.reopen()
+        #expect(library.app.closed.contains(essay) && !library.app.closed.contains(lab))
+        #expect(library.app.place(essay).folded == [lab] && library.app.place(lab).folded.isEmpty)
+    }
+    @Test func planComesBackToToday() {
+        let old = Date(), new = old.daysLater(1)
+        #expect(PlanScreen.kept(nil,was:old,now:new) == nil)
+        #expect(PlanScreen.kept(old,was:old,now:new) == nil, "It was today")
+        #expect(PlanScreen.kept(old.daysLater(-3),was:old,now:new) == nil, "It is past")
+        #expect(PlanScreen.kept(new,was:old,now:new) == new)
+        #expect(PlanScreen.kept(new.daysLater(4),was:old,now:new) == new.daysLater(4))
     }
 
     // MARK: Deadline and Work on it

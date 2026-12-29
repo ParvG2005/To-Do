@@ -107,7 +107,7 @@ struct GoalEditor: View {
             default: CountField(label: "Overloaded days at most", value: whole(), range: 0...999)
             }
         } header: { heading("Target") } footer: {
-            if goal.metric == "deadlines" { Text("Out of the deadlines that were met or have passed.") }
+            if let counts = Planner.counts(goal.metric) { Text(counts) }
             if goal.metric == "overload" { Text("A day is overloaded when more is planned than its capacity. All your work counts.") }
         }.id(goal.metric)
     }

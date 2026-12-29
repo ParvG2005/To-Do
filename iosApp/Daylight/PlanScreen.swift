@@ -15,6 +15,10 @@ struct PlanScreen: View {
     @State private var edit = false
     @State private var filter = "All"
     @State private var choosingDate = false
+    /// The chosen day after midnight: nil, which is today, once it was the old today or is past.
+    static func kept(_ date:Date?, was:Date, now:Date) -> Date? {
+        date.flatMap { Dates.day($0) == Dates.day(was) || Dates.day($0) < Dates.day(now) ? nil : $0 }
+    }
     var current: Date { date ?? model.now }
     var cal: Calendar { model.calendar }
     var bounds: (Date,Date) {
@@ -78,6 +82,7 @@ struct PlanScreen: View {
         }
         .onChange(of:period == .day ? current : nil as Date?,initial:true) { model.planDay = $1 }
         .onChange(of:model.planFocus) { takeFocus() }
+        .onChange(of:Dates.day(model.now)) { was,_ in date = Self.kept(date,was:was.planDate ?? model.now,now:model.now) }
         .onChange(of:model.state.ranges.map(\.id)) {
             if let id = range?.id, !id.isEmpty, !model.state.ranges.contains(where:{$0.id == id}) { range = nil }
         }
@@ -183,6 +188,7 @@ struct RangeEditor: View {
     @State private var end = Date()
     @State private var rolling = false
     @State private var length = 7
+    @FocusState private var naming: Bool
     private var changed:Bool {
         let dates = period.dates(model.now)
         return name != period.name || tag != (period.tag ?? "") || list != period.listId || rolling != (period.rollingDays != nil) ||
@@ -190,7 +196,7 @@ struct RangeEditor: View {
     }
     var body: some View {
         EditorForm(title:period.id.isEmpty ? "Save range" : "Edit range",enabled:!name.clean.isEmpty,save:save,changed:changed,isPrivate:!model.state.isPublicList(list)) {
-            TextField("Name",text:$name)
+            Section("Name") { TextField("Name",text:$name).focused($naming).onAppear { naming = period.id.isEmpty } }
             Toggle("Start today and roll forward",isOn:$rolling)
             if rolling { Stepper("\(length) days",value:$length,in:2...92) }
             else {

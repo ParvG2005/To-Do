@@ -143,6 +143,90 @@ struct CreationTests {
         #expect(!form.started, "The list and date carried over are nothing to lose")
     }
 
+    @Test func addAnotherCarriesAChosenDayThatTypedTextReplaces() throws {
+        let app = try planner(), form = form(app, "Buy flowers")
+        form.task.setWork(WorkBlock(date: day(app, 5), time: "09:00"))
+        #expect(form.save(another: true))
+        #expect(form.reading.work == WorkBlock(date: day(app, 5)), "The day, without its hour")
+        form.task.type("Client call tomorrow 3-4pm")
+        form.reparse()
+        #expect(form.reading.work?.date == day(app, 1) && form.reading.work?.time == "15:00" && form.reading.work?.durationMin == 60)
+        #expect(form.save(another: true))
+        #expect(form.reading.work?.date == day(app, 5), "The chosen day stays, not the typed one")
+        let call = try task(app, "Client call")
+        #expect(call.blocks.map(\.date) == [day(app, 1)] && call.blocks.first?.time == "15:00")
+    }
+
+    @Test func aDayThatWasOnlyTypedIsNotCarried() throws {
+        let app = try planner(), form = form(app, "Client call tomorrow 3-4pm")
+        #expect(form.save(another: true))
+        #expect(form.reading.work == nil && form.reading.due == nil)
+        form.task.type("Essay tomorrow")
+        form.reparse()
+        form.task.asWork = true
+        #expect(form.reading.work?.date == day(app, 1))
+        #expect(form.save(another: true))
+        #expect(form.reading.work == nil && !form.started)
+    }
+
+    @Test func theDayOfPlanIsCarriedWithoutItsHourUntilItIsRemoved() throws {
+        let app = try planner()
+        app.creating = Creation(app, parent: nil, start: NewTask(day: day(app, 4), hour: "13:00"))
+        let form = app.creation(list: nil, parent: nil)
+        form.task.type("Client call tomorrow 3-4pm")
+        #expect(form.save(another: true))
+        #expect(form.reading.work == WorkBlock(date: day(app, 4)))
+        form.task.type("Read")
+        form.task.setWork(nil)
+        #expect(form.save(another: true))
+        #expect(form.reading.work == nil)
+    }
+
+    @Test func aTypedWeekdayMovesTheDayOfPlan() throws {
+        let app = try planner()
+        app.creating = Creation(app, parent: nil, start: NewTask(day: day(app, 0)))
+        let form = app.creation(list: nil, parent: nil), name = app.now.daysLater(2).label("EEE").lowercased()
+        form.task.type("Gym every \(name)")
+        form.reparse()
+        #expect(form.reading.rule?.weekdays.count == 1)
+        #expect(form.reading.work?.date == day(app, 2), "\(form.reading)")
+        form.task.type("Gym every day")
+        form.reparse()
+        #expect(form.reading.work?.date == day(app, 0))
+        form.task.type("Gym every \(name)")
+        #expect(form.save())
+        let made = try task(app, "Gym"), next = try #require(made.nextOccurrenceId)
+        #expect(next.hasSuffix(day(app, 2)) && app.blocks(made.id, occurrence: next).map(\.date) == [day(app, 2)], "\(made)")
+    }
+
+    /// The start of the repeat, its work and its deadline all move to the first date that fits the words.
+    @Test func aTypedRepeatBeginsOnItsFirstDate() throws {
+        let app = try planner(), name = app.now.daysLater(3).label("EEE").lowercased()
+        func read(_ title: String) -> Reading { let form = form(app, title); form.reparse(); return form.reading }
+        let lecture = read("Lecture tomorrow 9am for 1h every \(name)")
+        #expect(lecture.work?.date == day(app, 3) && lecture.work?.time == "09:00" && lecture.rule?.startDate == day(app, 3))
+        let rent = read("Rent tomorrow every \(name)")
+        #expect(rent.due?.date == day(app, 3) && rent.rule?.startDate == day(app, 3))
+        let bill = read("Bill tomorrow every month on 5th")
+        #expect(bill.due?.date.hasSuffix("-05") == true && bill.rule?.startDate == bill.due?.date)
+        // A date chosen by hand stays, as does a rule.
+        let chosen = form(app, "Rent every \(name)")
+        chosen.task.setWork(WorkBlock(date: day(app, 1)))
+        chosen.reparse()
+        #expect(chosen.reading.work?.date == day(app, 1) && chosen.reading.rule?.startDate == day(app, 0))
+    }
+
+    /// From a later day of Plan the work once fell that many days after each date.
+    @Test func aTypedRepeatStartsOnTheDayOfPlan() throws {
+        let app = try planner()
+        app.creating = Creation(app, parent: nil, start: NewTask(day: day(app, 4)))
+        let form = app.creation(list: nil, parent: nil)
+        form.task.type("Stretch every day")
+        #expect(form.save())
+        let made = try task(app, "Stretch"), next = try #require(made.nextOccurrenceId)
+        #expect(next.hasSuffix(day(app, 4)) && app.blocks(made.id, occurrence: next).map(\.date) == [day(app, 4)], "\(made)")
+    }
+
     // MARK: Subtasks
 
     @Test func subtasksNestAndComeBackOutWithWhatIsUnderThem() {

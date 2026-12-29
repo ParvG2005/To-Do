@@ -5,6 +5,15 @@ import DaylightShared
 
 @MainActor
 struct TrackerIntegrationTests {
+    /// VoiceOver reads a name, never that of the symbol.
+    @Test func everyIconAndColourHasAName() throws {
+        let app = try TestLibrary().app
+        let icons = TrackEdit.icons(app.state.tracking.starters)
+        #expect(icons.count > 20)
+        for icon in icons { #expect(TrackEdit.iconNames[icon] != nil, "\(icon)") }
+        #expect(TrackEdit.name(icon:"figure.walk") == "Walking" && TrackEdit.name(icon:"figure.run") == "Running")
+        #expect(Set(icons.map { TrackEdit.name(icon:$0) }).count == icons.count)
+    }
     @Test func remindersAndEntriesUseOneQueue() throws {
         let root = FileManager.default.temporaryDirectory.appending(path:UUID().uuidString)
         try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true)

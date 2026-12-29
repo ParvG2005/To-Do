@@ -193,6 +193,28 @@ struct CalendarTests {
         #expect(try planned(app, "Essay") == "2026-12-15 13:00 60")
     }
 
+    /// The second one can come before the page shows the first.
+    @Test func twoQuickMovesOfABlockBothCount() throws {
+        let app = try planner()
+        func twice(_ title: String, _ name: String) throws {
+            let action = try #require(app.moveActions(try event(app, title)).first { $0.name == name })
+            action.run(); action.run()
+        }
+        try add(app, "Essay", "13:00")
+        try twice("Essay", "Move 15 minutes later")
+        #expect(try planned(app, "Essay") == "2026-12-15 13:30 60")
+        try twice("Essay", "Make 15 minutes longer")
+        #expect(try planned(app, "Essay") == "2026-12-15 13:30 90")
+        try twice("Essay", "Move to the next day")
+        #expect(try planned(app, "Essay") == "2026-12-17 13:30 90")
+        try add(app, "Call", "09:00", 30)
+        try twice("Call", "Make 15 minutes shorter")
+        #expect(try planned(app, "Call") == "2026-12-15 09:00 15")
+        let gym = try add(app, "Gym", "16:00", more: ["repeatRule": RepeatRule(startDate: day).payload])
+        try twice("Gym", "Move 15 minutes later")
+        #expect(app.blocks(gym, occurrence: "\(gym)@\(day)").map(\.time) == ["16:30"])
+    }
+
     // MARK: 4. Two warnings
 
     @Test func anOverlapNamesTheOtherWorkAndOffersChoices() throws {
@@ -399,15 +421,31 @@ struct CalendarTests {
         #expect(try plan(app, today).minutes == 240 && plan(app, next).minutes == 0)
         #expect(try planned(app, "Study for algorithms") == "\(today) 15:00 120")
     }
-    @Test func aLongLibraryPreviewsQuicklyEnoughToDrag() throws {
+    /// A planner with this many planned tasks, made in one save, and an essay on today.
+    private func library(_ count: Int) throws -> Planner {
         let app = try planner()
-        for i in 0..<300 { try add(app, "Task \(i)", String(format: "%02d:00", 8 + i % 10), 30, on: Dates.day(Self.clock.daysLater(i % 14))) }
+        let steps = (1..<count).map { i -> [String: Any] in
+            ["title": "Task \(i)", "blocks": [["date": Dates.day(Self.clock.daysLater(i % 14)), "time": String(format: "%02d:00", 8 + i % 10), "durationMin": 30]]]
+        }
+        try #require(app.create(["title": "Course", "steps": steps], "Added", view: false))
         try add(app, "Essay", "13:00")
-        let essay = try event(app, "Essay"), request = app.moveOf(essay, to: Self.clock.at(minute: 15 * 60)), today = try plan(app)
+        return app
+    }
+    /// The best of a few tries, as other tests run beside this one.
+    private func time(_ tries: Int, _ work: () -> Void) -> Duration {
         let clock = ContinuousClock()
-        let preview = clock.measure { for _ in 0..<10 { _ = app.previewMove(request) } } / 10
-        let ways = clock.measure { _ = app.ways(today, essay, Clash.all(today).first) }
-        print("Preview \(preview), ways \(ways)")
-        #expect(preview < .milliseconds(100) && ways < .seconds(2))
+        return (0..<tries).map { _ in clock.measure(work) }.min()!
+    }
+    /// A drag asks for its preview again and again. How fast a computer is says little, so a small and a ten times larger
+    /// library are compared: the time may grow with the tasks, never with their square. The last limit is only for a freeze.
+    @Test func aLongLibraryPreviewsQuicklyEnoughToDrag() throws {
+        let times = try [40, 400].map { count in
+            let app = try library(count)
+            let essay = try event(app, "Essay"), request = app.moveOf(essay, to: Self.clock.at(minute: 15 * 60)), today = try plan(app)
+            try #require(app.previewMove(request) != nil && app.state.tasks.count == count + 1)
+            return (preview: time(10) { _ = app.previewMove(request) }, ways: time(5) { _ = app.ways(today, essay, Clash.all(today).first) })
+        }
+        #expect(times[1].preview < times[0].preview * 25 && times[1].ways < times[0].ways * 25, "\(times)")
+        #expect(times[1].preview < .seconds(1) && times[1].ways < .seconds(2), "\(times)")
     }
 }

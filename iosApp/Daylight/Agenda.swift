@@ -405,7 +405,7 @@ struct TaskLine: View {
                     }
                     ViewThatFits(in:.horizontal) {
                         HStack(spacing:8) { metadata }
-                        VStack(alignment:.leading,spacing:3) { metadata }
+                        Wrap { metadata }
                     }.font(.bodyText(13)).foregroundStyle(Color.muted)
                 }.padding(.vertical,model.compact ? 4 : 11).frame(maxWidth:.infinity,minHeight:model.compact ? 44 : 56,alignment:.leading).contentShape(Rectangle())
                 .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
@@ -449,6 +449,7 @@ struct TaskLine: View {
     @ViewBuilder var metadata: some View {
         if !item.blockedBy.isEmpty { meta("Blocked by \(item.blockedBy.count)","link") }
         if item.repeatRule != nil { Image(systemName:"repeat").foregroundStyle(Color.plum).accessibilityLabel("Repeats") }
+        if let planned = model.plannedText(item) { meta(planned,"clock") }
         if let due = item.deadline {
             let soon = item.dueSoon == true
             meta(model.dueText(due,soon:soon),"flag")
@@ -502,7 +503,7 @@ struct BatchBar: View {
                 HStack(spacing:4) { first(ids) }
                 HStack(spacing:4) { second(ids) }
             }
-            VStack(spacing:4) { first(ids); second(ids) }
+            Wrap(spacing:4) { first(ids); second(ids) }
         }.disabled(ids.isEmpty).opacity(ids.isEmpty ? 0.5:1).padding(.vertical,6).padding(.horizontal,4).surface().padding(10)
             .confirmationDialog(Self.question(ids.count),isPresented:$deleting,titleVisibility:.visible) {
                 Button("Delete",role:.destructive) { model.send("deleteTasks",["ids":ids],toast:Self.deleted(ids.count)) }
@@ -525,7 +526,7 @@ struct BatchBar: View {
         action("Delete","trash") { deleting = true }
     }
     func action(_ label:String,_ icon:String,_ perform:@escaping () -> Void) -> some View {
-        Button(action:perform) { VStack { Image(systemName:icon); Text(label).font(.bodyText(11,bold:true)).lineLimit(1) }
+        Button(action:perform) { VStack { Image(systemName:icon); Text(label).font(.bodyText(11,bold:true)).lineLimit(1).fixedSize() }
             .frame(maxWidth:.infinity,minHeight:44).foregroundStyle(label == "Delete" ? Color.signal : Color.ink).contentShape(Rectangle()) }
     }
 }

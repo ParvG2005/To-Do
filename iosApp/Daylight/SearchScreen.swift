@@ -414,7 +414,7 @@ struct LengthRow: View {
             HStack {
                 Label("Length", systemImage: "hourglass").foregroundStyle(Color.ink)
                 Spacer(minLength: 12)
-                LengthText(item.estimateMin?.durationLabel ?? "Not set").foregroundStyle(item.estimateMin == nil ? Color.muted : Color.blueInk)
+                LengthText(item.estimateMin?.durationLabel ?? item.plannedMin.map { $0.durationLabel + " planned" } ?? "Not set").foregroundStyle(item.estimateMin == nil ? Color.muted : Color.blueInk)
                 if !model.isArchived { Image(systemName: "chevron.right").iconFont(13, weight: .semibold).foregroundStyle(Color.muted).accessibilityHidden(true) }
             }.padding(.horizontal, 14).frame(minHeight: 52).contentShape(Rectangle())
         }.buttonStyle(.plain).surface().disabled(model.isArchived)
