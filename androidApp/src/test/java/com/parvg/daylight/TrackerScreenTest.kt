@@ -211,9 +211,10 @@ class TrackerScreenTest : ScreenTest("2026-12-15T10:29:00Z") {
         log(coffee, 9, "3")
         ui.runOnIdle { planner.open("tracker/$coffee") }; follow()
         day("Wednesday 9 December, Over the goal, 750 ml")
-        press("Previous month")
+        // Looking for a day scrolls the page, so the button may be above it.
+        row(hasContentDescription("Previous month")).performClick()
         day("Monday 30 November, Nothing logged")
-        press("Next month")
+        row(hasContentDescription("Next month")).performClick()
         day("Wednesday 9 December, Over the goal")
     }
 
@@ -222,7 +223,7 @@ class TrackerScreenTest : ScreenTest("2026-12-15T10:29:00Z") {
         val first = log(water, 10, "5"); log(water, 10, "2")
         show("tracker/$water")
         day("Thursday 10 December").performClick(); follow()
-        assertEquals(2, ui.onAllNodes(hasText("glasses", substring = true) and hasClickAction() and hasAnyAncestor(hasTestTag("plan-sheet"))).fetchSemanticsNodes().size)
+        ui.waitUntil(8000L) { ui.onAllNodes(hasText("glasses", substring = true) and hasClickAction() and hasAnyAncestor(hasTestTag("plan-sheet"))).fetchSemanticsNodes().size == 2 }
         onSheet("5 glasses")
         assertEquals("trackEntry/$water/$first", planner.modal)
         find(hasSetTextAction()).performTextReplacement("6")

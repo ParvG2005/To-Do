@@ -460,8 +460,8 @@ class DesignPolishTest {
         find(hasText("due Thu 10 Dec"))
         find(hasText("planned yesterday 9 AM"))
         find(hasText("Catch up") and hasClickAction()).performClick()
-        ui.waitForIdle()
-        assertTrue(ui.onAllNodesWithText("due yesterday", useUnmergedTree = true).fetchSemanticsNodes().size >= 2)
+        // The sheet reads its rows in the background.
+        ui.waitUntil(8000L) { ui.onAllNodesWithText("due yesterday", useUnmergedTree = true).fetchSemanticsNodes().size >= 2 }
         ui.onAllNodesWithText("due Yesterday", useUnmergedTree = true).assertCountEquals(0)
     }
 

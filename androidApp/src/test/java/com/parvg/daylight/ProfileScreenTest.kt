@@ -237,10 +237,10 @@ class ProfileScreenTest : ScreenTest("2026-12-15T10:05:00Z") {
             val uri = Uri.parse("content://test/file")
             Shadows.shadowOf(app.contentResolver).registerOutputStream(uri, file)
             tap("Export all data")
-            ui.waitUntil(8000L) { Shadows.shadowOf(ui.activity).peekNextStartedActivityForResult() != null }
+            ui.waitUntil(8000L) { ui.waitForIdle(); Shadows.shadowOf(ui.activity).peekNextStartedActivityForResult() != null }
             val asked = Shadows.shadowOf(ui.activity).nextStartedActivityForResult
             ui.runOnUiThread { Shadows.shadowOf(ui.activity).receiveResult(asked.intent, android.app.Activity.RESULT_OK, Intent().setData(uri)) }
-            ui.waitUntil(8000L) { file.size() > 0 }
+            ui.waitUntil(8000L) { ui.waitForIdle(); file.size() > 0 }
             return store.inspectBackup(java.util.Base64.getEncoder().encodeToString(file.toByteArray()))
         }
         assertFalse(exported().contains("\"includesProfile\":true"))

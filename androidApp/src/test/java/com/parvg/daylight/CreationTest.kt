@@ -105,7 +105,8 @@ class CreationTest : CoreScreenTest() {
     @Test fun aTypedReminderStaysRemovedInTheShortLayout() {
         capture()
         type("Call mum tomorrow 5pm remind me 10 min before")
-        assertEquals(1, model.creation("capture").reading.alerts?.size)
+        // The title is read a moment after it is typed.
+        ui.waitUntil(8000L) { model.creation("capture").reading.alerts?.size == 1 }
         tap("Fewer fields")
         click("10 min before")
         assertEquals(emptyList<Alert>(), model.creation("capture").reading.alerts)
