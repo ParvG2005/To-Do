@@ -581,6 +581,16 @@ struct FirstSetTests {
         #expect(CatchUpSheet.detail(event("occurrence",Due(date:Dates.day(now)),missed:1),now,"12") == "Today")
     }
 
+
+    @Test func planComesBackToToday() {
+        let old = Date(), new = old.daysLater(1)
+        #expect(PlanScreen.kept(nil,was:old,now:new) == nil)
+        #expect(PlanScreen.kept(old,was:old,now:new) == nil, "It was today")
+        #expect(PlanScreen.kept(old.daysLater(-3),was:old,now:new) == nil, "It is past")
+        #expect(PlanScreen.kept(new,was:old,now:new) == new)
+        #expect(PlanScreen.kept(new.daysLater(4),was:old,now:new) == new.daysLater(4))
+    }
+
     // MARK: Deadline and Work on it
 
     @Test func suggestedWorkEndsBeforeTheDeadline() throws {

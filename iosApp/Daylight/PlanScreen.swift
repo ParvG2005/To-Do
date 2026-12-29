@@ -15,6 +15,10 @@ struct PlanScreen: View {
     @State private var edit = false
     @State private var filter = "All"
     @State private var choosingDate = false
+    /// The chosen day after midnight: nil, which is today, once it was the old today or is past.
+    static func kept(_ date:Date?, was:Date, now:Date) -> Date? {
+        date.flatMap { Dates.day($0) == Dates.day(was) || Dates.day($0) < Dates.day(now) ? nil : $0 }
+    }
     var current: Date { date ?? model.now }
     var cal: Calendar { model.calendar }
     var bounds: (Date,Date) {
@@ -78,6 +82,7 @@ struct PlanScreen: View {
         }
         .onChange(of:period == .day ? current : nil as Date?,initial:true) { model.planDay = $1 }
         .onChange(of:model.planFocus) { takeFocus() }
+        .onChange(of:Dates.day(model.now)) { was,_ in date = Self.kept(date,was:was.planDate ?? model.now,now:model.now) }
         .onChange(of:model.state.ranges.map(\.id)) {
             if let id = range?.id, !id.isEmpty, !model.state.ranges.contains(where:{$0.id == id}) { range = nil }
         }
