@@ -33,6 +33,14 @@ struct RepeatRule: Codable, Equatable {
     var pauses = [Pause]()
     /// True while a pause covers `day` (yyyy-MM-dd); Task detail then shows "Paused", as on Android.
     func paused(on day:String) -> Bool { pauses.contains { $0.start <= day && ($0.end ?? "9999-12-31") >= day } }
+    /// The first date from `day` on with its weekday, or its day of the month. `day` itself when it names neither.
+    func first(from day:String) -> String? {
+        guard let start = day.planDate else { return nil }
+        return (0..<366).lazy.map { start.daysLater($0) }.first {
+            (weekdays.isEmpty || weekdays.contains(Calendar.current.component(.weekday,from:$0))) &&
+                (monthDay == nil || monthDay == Calendar.current.component(.day,from:$0))
+        }.map(Dates.day)
+    }
     var description: String {
         let unit = ["daily":"day","weekly":"week","monthly":"month","yearly":"year"][frequency] ?? "day"
         var text = interval == 1 ? "Every \(unit)" : "Every \(interval) \(unit)s"
