@@ -43,7 +43,9 @@ import org.robolectric.annotation.GraphicsMode
 
 /**
  * Run with DAYLIGHT_SNAPSHOT_MATRIX=1 and :androidApp:recordRoborazziDebug, then
- * :androidApp:verifyRoborazziDebug. DAYLIGHT_SNAPSHOT_PROFILE optionally shards by device.
+ * :androidApp:verifyRoborazziDebug, both with --tests '*DaylightSnapshotTest*'. In one process with other tests,
+ * Compose's shared dispatcher can still wait for a message that Robolectric dropped between them, and pages stop loading.
+ * DAYLIGHT_SNAPSHOT_PROFILE optionally shards by device.
  * Filenames omit database identifiers. Layout sizes are the AVD display bounds converted to dp.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -163,6 +165,7 @@ class DaylightSnapshotTest {
             // Read here, because these pages load in the background.
             val library = model.templateShelf("", null)
             val quick = model.store.quickViews()
+            val opened = model.store.recentItems()
             val waterMonth = model.store.monthOf(water, java.time.YearMonth.of(2026, 12))
             val template = model.templateView(TemplateUse("placement-preparation"))
             val pages = calendar.keys + listOf("today", "inbox", "lists", "track", "settings", "preferences", "search", "archive",
@@ -221,6 +224,7 @@ class DaylightSnapshotTest {
                                                 else if (page == "tracker/$water") TrackerDetail(model, water, quick, waterMonth)
                                                 else if (page == "notifications") NotificationSettingsScreen({}, model.state.settings,
                                                     AlertStatus(loaded = true, allowed = true, exact = false, hasAlerts = true, coverage = "2027-01-31"))
+                                                else if (page == "search") SearchScreen(model, opened = opened)
                                                 else if (page == "templates") TemplatesScreen(model, library)
                                                 else if (page.startsWith("template/")) TemplateScreen(model, page.substringAfter('/'), template)
                                                 else if (page.startsWith("editTemplate/")) TemplateEditorScreen(model, page.substringAfter('/'),

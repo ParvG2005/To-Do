@@ -32,7 +32,7 @@ import java.time.ZoneOffset
 private inline fun <reified T> DaylightStore.part(answer: String, name: String): T =
     codec.decodeFromJsonElement(codec.parseToJsonElement(answer).jsonObject.getValue(name))
 internal fun DaylightStore.found(filter: SearchFilter): SearchResults = part(search(codec.encodeToString(filter)), "results")
-private fun DaylightStore.recentItems(): List<RecentView> = part(recentSearches(), "recent")
+internal fun DaylightStore.recentItems(): List<RecentView> = part(recentSearches(), "recent")
 
 /** One change with one Undo, however many tasks there are. */
 internal fun Planner.setPriority(ids: List<String>, priority: String) =
@@ -179,7 +179,7 @@ internal val usualLengths = listOf(15, 30, 45, 60, 90, 120)
 private val filterSaver = Saver<SearchFilter, String>({ codec.encodeToString(it) }, { codec.decodeFromString<SearchFilter>(it) })
 
 /** One search over tasks, lists, tags, templates and trackers. With [smart] it changes the filter of that Smart List. */
-@Composable fun SearchScreen(model: Planner, smart: SmartListView? = null, provided: SearchResults? = null, start: SearchFilter = smart?.filter ?: SearchFilter()) {
+@Composable fun SearchScreen(model: Planner, smart: SmartListView? = null, provided: SearchResults? = null, start: SearchFilter = smart?.filter ?: SearchFilter(), opened: List<RecentView>? = null) {
     var filter by rememberSaveable(stateSaver = filterSaver) { mutableStateOf(start) }
     OnRelock(model) { filter = filter.copy(query = "", tag = null, listId = filter.listId?.takeIf { it == SearchFilter.INBOX || model.folder(it)?.isPrivate == false }) }
     // Opening Search puts the cursor (and keyboard) in the field once; coming back from a result does not.
@@ -208,7 +208,7 @@ private val filterSaver = Saver<SearchFilter, String>({ codec.encodeToString(it)
             }
             Filters(model, filter, ::change)
         }
-        if (filter.isEmpty) Recent(model) { change(SearchFilter(tag = it)) }
+        if (filter.isEmpty) Recent(model, opened) { change(SearchFilter(tag = it)) }
         else Results(model, filter, results, scroll, { change(SearchFilter(tag = it)) }, save = if (smart == null) ({ naming = true }) else null) { change(SearchFilter()) }
     }
     if (naming) Prompt("Save as Smart List", close = { naming = false }) { name ->
@@ -226,9 +226,9 @@ private val kinds = mapOf("task" to Icons.Rounded.TaskAlt, "list" to Icons.Round
     "template" to Icons.Rounded.ContentCopy, "tracker" to Icons.Rounded.ShowChart)
 
 /** What was opened from here last. */
-@Composable private fun Recent(model: Planner, tag: (String) -> Unit) {
+@Composable private fun Recent(model: Planner, provided: List<RecentView>?, tag: (String) -> Unit) {
     var cleared by remember { mutableIntStateOf(0) }
-    val recent = key(model.state.unlocked) { produceState<List<RecentView>?>(null, cleared, model.revision) { value = withContext(Dispatchers.Default) { model.store.recentItems() } }.value } ?: return
+    val recent = key(model.state.unlocked) { produceState(provided, cleared, model.revision) { value = withContext(Dispatchers.Default) { model.store.recentItems() } }.value } ?: return
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 20.dp)) {
         if (recent.isEmpty()) item { Text("Find tasks, lists, tags, templates and trackers by their words, or choose a filter.", Modifier.padding(vertical = 12.dp), color = colors.secondary) }
         else {
