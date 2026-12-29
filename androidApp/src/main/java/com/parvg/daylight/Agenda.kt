@@ -368,7 +368,7 @@ private fun Planner.skip(event:PlanEvent) {
     val delivery by DaylightAlerts.state.collectAsState()
     val off=delivery.loaded && (!delivery.allowed || t?.alerts?.any { a->
         val channel=if(a.anchor=="deadline" && model.state.settings.alertDefaults.urgent)"urgent" else "task"
-        channel in delivery.blocked || a.id in delivery.beyond[t.id].orEmpty()
+        channel in delivery.blocked || delivery.misses(t.id,a.id,e.start.date.takeIf{e.occurrenceId!=null})
     }==true)
     // The whole range, and its start alone for a card with no room for both.
     val span=preview?.let{it to it}?:(if(late)null else blockSpan(e)?:dayPart(e))?.let { s->

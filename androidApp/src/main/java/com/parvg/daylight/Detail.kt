@@ -188,7 +188,7 @@ fun DetailScreen(model: Planner, id: String) {
                     Line("Length", task.estimateMin?.let(::duration) ?: "Not set", Icons.Rounded.HourglassEmpty) { if (save()) dialog = "length" }
                 }
             }
-            DetailAlerts(model, task) { sheet("alerts/$id") }
+            DetailAlerts(model, task, occurrence?.start?.date?.takeIf { rule != null }) { sheet("alerts/$id") }
             if (rule != null) {
                 Section("This occurrence")
                 Panel {
@@ -332,8 +332,9 @@ private fun DetailInput(label: String, value: String, lines: Int = 1, update: (S
         })
 }
 
+/** [day] is the date of a repeat that is on screen. */
 @Composable
-private fun DetailAlerts(model: Planner, task: Task, edit: () -> Unit) {
+private fun DetailAlerts(model: Planner, task: Task, day: String?, edit: () -> Unit) {
     val delivery by DaylightAlerts.state.collectAsStateWithLifecycle()
     Section("Alerts")
     Panel {
@@ -351,8 +352,8 @@ private fun DetailAlerts(model: Planner, task: Task, edit: () -> Unit) {
                 else -> "At start"
             }
             val channel = if (alert.anchor == "deadline" && model.state.settings.alertDefaults.urgent) "urgent" else "task"
-            val reason = remember(delivery, alert.id, task.id, channel) {
-                DaylightAlerts.reason(model.app, task.id, alert.id, channel)
+            val reason = remember(delivery, alert.id, task.id, channel, day) {
+                DaylightAlerts.reason(model.app, task.id, alert.id, channel, day)
             }
             Line(label, reason, if (reason == null) Icons.Rounded.Notifications else Icons.Rounded.NotificationsOff, onClick = edit)
             HorizontalDivider(color = colors.outlineVariant)

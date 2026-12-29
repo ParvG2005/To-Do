@@ -33,17 +33,28 @@ data class AlertStatus(
     val blocked: Set<String> = emptySet(),
     val hasAlerts: Boolean = false,
     val coverage: String? = null,
+    /** By owner, the alerts with no date scheduled. A repeat always has later dates that must wait, which is no fault. */
     val beyond: Map<String, List<String>> = emptyMap(),
     val failures: Map<String, String> = emptyMap(),
     val scheduled: Int = 0
-)
+) {
+    /** Whether [alertId] will not ring. With the [day] of a repeat it is about that date: what [coverage] reaches has rung or will. */
+    fun misses(ownerId: String, alertId: String, day: String? = null) =
+        alertId in beyond[ownerId].orEmpty() && (day == null || coverage == null || day > coverage)
+}
+
+/** Of the alerts with a date [beyond] the queue, those that have none in it. */
+internal fun silent(beyond: Map<String, List<String>>, pending: List<AlarmRow>): Map<String, List<String>> {
+    val rings = pending.mapTo(hashSetOf()) { it.key.substringAfterLast('/') }
+    return beyond.mapValues { (_, alerts) -> alerts.filter { it !in rings } }.filterValues { it.isNotEmpty() }
+}
 
 internal inline fun <reified T : Any> Context.service(): T = requireNotNull(getSystemService(T::class.java))
 
 object DaylightAlerts {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lock = Mutex()
-    private val mutableState = MutableStateFlow(AlertStatus())
+    internal val mutableState = MutableStateFlow(AlertStatus())
     val state: StateFlow<AlertStatus> = mutableState.asStateFlow()
     /** In-app overlay only. Every alert is posted to the shade first; see [AlarmAdapter.post]. */
     internal val banners = MutableSharedFlow<Delivery>(extraBufferCapacity = 8)
@@ -72,14 +83,14 @@ object DaylightAlerts {
         scope.launch { update(app) }
     }
 
-    fun reason(context: Context, ownerId: String, alertId: String, channel: String = TASK): String? {
+    fun reason(context: Context, ownerId: String, alertId: String, channel: String = TASK, day: String? = null): String? {
         val current = state.value
         val manager = context.service<NotificationManager>()
         return when {
             !manager.areNotificationsEnabled() -> "Notifications are off"
             manager.getNotificationChannel(channel)?.importance == NotificationManager.IMPORTANCE_NONE ->
                 "Turned off in Android settings"
-            alertId in current.beyond[ownerId].orEmpty() -> current.coverage?.let { "Alerts scheduled through ${coverageLabel(it)}" }
+            current.misses(ownerId, alertId, day) -> current.coverage?.let { "Alerts scheduled through ${coverageLabel(it)}" }
                 ?: "Outside the current alert queue"
             else -> current.failures.entries.firstOrNull { it.key.endsWith("/$alertId") }?.value
         }
@@ -142,7 +153,7 @@ object DaylightAlerts {
         val acknowledged = store.acknowledgeChanges(changed.revision, result.failures)
         val pending = book.pending()
         mutableState.value = AlertStatus(true, allowed, alarms.canScheduleExactAlarms(), blocked,
-            work.candidates.isNotEmpty() || work.reserved > 0, changed.coverage, changed.beyond, result.failures, pending.size)
+            work.candidates.isNotEmpty() || work.reserved > 0, changed.coverage, silent(changed.beyond, pending), result.failures, pending.size)
         if (app.isDebuggable) Log.d("DaylightAlerts", "event=$event rebuilt=${result.rebuilt} pending=${pending.size} " +
             "exact=${pending.count { it.exact }} posted=${result.posted} failures=${result.failures.size}")
         if (!acknowledged) refresh(app)

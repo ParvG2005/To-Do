@@ -3,7 +3,9 @@ package com.parvg.daylight
 import android.app.Application
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.test.*
+import com.parvg.daylight.alerts.*
 import daylight.core.*
+import daylight.store.AlarmRow
 import org.junit.*
 import org.junit.Assert.*
 import org.junit.runner.RunWith
@@ -52,5 +54,39 @@ class WalkthroughScreenTest : ScreenTest("2026-12-15T10:29:00Z") {
         another("Lab")
         another("Report")
         assertEquals(listOf("2026-12-17 09:00", "2026-12-17 null"), listOf("Lab", "Report").map { named(it).blocks.single().run { "$date $time" } })
+    }
+
+    // ---- Alerts that ring
+
+    private fun alerts(status: AlertStatus) { DaylightAlerts.mutableState.value = status }
+    @After fun forgetAlerts() = alerts(AlertStatus())
+
+    @Test fun aRepeatWithLaterDatesOutsideTheQueueStillHasItsAlert() {
+        val standup = save(CreateTask("Standup", block = block("11:00", 15), repeatRule = RepeatRule("daily", day)))
+        val ring = named("Standup").alerts.single().id
+        val beyond = mapOf(standup to listOf(ring))
+        val row = AlarmRow("dl:$standup@$day/$ring", 0, true, 1)
+        assertEquals(emptyMap<String, List<String>>(), silent(beyond, listOf(row)))
+        assertEquals(beyond, silent(beyond, listOf(row.copy(key = "dl:other@$day/bell"))))
+        alerts(AlertStatus(loaded = true, allowed = true, coverage = "2026-12-20", beyond = silent(beyond, listOf(row))))
+        show("today")
+        seen("Standup"); gone("Alerts off")
+        ui.runOnIdle { planner.open("task/$standup") }; follow()
+        reach(hasText("Alerts")); gone("Alerts scheduled through")
+    }
+
+    /** One that rang this morning is not off because next week's is still to be scheduled. */
+    @Test fun onlyADateThatIsNotScheduledYetSaysItsAlertsAreOff() {
+        val review = save(CreateTask("Review", block = block("09:00", 15), repeatRule = RepeatRule("daily", day)))
+        val report = save(CreateTask("Report", block = block("14:00")))
+        alerts(AlertStatus(loaded = true, allowed = true, coverage = day, beyond = mapOf(review to named("Review").alerts.map { it.id })))
+        show("today")
+        seen("Review"); gone("Alerts off")
+        ui.runOnIdle { alerts(AlertStatus(loaded = true, allowed = true, coverage = "2026-12-14", beyond = mapOf(report to named("Report").alerts.map { it.id }))) }
+        seen("Alerts off"); assertEquals(1, count("Alerts off"))
+        ui.runOnIdle { alerts(AlertStatus(loaded = true, allowed = false)) }
+        ui.waitUntil(8000L) { count("Alerts off") == 2 }
+        ui.runOnIdle { alerts(AlertStatus(loaded = true, allowed = true, blocked = setOf("task"))) }
+        ui.waitForIdle(); assertEquals(2, count("Alerts off"))
     }
 }
