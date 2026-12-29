@@ -326,4 +326,28 @@ class WalkthroughScreenTest : ScreenTest("2026-12-15T10:29:00Z") {
         ui.runOnIdle { planner.back() }; ui.waitForIdle()
         assertEquals("inbox", planner.route)
     }
+
+    // ---- Goals and progress tell the truth
+
+    @Test fun deadlinesStillToComeAreNotCalledNone() {
+        save(CreateTask("Report", deadline = Deadline("2026-12-18"))); done(save(CreateTask("Buy milk")))
+        store.saveGoal(codec.encodeToString(GoalInput(metric = "deadlines", target = 90.0, period = "week"))).reply()
+        planner.refresh()
+        show("progress")
+        reach(hasText("No deadlines have passed yet this week"))
+        ui.runOnIdle { planner.open("goals") }; follow()
+        reach(hasText("No deadlines have passed yet this week"))
+    }
+
+    @Test fun aGoalSaysWhatItCounts() {
+        val said = mapOf("finish" to "A step counts only when it has a date of its own.", "deadlines" to "Only tasks with a deadline count, once it is met or has passed.",
+            "planned" to "Only work with a time counts.")
+        val ids = said.keys.associateWith { store.saveGoal(codec.encodeToString(GoalInput(metric = it, target = 5.0, period = "week"))).id() }
+        planner.refresh()
+        show("goals")
+        for ((metric, words) in said) for (page in listOf("goal", "editGoal")) {
+            ui.runOnIdle { planner.open("$page/${ids[metric]}") }; follow()
+            reach(hasText(words))
+        }
+    }
 }

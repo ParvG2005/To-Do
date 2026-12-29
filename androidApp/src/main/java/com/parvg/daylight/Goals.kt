@@ -100,6 +100,18 @@ internal fun Planner.sofar(period: String, start: String, end: String, partial: 
     if (!partial) it else if (period == "month" || '–' in it || it[0].isDigit()) "the same point of $it" else "this time $it"
 }
 
+/** Nothing was met or has passed. Until the period is over there can be deadlines to come. */
+internal fun Planner.noDeadlines(period: String, start: String, end: String) =
+    (if (end >= today.toString()) "No deadlines have passed yet " else "No deadlines ") + called(period, start, end)
+
+/** What a goal leaves out, for metrics where that is a surprise. */
+internal fun whatCounts(metric: String): String? = when (metric) {
+    "finish" -> "A step counts only when it has a date of its own."
+    "deadlines" -> "Only tasks with a deadline count, once it is met or has passed."
+    "planned" -> "Only work with a time counts."
+    else -> null
+}
+
 /** "6 of 8 · 75%". A percentage always stands beside what it is out of. */
 internal fun Planner.progressText(goal: GoalView): String {
     val r = goal.result
@@ -107,7 +119,7 @@ internal fun Planner.progressText(goal: GoalView): String {
     val outOf = r.outOf
     val of = if (r.atMost) "of at most" else "of"
     return when (goal.metric) {
-        "deadlines" -> if (outOf == null || outOf == 0.0) "No deadlines ${called(goal.period, r.start, r.end)}" else "${r.value.toInt()} of ${outOf.toInt()} met$percent"
+        "deadlines" -> if (outOf == null || outOf == 0.0) noDeadlines(goal.period, r.start, r.end) else "${r.value.toInt()} of ${outOf.toInt()} met$percent"
         "planned" -> duration(r.value.roundToInt()) + outOf?.let { " $of ${duration(it.roundToInt())}" }.orEmpty() + percent + " planned".takeIf { outOf == null }.orEmpty()
         "overload" -> counted(r.value.toInt(), "day") + outOf?.let { " $of ${it.toInt()}" }.orEmpty()
         "tracker" -> if (outOf == null) amount(goal.trackerId, goal.fieldId, r.value) else {
@@ -304,6 +316,7 @@ private fun Planner.goalOptions(goal: GoalView, move: List<Pair<String, () -> Un
             item {
                 Text(model.sentence(goal.input()), Modifier.padding(vertical = 8.dp).semantics { heading() }, style = type.headlineSmall)
                 Panel { GoalSummary(model, goal, Modifier.padding(14.dp), title = false) }
+                whatCounts(goal.metric)?.let { Hint(it, Modifier.padding(top = 8.dp)) }
             }
             if (goal.trackerId != null) item { Panel { PageLink("Open ${model.state.tracking?.trackers?.find { it.id == goal.trackerId }?.name}", counted(r.ids.size, "entry", "entries")) { model.open("tracker/${goal.trackerId}") } } }
             else {

@@ -265,7 +265,7 @@ private fun LazyListScope.page(model: Planner, view: ProgressView, narrowed: Boo
         val unplanned = p.finished.size - p.finished.count { it in p.planned.toSet() }
         Rows(listOfNotNull(
             row("Finished", "finished", p.finished.size, kept("finished", "$unplanned not planned".takeIf { unplanned > 0 })),
-            row("On time", "onTime", p.onTime.size, if (settled == 0) "No deadlines ${model.called(view.period, p.start, p.end)}" else kept("onTime", "${p.onTimePercent}% of ${counted(settled, "deadline")}")),
+            row("On time", "onTime", p.onTime.size, if (settled == 0) model.noDeadlines(view.period, p.start, p.end) else kept("onTime", "${p.onTimePercent}% of ${counted(settled, "deadline")}")),
             row("Late", "late", p.late.size, alert = Icons.Rounded.Flag),
             row("Postponed", "postponed", p.postponed.size, kept("postponed", "${p.postponedOften.size} moved twice or more".takeIf { p.postponedOften.isNotEmpty() })),
             row("Carried over", "carriedOver", p.carriedOver.size, kept("carriedOver")),

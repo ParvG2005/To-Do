@@ -154,7 +154,7 @@ class GoalsScreenTest : ScreenTest("2026-12-07T09:00:00Z") {
         ui.runOnIdle { pages += "goals"; planner.refresh() }
         follow()
         seen("Within target")
-        seen("No deadlines this week")
+        seen("No deadlines have passed yet this week")
         seen("No deadlines last week")
         assertEquals(true, goals().single { it.id == most }.result.onTarget)
     }

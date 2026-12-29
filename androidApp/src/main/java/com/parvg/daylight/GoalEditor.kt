@@ -110,7 +110,7 @@ private val metrics = listOf(
         fun to(value: Int) = change(goal.copy(target = value.toDouble()))
         when (goal.metric) {
             "finish" -> { Direction(goal.atMost) { change(goal.copy(atMost = it)) }; Count("Tasks", target, least = if (goal.atMost) 0 else 1, change = ::to) }
-            "deadlines" -> { Count("Percent met", target, 5, 1, 100, ::to); Hint("Out of the deadlines that were met or have passed.") }
+            "deadlines" -> { Count("Percent met", target, 5, 1, 100, ::to) }
             "planned" -> {
                 Direction(goal.atMost) { change(goal.copy(atMost = it)) }
                 Count("Hours", target / 60, most = 744) { to(it * 60 + target % 60) }
@@ -118,6 +118,7 @@ private val metrics = listOf(
             }
             else -> { Count("Overloaded days at most", target, change = ::to); Hint("A day is overloaded when more is planned than its capacity. All your work counts.") }
         }
+        whatCounts(goal.metric)?.let { Hint(it) }
     } }
 }
 
