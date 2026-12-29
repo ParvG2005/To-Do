@@ -89,8 +89,10 @@ final class ProjectsUITests: XCTestCase {
     /// Puts the keyboard away. The simulator can take a minute to settle one that comes back after a sheet or a question.
     @MainActor
     private func rest(_ app: XCUIApplication) {
-        let key = app.keyboards.buttons["Search"]
-        if key.waitForExistence(timeout: 3) { key.tap() }
+        let key = app.keyboards.buttons["Search"], end = Date().addingTimeInterval(8)
+        // On iPad the keys stay in the tree, below the screen, while the keyboard is away.
+        while key.exists && !key.isHittable && Date() < end { RunLoop.current.run(until: Date().addingTimeInterval(0.5)) }
+        if key.exists { if key.isHittable { key.tap() } else { app.textFields["TaskSearch"].typeText("\n") } }
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 8))
     }
 
