@@ -18,7 +18,7 @@ final class DaylightUITests: XCTestCase {
 
     @MainActor
     private func tap(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
-        XCTAssertTrue(element.waitForExistence(timeout: 6), "Couldn't find \(element)", file: file, line: line)
+        XCTAssertTrue(element.waitForExistence(timeout: 6), "Couldn't find \(element)\n\(XCUIApplication().debugDescription)", file: file, line: line)
         element.tapWhenStill()
     }
 
@@ -828,6 +828,13 @@ extension XCUIElement {
             RunLoop.current.run(until: Date().addingTimeInterval(0.15))
         }
         if let press { self.press(forDuration: press) } else { tap() }
+    }
+    /// Chooses a line of an open menu. A tap that comes while the menu still grows only marks the line, and the menu stays open.
+    @MainActor
+    func choose(file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(waitForExistence(timeout: 8), "Couldn't find \(self)\n\(XCUIApplication().debugDescription)", file: file, line: line)
+        tapWhenStill()
+        if !waitForNonExistence(timeout: 3), exists { tapWhenStill() }
     }
     /// Holds a finger on it until its menu shows `item`. On a very busy computer the hold can arrive as a tap, which opens the row's page.
     @MainActor

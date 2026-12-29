@@ -18,7 +18,7 @@ final class ProfileUITests: XCTestCase {
     }
     @MainActor
     private func tap(_ element: XCUIElement, wait: TimeInterval = 6, file: StaticString = #filePath, line: UInt = #line) {
-        XCTAssertTrue(element.waitForExistence(timeout: wait), "Couldn't find \(element)", file: file, line: line)
+        XCTAssertTrue(element.waitForExistence(timeout: wait), "Couldn't find \(element)\n\(XCUIApplication().debugDescription)", file: file, line: line)
         element.tapWhenStill()
     }
     @MainActor
@@ -222,9 +222,7 @@ final class ProfileUITests: XCTestCase {
         XCTAssertTrue(starting(first, in: app).waitForExistence(timeout: 6))
         XCTAssertLessThan(starting(first, in: app).frame.minY, starting(second, in: app).frame.minY)
         tap(app.buttons["Options for \(second)"])
-        // A tap that comes while a menu still grows only marks the line.
-        tap(app.buttons["Move up"])
-        if !app.buttons["Move up"].waitForNonExistence(timeout: 3) { tap(app.buttons["Move up"]) }
+        app.buttons["Move up"].choose()
         let moved = expectation(for: NSPredicate { _, _ in MainActor.assumeIsolated {
             self.starting(second, in: app).frame.minY < self.starting(first, in: app).frame.minY } }, evaluatedWith: nil)
         wait(for: [moved], timeout: 6)

@@ -13,7 +13,7 @@ final class CalendarUITests: XCTestCase {
     }
     @MainActor
     private func tap(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
-        XCTAssertTrue(element.waitForExistence(timeout: 6), "Couldn't find \(element)", file: file, line: line)
+        XCTAssertTrue(element.waitForExistence(timeout: 6), "Couldn't find \(element)\n\(XCUIApplication().debugDescription)", file: file, line: line)
         element.tapWhenStill()
     }
     @MainActor
@@ -122,7 +122,7 @@ final class CalendarUITests: XCTestCase {
         XCTAssertTrue(options.waitForExistence(timeout: 6))
         bring(options, in: app, above: 160)
         tap(options)
-        tap(app.buttons["Move or change length"])
+        app.buttons["Move or change length"].choose()
         XCTAssertTrue(app.navigationBars["Move work"].waitForExistence(timeout: 6), app.debugDescription)
         let shot = XCTAttachment(screenshot: app.screenshot()); shot.lifetime = .keepAlways; self.add(shot)
     }
@@ -139,7 +139,7 @@ final class CalendarUITests: XCTestCase {
     func testHoldingABlockOpensItsMenuAndTheSheetMovesIt() {
         let app = planned("Essay"), essay = starting(app.buttons, "Essay, 1 PM")
         essay.hold(until: app.buttons["Move or change length"], in: app)
-        tap(app.buttons["Move or change length"])
+        app.buttons["Move or change length"].choose()
         XCTAssertTrue(app.steppers["Starts"].waitForExistence(timeout: 6), app.debugDescription)
         XCTAssertFalse(app.buttons["Save"].isEnabled, "Nothing has changed yet")
         tap(app.steppers["Starts"].buttons.element(boundBy: 1))
@@ -155,7 +155,7 @@ final class CalendarUITests: XCTestCase {
         let app = planned("Essay")
         add(app, "Lab", "12 PM")
         starting(app.buttons, "Lab, 12 PM").hold(until: app.buttons["Move or change length"], in: app)
-        tap(app.buttons["Move or change length"])
+        app.buttons["Move or change length"].choose()
         for _ in 0..<4 { tap(app.steppers["Starts"].buttons.element(boundBy: 1)) }
         shows(app, "Overlaps Essay")
         tap(app.buttons["Save"])

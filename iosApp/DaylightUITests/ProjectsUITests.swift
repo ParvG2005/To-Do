@@ -16,17 +16,15 @@ final class ProjectsUITests: XCTestCase {
     }
     @MainActor
     private func tap(_ element: XCUIElement, wait: TimeInterval = 8, file: StaticString = #filePath, line: UInt = #line) {
-        XCTAssertTrue(element.waitForExistence(timeout: wait), "Couldn't find \(element)", file: file, line: line)
+        XCTAssertTrue(element.waitForExistence(timeout: wait), "Couldn't find \(element)\n\(XCUIApplication().debugDescription)", file: file, line: line)
         // A menu that is still opening takes no tap.
         for _ in 0..<20 { if element.isHittable { break }; RunLoop.current.run(until: Date().addingTimeInterval(0.1)) }
         element.tapWhenStill()
     }
-    /// A tap that comes while a menu still grows only marks the line, and the menu stays open.
     @MainActor
     private func pick(_ name: String, _ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         let choice = app.collectionViews.buttons[name].firstMatch
-        tap(choice, file: file, line: line)
-        if !choice.waitForNonExistence(timeout: 3) { tap(choice, file: file, line: line) }
+        choice.choose(file: file, line: line)
     }
     @MainActor
     private func seen(_ part: String, in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
@@ -231,7 +229,7 @@ final class ProjectsUITests: XCTestCase {
         tap(app.buttons["Expand all"])
         // One branch alone, with the way back.
         row("Number work", in: app).hold(until: app.buttons["Show only this branch"], in: app)
-        tap(app.buttons["Show only this branch"])
+        app.buttons["Show only this branch"].choose()
         XCTAssertTrue(app.buttons["Aptitude"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.buttons["Round one"].exists)
         XCTAssertFalse(app.buttons["Complete Aptitude"].exists)
@@ -263,11 +261,11 @@ final class ProjectsUITests: XCTestCase {
             XCTAssertEqual(y("Buy snacks"), before, accuracy: 1)
         }
         row("Buy snacks", in: app).hold(until: app.buttons["Move up"], in: app)
-        tap(app.buttons["Move up"])
+        app.buttons["Move up"].choose()
         seen("Step moved", in: app)
         XCTAssertLessThan(y("Buy snacks"), y("Book train"))
         row("Buy snacks", in: app).hold(until: app.buttons["Move into “Pack”"], in: app)
-        tap(app.buttons["Move into “Pack”"])
+        app.buttons["Move into “Pack”"].choose()
         XCTAssertTrue(app.buttons["Steps of Pack"].waitForExistence(timeout: 8))
         // Dragged by its grip to the top edge of another step.
         let grip = app.images["Move Book train"]
@@ -278,7 +276,7 @@ final class ProjectsUITests: XCTestCase {
         wait(for: [moved], timeout: 8)
         // Beside or inside any other step, chosen from a list.
         row("Buy snacks", in: app).hold(until: app.buttons["Move to…"], in: app)
-        tap(app.buttons["Move to…"])
+        app.buttons["Move to…"].choose()
         // The list in the sheet: on iPad the project's own row still shows behind it, and a tap there closes the sheet.
         tap(app.collectionViews.buttons["Book train"])
         tap(app.buttons["Inside “Book train”"])
