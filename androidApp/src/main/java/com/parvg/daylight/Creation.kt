@@ -134,9 +134,7 @@ internal class Creation(private val model:Planner,val route:String,val parent:Ta
     var allFields by mutableStateOf(model.showsAllFields)
     val reading get()=task.read(parsed,model.today.toString())
     private var kept=start
-    // What Add another carried over. On its own it is nothing to lose.
-    private var carried:NewTask?=null
-    val started get()=task.started && task.copy(open=emptyList())!=carried
+    val started get()=task.started
     private var added=false
 
     fun type(next:TextFieldValue) {
@@ -151,7 +149,7 @@ internal class Creation(private val model:Planner,val route:String,val parent:Ta
 
     /** Writes the draft when it changed. */
     fun keep(){if(keeps && task!==kept){kept=task;if(started)model.keep(task) else model.forget()}}
-    /** Saves the task as one change. With [another] the sheet stays for the next one in the same list and on the same day. */
+    /** Saves the task as one change. With [another] the sheet stays for the next one in the same list, on the day that was chosen. */
     fun save(another:Boolean=false):Boolean {
         // Enter can report twice, and Add can be tapped twice, before the sheet is gone.
         if(added || task.input.isBlank())return false
@@ -165,9 +163,10 @@ internal class Creation(private val model:Planner,val route:String,val parent:Ta
         if(!model.create(made,if(another)"“${read.title}” added" else if(parent==null)"Task added" else "Step added"))return false
         if(keeps)model.forget()
         if(another) {
-            task=NewTask(listId=task.listId,work=read.work?.let{WorkBlock(date=it.date)},day=task.day,dropDay=task.dropDay,open=task.open)
+            // A day that was only typed belongs to that task, and so does one that came with a suggestion.
+            val chosen=task.work?.date?.takeIf{preset==null}
+            task=NewTask(listId=task.listId,day=chosen?:task.day?.takeUnless{task.dropDay},open=task.open)
             kept=task
-            carried=task.copy(open=emptyList())
             field=TextFieldValue()
             parsed=ParsedCapture("")
         } else {added=true;model.dismiss()}
