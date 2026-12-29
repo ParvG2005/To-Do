@@ -14,12 +14,15 @@ import androidx.compose.ui.unit.Density
 import com.parvg.daylight.surfaces.*
 import daylight.core.*
 import daylight.store.*
+import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 import org.junit.*
 import org.junit.Assert.*
 import org.robolectric.RuntimeEnvironment
 import java.time.*
 import java.util.TimeZone
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /** A library in memory and the real screens over it, with the pages kept as the app's navigation keeps them.
  * Weeks start on Monday. One dp is one pixel. */
@@ -119,11 +122,25 @@ abstract class ScreenTest(start: String) {
     protected fun gone(text: String) = ui.waitUntil(8000L) { count(text) == 0 }
     protected fun tap(text: String, part: Boolean = false) { find(hasText(text, substring = part) and hasClickAction()).performClick(); follow() }
     protected fun press(description: String) { find(hasContentDescription(description) and hasClickAction()).performClick(); follow() }
-    /** Something further down a page. */
+    /** Runs [block] on a device so slow that no page finishes reading in the background meanwhile. */
+    protected fun whileReading(block: () -> Unit) {
+        val threads = maxOf(2, Runtime.getRuntime().availableProcessors())
+        val busy = CountDownLatch(threads)
+        val end = CountDownLatch(1)
+        val waiting = List(threads) { CoroutineScope(Dispatchers.Default).launch { busy.countDown(); end.await() } }
+        try {
+            assertTrue("The background is not free", busy.await(8, TimeUnit.SECONDS))
+            block()
+        } finally { end.countDown(); runBlocking { waiting.joinAll() } }
+        ui.waitForIdle()
+    }
+    /** Something further down a page. The page may still be reading, so it is looked for until it is there. */
     protected fun reach(what: SemanticsMatcher, list: String? = null): SemanticsNodeInteraction {
-        ui.waitUntil(8000L) { ui.onAllNodes(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate)).fetchSemanticsNodes().isEmpty() }
         val scroller = if (list == null) hasScrollToNodeAction() else hasTestTag(list)
-        if (ui.onAllNodes(what, true).fetchSemanticsNodes().isEmpty()) { find(scroller); ui.onNode(scroller).performScrollToNode(what) }
+        try { ui.waitUntil(8000L) {
+            ui.waitForIdle()
+            ui.onAllNodes(what, true).fetchSemanticsNodes().isNotEmpty() || runCatching { ui.onNode(scroller).performScrollToNode(what) }.isSuccess
+        } } catch (e: ComposeTimeoutException) { throw AssertionError("Not on this page: ${what.description}\nOn screen: ${texts()}") }
         // A row can be in a tall item that is only partly on screen.
         return find(what, true).also { runCatching { it.performScrollTo() } }
     }

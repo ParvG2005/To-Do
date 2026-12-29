@@ -153,7 +153,8 @@ private class ProjectAnswer(val project: ProjectView?)
             var under = Int.MAX_VALUE
             rows.filter { row -> (row.depth <= under).also { if (it) under = if (row.id in folded) row.depth else Int.MAX_VALUE } }
         }
-        val beside = remember(rows) { rows.groupBy({ it.parentId }) { model.item(it.id)!! } }
+        // Where each step is now. The rows are read in the background, so a second quick move can come before they show the first.
+        val beside = remember(rows, model.state) { rows.map { model.item(it.id)!! }.sortedBy { it.order }.groupBy { it.parentId } }
         val done = if (place.hide) project.hidden else rows.count { it.done }
         val scroll = rememberLazyListState(place.row, place.offset)
         DisposableEffect(place) { onDispose { place.row = scroll.firstVisibleItemIndex; place.offset = scroll.firstVisibleItemScrollOffset } }
@@ -179,7 +180,7 @@ private class ProjectAnswer(val project: ProjectView?)
                         else if (to.out && on.parentId != id && on.parentId != row.id) model.moveStep(row.id, "after", on.parentId)
                         else model.moveStep(row.id, if (to.below) "after" else "before", on.id)
                     }, isTarget = drop?.on == row.id,
-                    places = { model.places(task, beside[row.parentId].orEmpty()) + ("Move to…" to { moving = row.id }) },
+                    places = { (model.item(row.id) ?: task).let { model.places(it, beside[it.parentId].orEmpty()) } + ("Move to…" to { moving = row.id }) },
                     addStep = { add(row.id) }, branch = { model.open("project/" + row.id) })
                 if (drop?.on == row.id && drop!!.below && !drop!!.into) DropNote(drop!!)
             }

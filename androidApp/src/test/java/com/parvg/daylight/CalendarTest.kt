@@ -290,6 +290,23 @@ class CalendarTest {
         assertEquals(Triple("2026-12-16", "13:00", 60), planned("Essay"))
     }
 
+    /** A second action can come while the timeline still shows the block at its old time. */
+    @Test fun twoQuickActionsOfAScreenReaderBothCount() {
+        save(CreateTask("Essay", block = block("13:00")))
+        val gym = save(CreateTask("Gym", block = block("16:00"), repeatRule = RepeatRule("daily", day)))
+        show("today")
+        fun twice(title: String, label: String) {
+            val action = card(title).fetchSemanticsNode().config[SemanticsActions.CustomActions].single { it.label == label }
+            ui.runOnIdle { assertTrue(action.action()); assertTrue(action.action()) }
+        }
+        twice("Essay", "Move 15 minutes later")
+        assertEquals(Triple(day, "13:30", 60), planned("Essay"))
+        twice("Essay", "Make 15 minutes longer")
+        assertEquals(Triple(day, "13:30", 90), planned("Essay"))
+        twice("Gym", "Move 15 minutes later")
+        assertEquals("16:30", model.store.occurrence(gym, "$gym@$day")!!.blocks.single().time)
+    }
+
     // ---- 3. Between days
 
     @Test fun draggingToAnotherDayShowsThatDaysLoad() {

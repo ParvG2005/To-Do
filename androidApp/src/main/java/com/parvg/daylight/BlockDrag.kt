@@ -200,13 +200,20 @@ internal fun Modifier.toScale(minutes: Int, room: Int, hour: Dp, extra: () -> Fl
     layout(placed.width, minOf(tall, (room * unit).roundToInt() + tall - scaled)) { placed.place(0, 0) }
 }
 
+/** [e] as it is saved now. The timeline is read in the background, so a second quick action can come before it shows the first. */
+private fun Planner.latest(e: PlanEvent): PlanEvent? {
+    val blocks = if (e.occurrenceId == null) item(e.taskId)?.blocks else store.occurrence(e.taskId, e.occurrenceId.orEmpty())?.blocks
+    return blocks?.find { it.id == e.block?.id }?.let { e.copy(start = it.start(), block = it) }
+}
+
 /** Every drag as an action for screen readers. A repeating block changes on this date only. */
 @Composable internal fun moveActions(model: Planner, e: PlanEvent): List<CustomAccessibilityAction> {
     if (e.block == null || e.done || e.locked) return emptyList()
-    fun action(label: String, start: (LocalDateTime) -> LocalDateTime? = { null }, minutes: Int? = null) =
+    fun action(label: String, start: (LocalDateTime) -> LocalDateTime? = { null }, minutes: (Int) -> Int? = { null }) =
         CustomAccessibilityAction(label) {
-            val move = model.previewMove(model.moveOf(e, start(model.startOf(e)), minutes))
-            move != null && model.saveMove(e, move, if (e.occurrenceId == null) "all" else "one")
+            val at = model.latest(e) ?: return@CustomAccessibilityAction false
+            val move = model.previewMove(model.moveOf(at, start(model.startOf(at)), minutes(at.block!!.durationMin)))
+            move != null && model.saveMove(at, move, if (e.occurrenceId == null) "all" else "one")
         }
     val length = e.block!!.durationMin
     fun step(direction: Int) = { at: LocalDateTime ->
@@ -214,8 +221,8 @@ internal fun Modifier.toScale(minutes: Int, room: Int, hour: Dp, extra: () -> Fl
     return listOfNotNull(
         action("Move 15 minutes earlier", step(-1)).takeIf { e.movable },
         action("Move 15 minutes later", step(1)).takeIf { e.movable },
-        action("Make 15 minutes longer", minutes = quarterStep(length, 1)).takeIf { e.movable },
-        action("Make 15 minutes shorter", minutes = quarterStep(length, -1)).takeIf { e.movable && length > 15 },
+        action("Make 15 minutes longer", minutes = { quarterStep(it, 1) }).takeIf { e.movable },
+        action("Make 15 minutes shorter", minutes = { minutes -> quarterStep(minutes, -1).takeIf { it > 0 } ?: minutes }).takeIf { e.movable && length > 15 },
         action("Move to the previous day", { it.minusDays(1) }),
         action("Move to the next day", { it.plusDays(1) }))
 }

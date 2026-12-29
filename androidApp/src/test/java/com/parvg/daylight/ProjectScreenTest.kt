@@ -140,7 +140,7 @@ class ProjectScreenTest : ScreenTest("2026-12-16T10:29:00Z") {
         act("Set A", "Move down")
         assertTrue(tree().indexOf("4 Set A") > tree().indexOf("4 Set B"))
         act("Set A", "Move out of “Percentages”")
-        assertEquals("Level 3, 0 of 1 complete", level("Set A"))
+        ui.waitUntil(8000L) { level("Set A") == "Level 3, 0 of 1 complete" }
         act("Set A", "Add step")
         find(hasSetTextAction() and hasContentDescription("New step in Set A"))
         act("Interviews", "Show only this branch")
@@ -151,6 +151,18 @@ class ProjectScreenTest : ScreenTest("2026-12-16T10:29:00Z") {
         assertEquals("Expanded", fold.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
         fold.performClick(); ui.waitForIdle()
         assertEquals("Collapsed", find(hasContentDescription("Show steps of Arithmetic")).fetchSemanticsNode().config[SemanticsProperties.StateDescription])
+    }
+
+    /** A second action can come while the page still shows the step at its old place. */
+    @Test fun twoQuickMovesOfAStepBothCount() {
+        placement()
+        step("Set C", "Percentages")
+        show("project/$root")
+        seen("Set C")
+        whileReading {
+            repeat(2) { ui.runOnUiThread { reader("Set A").single { it.label == "Move down" }.action() }; ui.waitForIdle() }
+        }
+        assertEquals(listOf("4 Set B", "4 Set C", "4 Set A"), tree().filter { "Set" in it })
     }
 
     @Test fun draggingMovesBesideIntoAndOutButASwipeNever() {
