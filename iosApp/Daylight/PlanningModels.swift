@@ -249,6 +249,11 @@ extension Planner {
     }
 }
 extension Item {
+    /// How long its planned work takes, for one that was given no length.
+    var plannedMin: Int? {
+        let minutes = blocks.reduce(0) { $0 + ($1.time == nil ? 0 : $1.durationMin) }
+        return minutes > 0 ? minutes : nil
+    }
     /// The work an edit form changes: the next block that isn't over, else the last one.
     func work(at now:Date) -> WorkBlock? { blocks.first { $0.end > now } ?? blocks.last }
 }

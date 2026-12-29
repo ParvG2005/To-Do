@@ -168,6 +168,17 @@ extension Planner {
         if ahead == -1 { return "yesterday" + clock }
         return (2...6).contains(ahead) ? day.label("EEE") + clock : inline(due)
     }
+    /// When open work on a task is planned, for its row: "Sat 5 PM". A repeating one says its next date, unless its deadline does.
+    func plannedText(_ item: Item) -> String? {
+        guard !item.done else { return nil }
+        var at = item.work(at: now)?.localStart
+        if item.repeatRule != nil {
+            guard let next = item.nextOccurrenceId?.split(separator: "@").last.map(String.init) else { return nil }
+            at = Due(date: String(next.prefix(10)), time: next.contains("T") ? String(next.suffix(5)) : at?.time)
+            if let due = item.deadline, due.date == at?.date, due.time == at?.time || at?.time == nil { return nil }
+        }
+        return at.map(shortDay).map { $0.prefix(1).uppercased() + $0.dropFirst() }
+    }
     func endsLateText(_ due: Due) -> String { "Ends after the deadline, " + shortDay(due) }
     /// "Due Fri 5 PM", or "Due soon, tomorrow 9 AM".
     func dueText(_ due: Due, soon: Bool) -> String { (soon ? "Due soon, " : "Due ") + shortDay(due) }

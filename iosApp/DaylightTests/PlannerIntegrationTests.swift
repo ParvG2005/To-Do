@@ -582,6 +582,30 @@ struct FirstSetTests {
     }
 
 
+    // MARK: Rows
+
+    @Test func aRowSaysWhenItsWorkIsPlanned() throws {
+        let app = try planner(), zone = TimeZone.current.identifier
+        try #require(app.send("settings",["timeFormat":"12"]))
+        func day(_ n:Int) -> String { Dates.day(app.now.daysLater(n)) }
+        func says(_ id:String) -> String? { app.state.item(id).flatMap(app.plannedText) }
+        let essay = try add(app,"Essay",["block":WorkBlock(date:day(3),time:"17:00",zone:zone).payload])
+        #expect(says(essay) == app.now.daysLater(3).label("EEE") + " 5 PM")
+        let clean = try add(app,"Clean",["block":WorkBlock(date:day(1)).payload])
+        #expect(says(clean) == "Tomorrow")
+        let gym = try add(app,"Gym",["repeatRule":RepeatRule(startDate:day(1),times:["18:30"]).payload])
+        #expect(says(gym) == "Tomorrow 6:30 PM")
+        #expect(says(try add(app,"Someday")) == nil)
+        try #require(app.send("completeTasks",["ids":[essay],"done":true]))
+        #expect(says(essay) == nil)
+    }
+    @Test func theLengthFallsBackOnWhatIsPlanned() throws {
+        let app = try planner(), day = Dates.day(app.now.daysLater(1)), zone = TimeZone.current.identifier
+        let id = try add(app,"Essay",["block":WorkBlock(date:day,time:"09:00",zone:zone,durationMin:90).payload])
+        #expect(app.state.item(id)?.plannedMin == 90)
+        let whole = try add(app,"Clean",["block":WorkBlock(date:day).payload])
+        #expect(app.state.item(whole)?.plannedMin == nil)
+    }
     @Test func planComesBackToToday() {
         let old = Date(), new = old.daysLater(1)
         #expect(PlanScreen.kept(nil,was:old,now:new) == nil)

@@ -405,7 +405,7 @@ struct TaskLine: View {
                     }
                     ViewThatFits(in:.horizontal) {
                         HStack(spacing:8) { metadata }
-                        VStack(alignment:.leading,spacing:3) { metadata }
+                        Wrap { metadata }
                     }.font(.bodyText(13)).foregroundStyle(Color.muted)
                 }.padding(.vertical,model.compact ? 4 : 11).frame(maxWidth:.infinity,minHeight:model.compact ? 44 : 56,alignment:.leading).contentShape(Rectangle())
                 .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
@@ -449,6 +449,7 @@ struct TaskLine: View {
     @ViewBuilder var metadata: some View {
         if !item.blockedBy.isEmpty { meta("Blocked by \(item.blockedBy.count)","link") }
         if item.repeatRule != nil { Image(systemName:"repeat").foregroundStyle(Color.plum).accessibilityLabel("Repeats") }
+        if let planned = model.plannedText(item) { meta(planned,"clock") }
         if let due = item.deadline {
             let soon = item.dueSoon == true
             meta(model.dueText(due,soon:soon),"flag")
