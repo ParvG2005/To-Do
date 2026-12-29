@@ -488,13 +488,17 @@ internal fun awake(sleep:LocalTime,up:LocalTime)=up.hour to if(sleep>up)sleep.mi
     drag.hour=with(LocalDensity.current){HOUR.toPx()}
     SideEffect{drag.rows.keys.retainAll((first..last).toSet())}
     fun minute(e:PlanEvent)=clock(e).hour*60+clock(e).minute
+    /** The minute until which the timeline below [e] is empty: where the first item of a later hour begins. */
+    fun free(e:PlanEvent)=byHour.keys.filter{it>clock(e).hour}.minOrNull()?.let{hour->hour*60+(byHour.getValue(hour).singleOrNull()?.let{clock(it).minute}?:0)}?:((last+1)*60)
+    /** How long [e] goes on after the hour it begins in. */
+    fun past(e:PlanEvent)=if(e.kind!="block")0 else (minOf(minute(e)+e.minutes,free(e))-(clock(e).hour+1)*60).coerceAtLeast(0)
     /** The card of a block: as tall as its time where the hours below are empty, and on the move while it is held. */
-    @Composable fun Block(e:PlanEvent,compact:Boolean) {
+    @Composable fun Block(e:PlanEvent,compact:Boolean,whole:Boolean=true) {
         val held=drag.event==e
-        val alone=compact || byHour[clock(e).hour]?.size==1
-        val next=byHour.keys.filter{it>clock(e).hour}.minOrNull()?:(last+1)
+        val alone=byHour[clock(e).hour]?.size==1
+        val beyond=if(alone || !whole)0 else past(e)
         val hold:(Modifier.(()->Unit)->Modifier)?=if(!e.movable)null else {{menu->holdToMove(e,minute(e),drag,drop,menu)}}
-        Box(Modifier.zIndex(if(held)1f else 0f).toScale(if(alone && e.kind=="block")e.minutes.coerceAtMost(next*60-minute(e)) else 0,60-clock(e).minute,HOUR){
+        Box(Modifier.zIndex(if(held)1f else 0f).toScale(if((alone || compact) && e.kind=="block")e.minutes.coerceAtMost(free(e)-minute(e)) else 0,60-clock(e).minute,beyond,HOUR){
             if(held && drag.resizing)drag.shift else 0f
         },propagateMinConstraints=true) {
             if(held)Ghost()
@@ -513,7 +517,7 @@ internal fun awake(sleep:LocalTime,up:LocalTime)=up.hour to if(sleep>up)sleep.mi
                 val hourTime=LocalTime.of(hour,0)
                 val group=byHour[hour].orEmpty()
                 // A long block reaches over the empty rows after it, and a held one over everything.
-                val place=Modifier.fillMaxWidth().zIndex(if(drag.event in group && drag.event!=null)2f else if(group.isEmpty())0f else 1f).onPlaced{drag.rows[hour]=it}
+                val place=Modifier.fillMaxWidth().zIndex(if(drag.event in group && drag.event!=null)2f else if(group.isEmpty())0f else 1f+(24-hour)/100f).onPlaced{drag.rows[hour]=it}
                 Box(if(now?.hour!=hour)place else place.testTag("now").onGloballyPositioned{row->
                     top?.takeIf{it.isAttached}?.let{nowLine.y=(it.localPositionOf(row,Offset.Zero).y+row.size.height*now.minute/60f).toInt()}
                 }){
@@ -525,10 +529,11 @@ internal fun awake(sleep:LocalTime,up:LocalTime)=up.hour to if(sleep>up)sleep.mi
                         HorizontalDivider(color=colors.outlineVariant)
                         val sideBySide=group.size==2 && group.all{it.overlap && it.kind=="block"} && LocalDensity.current.fontScale<=1.3f
                         if(sideBySide){
-                            Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                                group.forEach { e-> Box(Modifier.weight(1f).padding(top=HOUR*(clock(e).minute/120f))){Block(e,true)} }
+                            Row(Modifier.heightIn(min=HOUR).height(IntrinsicSize.Min),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                                group.forEach { e-> Box(Modifier.weight(1f).fillMaxHeight().padding(top=HOUR*(clock(e).minute/120f))){Block(e,true)} }
                             }
-                        } else group.forEach{e->
+                        } else (group.filter{past(it)>0}.maxByOrNull{past(it)}?.let{group-it+it}?:group).let{items->items.forEach{e->
+                            // Whatever goes on longest comes last, so it can reach down to its end.
                             if(group.size==1 && clock(e).minute>0)Spacer(Modifier.height(HOUR*(clock(e).minute/60f)))
                             if(clock(e).minute!=0 && e.kind=="occurrence")Text(model.time(clock(e).toString()),style=type.labelSmall,color=colors.secondary)
                             if(e.kind=="deadline") {
@@ -539,8 +544,8 @@ internal fun awake(sleep:LocalTime,up:LocalTime)=up.hour to if(sleep>up)sleep.mi
                                     Text(" "+title+" · "+model.time(clock(e).toString()),color=colors.onSurface,style=type.labelMedium,
                                         textDecoration=if(e.done)TextDecoration.LineThrough else null)
                                 }
-                            } else Block(e,false)
-                        }
+                            } else Block(e,false,e==items.last())
+                        }}
                     }
                 }
                 RailClock(model,hour,now?.toLocalTime(),labelWidth,occupied=group.isNotEmpty())

@@ -189,10 +189,16 @@ internal fun Planner.range(e: PlanEvent, drag: BlockDrag): String {
     }
 }
 
-/** At least as tall as the time it takes. It may reach over the empty hours below, so those rows keep their size. */
-internal fun Modifier.toScale(minutes: Int, room: Int, hour: Dp, extra: () -> Float) = layout { item, limits ->
+/** At least as tall as the time it takes. It may reach over the empty hours below, so those rows keep their size.
+ * Other items can make its own hour taller, so with them it fills that and goes on for the [beyond] minutes after it. */
+internal fun Modifier.toScale(minutes: Int, room: Int, beyond: Int, hour: Dp, extra: () -> Float) = layout { item, limits ->
     val natural = item.minIntrinsicHeight(limits.maxWidth)
     val unit = hour.toPx() / 60
+    if (beyond > 0) {
+        val own = if (limits.hasBoundedHeight) maxOf(natural, limits.maxHeight) else natural
+        val whole = item.measure(limits.copy(minHeight = (own + (beyond * unit).roundToInt() + extra().roundToInt()).coerceAtLeast(natural), maxHeight = Constraints.Infinity))
+        return@layout layout(whole.width, own) { whole.place(0, 0) }
+    }
     val scaled = (minutes * unit).roundToInt()
     val tall = maxOf(natural, scaled)
     val placed = item.measure(limits.copy(minHeight = (tall + extra().roundToInt()).coerceAtLeast(natural), maxHeight = Constraints.Infinity))

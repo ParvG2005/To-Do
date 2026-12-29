@@ -215,4 +215,42 @@ class WalkthroughScreenTest : ScreenTest("2026-12-15T10:29:00Z") {
         tap("Later today")
         assertEquals("1 moved · Today is over by 15m", planner.notice)
     }
+
+    // ---- Blocks are as long as their time
+
+    /** Where the card of [title] ends, in hours of the timeline. An hour takes 64 dp, also where one with more to show is taller. */
+    private fun ends(title: String): Float {
+        val card = find(hasText(title) and hasClickAction() and hasAnyAncestor(hasTestTag("timeline"))).fetchSemanticsNode()
+        val bottom = card.positionInRoot.y + card.size.height
+        val rows = (8..17).associateWith { find(hasTestTag("hour-$it")).fetchSemanticsNode() }
+        val (hour, row) = rows.entries.last { it.value.positionInRoot.y <= bottom }
+        return hour + (bottom - row.positionInRoot.y) / 64
+    }
+
+    @Test fun aBlockBesideAnotherItemInItsHourIsDrawnToItsEnd() {
+        save(CreateTask("Lecture", block = block("13:00", 90)))
+        save(CreateTask("Pay rent", deadline = Deadline(day, "13:00")))
+        show("today")
+        // The card keeps 2 dp free around itself.
+        assertEquals(14.5f, ends("Lecture"), .06f)
+        save(CreateTask("Call", block = block("13:15", 15)))
+        ui.waitForIdle()
+        assertEquals(14.5f, ends("Lecture"), .06f)
+    }
+
+    @Test fun twoBlocksSideBySideAreBothDrawnToTheirEnds() {
+        save(CreateTask("Lecture", block = block("13:00", 150)))
+        save(CreateTask("A call with a long name that takes more than one line", block = block("13:45", 45)))
+        show("today")
+        assertEquals(15.5f, ends("Lecture"), .06f)
+        assertTrue(ends("A call with a long name that takes more than one line") >= 14.4f)
+    }
+
+    /** At 2 PM something begins at the half hour, so the half before it is not free either. */
+    @Test fun aBlockReachesIntoTheNextHourUntilItsFirstItem() {
+        save(CreateTask("Lecture", block = block("13:00", 90)))
+        save(CreateTask("Lab", block = block("14:45", 15)))
+        show("today")
+        assertEquals(14.5f, ends("Lecture"), .06f)
+    }
 }
