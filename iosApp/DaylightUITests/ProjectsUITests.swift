@@ -19,7 +19,7 @@ final class ProjectsUITests: XCTestCase {
         XCTAssertTrue(element.waitForExistence(timeout: wait), "Couldn't find \(element)", file: file, line: line)
         // A menu that is still opening takes no tap.
         for _ in 0..<20 { if element.isHittable { break }; RunLoop.current.run(until: Date().addingTimeInterval(0.1)) }
-        element.tap()
+        element.tapWhenStill()
     }
     /// A tap that comes while a menu still grows only marks the line, and the menu stays open.
     @MainActor
@@ -149,9 +149,10 @@ final class ProjectsUITests: XCTestCase {
         tap(app.buttons["Priority"].firstMatch)
         tap(app.buttons["High"].firstMatch)
         seen("tasks changed", in: app)
-        XCTAssertFalse(app.keyboards.firstMatch.waitForExistence(timeout: 2), "The keyboard comes back over the results")
+        // At once: on a slow computer the message is gone after any other check.
         tap(app.buttons["Undo"])
         seen("Undone", in: app)
+        XCTAssertFalse(app.keyboards.firstMatch.waitForExistence(timeout: 2), "The keyboard comes back over the results")
         tap(row("Aptitude set 4", in: app))
         tap(app.buttons["Back"])
         // What was opened stands in the empty box.
@@ -209,7 +210,7 @@ final class ProjectsUITests: XCTestCase {
         openProject("Placement", step: "Round one", app)
         var parent = "Round one"
         for title in ["Aptitude", "Number work", "Ratios", "Ten questions"] {
-            row(parent, in: app).press(forDuration: 1.1)
+            row(parent, in: app).hold(until: app.buttons["Add step"], in: app)
             pick("Add step", app)
             step(title, in: parent, app)
             settle(app.buttons["Stop adding steps"], in: app)
@@ -229,7 +230,7 @@ final class ProjectsUITests: XCTestCase {
         XCTAssertFalse(app.buttons["Complete Number work"].exists)
         tap(app.buttons["Expand all"])
         // One branch alone, with the way back.
-        row("Number work", in: app).press(forDuration: 1.1)
+        row("Number work", in: app).hold(until: app.buttons["Show only this branch"], in: app)
         tap(app.buttons["Show only this branch"])
         XCTAssertTrue(app.buttons["Aptitude"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.buttons["Round one"].exists)
@@ -261,11 +262,11 @@ final class ProjectsUITests: XCTestCase {
             XCTAssertTrue(app.buttons["Complete Buy snacks"].waitForExistence(timeout: 6))
             XCTAssertEqual(y("Buy snacks"), before, accuracy: 1)
         }
-        row("Buy snacks", in: app).press(forDuration: 1.1)
+        row("Buy snacks", in: app).hold(until: app.buttons["Move up"], in: app)
         tap(app.buttons["Move up"])
         seen("Step moved", in: app)
         XCTAssertLessThan(y("Buy snacks"), y("Book train"))
-        row("Buy snacks", in: app).press(forDuration: 1.1)
+        row("Buy snacks", in: app).hold(until: app.buttons["Move into “Pack”"], in: app)
         tap(app.buttons["Move into “Pack”"])
         XCTAssertTrue(app.buttons["Steps of Pack"].waitForExistence(timeout: 8))
         // Dragged by its grip to the top edge of another step.
@@ -276,7 +277,7 @@ final class ProjectsUITests: XCTestCase {
         let moved = expectation(for: NSPredicate { _, _ in MainActor.assumeIsolated { app.buttons["Complete Book train"].frame.minY < app.buttons["Complete Pack"].frame.minY } }, evaluatedWith: nil)
         wait(for: [moved], timeout: 8)
         // Beside or inside any other step, chosen from a list.
-        row("Buy snacks", in: app).press(forDuration: 1.1)
+        row("Buy snacks", in: app).hold(until: app.buttons["Move to…"], in: app)
         tap(app.buttons["Move to…"])
         // The list in the sheet: on iPad the project's own row still shows behind it, and a tap there closes the sheet.
         tap(app.collectionViews.buttons["Book train"])

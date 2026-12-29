@@ -14,7 +14,7 @@ final class CalendarUITests: XCTestCase {
     @MainActor
     private func tap(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertTrue(element.waitForExistence(timeout: 6), "Couldn't find \(element)", file: file, line: line)
-        element.tap()
+        element.tapWhenStill()
     }
     @MainActor
     private func starting(_ query: XCUIElementQuery, _ text: String) -> XCUIElement {
@@ -138,7 +138,7 @@ final class CalendarUITests: XCTestCase {
     @MainActor
     func testHoldingABlockOpensItsMenuAndTheSheetMovesIt() {
         let app = planned("Essay"), essay = starting(app.buttons, "Essay, 1 PM")
-        essay.press(forDuration: 1)
+        essay.hold(until: app.buttons["Move or change length"], in: app)
         tap(app.buttons["Move or change length"])
         XCTAssertTrue(app.steppers["Starts"].waitForExistence(timeout: 6), app.debugDescription)
         XCTAssertFalse(app.buttons["Save"].isEnabled, "Nothing has changed yet")
@@ -154,7 +154,7 @@ final class CalendarUITests: XCTestCase {
     func testTwoBlocksAtOnceSayWhatOverlapsAndMoveApart() {
         let app = planned("Essay")
         add(app, "Lab", "12 PM")
-        starting(app.buttons, "Lab, 12 PM").press(forDuration: 1)
+        starting(app.buttons, "Lab, 12 PM").hold(until: app.buttons["Move or change length"], in: app)
         tap(app.buttons["Move or change length"])
         for _ in 0..<4 { tap(app.steppers["Starts"].buttons.element(boundBy: 1)) }
         shows(app, "Overlaps Essay")
@@ -178,7 +178,7 @@ final class CalendarUITests: XCTestCase {
         let pill = starting(app.buttons, "1 PM, Essay")
         XCTAssertTrue(pill.waitForExistence(timeout: 6), app.debugDescription)
         for _ in 0..<3 where !pill.isHittable { app.swipeUp() }
-        pill.press(forDuration: 1.2)
+        pill.hold(until: app.buttons["Move block to"], in: app)
         for name in ["Open task", "Move or change length", "Move block to"] { XCTAssertTrue(app.buttons[name].waitForExistence(timeout: 6), name) }
         tap(app.buttons["Move block to"])
         let days = app.buttons.matching(NSPredicate(format: "label MATCHES %@", "[A-Z][a-z]{2} \\d+ [A-Z][a-z]{2}.*"))
@@ -195,17 +195,27 @@ final class CalendarUITests: XCTestCase {
         // The last day of the week can sit under the capture bar.
         if !pill.isHittable || pill.frame.maxY > app.buttons["Capture"].firstMatch.frame.minY - 120 { app.swipeUp(velocity: .slow) }
         still(pill)
-        let last = (Calendar.current.component(.weekday, from: Date().addingTimeInterval(86400)) + 5) % 7 >= 5
-        let from = pill.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5)), before = pill.frame.midY
+        // Tomorrow's row in this week, from 0: the first has no day above it, the last ones have none far enough below.
+        let row = (Calendar.current.component(.weekday, from: Date().addingTimeInterval(86400)) - Calendar.current.firstWeekday + 7) % 7
+        let from = pill.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5))
+        var before = pill.frame.midY
         let moved = starting(app.staticTexts, "Moved to ")
-        // The system lifts a pill after half a second and opens its menu soon after. A busy Mac can miss that gap, so try again.
-        for hold in [0.55, 0.65, 0.6] {
-            from.press(forDuration: hold, thenDragTo: from.withOffset(CGVector(dx: 0, dy: last ? -150 : 80)), withVelocity: .slow, thenHoldForDuration: 0.6)
+        // The system lifts a pill after half a second and opens its menu soon after. A busy Mac often misses that gap,
+        // so try again. The finger can also slide onto that menu, above or below, so go both ways.
+        for n in 0..<12 {
+            let hold = [0.55, 0.6, 0.65][n % 3]
+            let up = row >= 5 || (row > 0 && n % 2 == 1)
+            // A try that didn't lift the pill scrolled the page.
+            before = pill.frame.midY
+            from.press(forDuration: hold, thenDragTo: from.withOffset(CGVector(dx: 0, dy: up ? -110 : 80)), withVelocity: .slow, thenHoldForDuration: 0.6)
             if moved.waitForExistence(timeout: 5) { break }
             XCTAssertFalse(app.descendants(matching: .any)["MovePreview"].firstMatch.exists, "The preview goes when the finger does")
-            // Too late: the menu is open, or the finger slid onto its "Open task".
-            if app.buttons["Open task"].exists { app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.12)).tap() }
-            else if !pill.exists { tap(app.buttons["Back"].firstMatch) }
+            // Too late: the menu is open, or the finger slid onto one of its choices, which opened a page or a sheet.
+            for _ in 0..<3 where app.buttons["Open task"].exists || !pill.exists || !pill.isHittable {
+                if let way = ["Cancel", "Back"].map({ app.buttons[$0].firstMatch }).first(where: { $0.exists && $0.isHittable }) { way.tap() }
+                else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.12)).tap() }
+                RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+            }
             XCTAssertTrue(pill.waitForExistence(timeout: 6), app.debugDescription)
             still(pill)
         }
@@ -226,7 +236,7 @@ final class CalendarUITests: XCTestCase {
         let hours = app.switches["Suggest times only in working hours"].firstMatch
         XCTAssertTrue(hours.waitForExistence(timeout: 6), app.debugDescription)
         XCTAssertEqual(hours.value as? String, "0")
-        hours.switches.firstMatch.tap()
+        hours.switches.firstMatch.flip()
         XCTAssertTrue(app.datePickers.firstMatch.waitForExistence(timeout: 6), app.debugDescription)
         let monday = starting(app.buttons, "Monday")
         for _ in 0..<4 where !monday.isHittable { app.swipeUp() }
@@ -250,7 +260,7 @@ final class CalendarUITests: XCTestCase {
             XCTAssertTrue(toggle.waitForExistence(timeout: 6), app.debugDescription)
             for _ in 0..<4 where !toggle.isHittable { app.swipeUp() }
             XCTAssertEqual(toggle.value as? String, "0")
-            toggle.switches.firstMatch.tap()
+            toggle.switches.firstMatch.flip()
             wait(for: [expectation(for: NSPredicate(format: "value == '1'"), evaluatedWith: toggle)], timeout: 6)
         }
         tap(app.buttons["Today"])

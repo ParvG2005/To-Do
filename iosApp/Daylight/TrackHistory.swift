@@ -215,7 +215,7 @@ struct TrackDaySheet: View {
                         if !answer.entries.isEmpty {
                             VStack(spacing: 0) {
                                 ForEach(answer.entries) { entry in
-                                    Button { model.modal = .trackLog(LogContext(tracker: t, entry: entry)) } label: { row(t, entry) }.buttonStyle(.plain).disabled(!t.active)
+                                    Button { model.modal = .trackLog(LogContext(tracker: t, entry: entry)) } label: { row(t, entry) }.buttonStyle(.plain).disabled(!t.active).accessibilityIdentifier("DayEntry")
                                     if entry.id != answer.entries.last?.id { Divider() }
                                 }
                             }.surface()

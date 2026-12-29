@@ -15,7 +15,7 @@ final class ArrangementUITests: XCTestCase {
     @MainActor
     private func tap(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertTrue(element.waitForExistence(timeout: 8), "Couldn't find \(element)", file: file, line: line)
-        element.tap()
+        element.tapWhenStill()
     }
     @MainActor
     private func button(_ part: String, in app: XCUIApplication) -> XCUIElement {
@@ -159,12 +159,18 @@ final class ArrangementUITests: XCTestCase {
         let row = app.buttons["Essay"]
         XCTAssertTrue(row.waitForExistence(timeout: 8))
         // To the edge of the screen: on iPhone Duo the list goes on beneath the camera, beside the row.
-        row.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5)).press(forDuration: 0.05, thenDragTo: row.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: app.frame.maxX - 8 - row.frame.minX, dy: 0)))
-        XCTAssertTrue(row.waitForNonExistence(timeout: 8))
+        // A busy computer can lose the end of a swipe, which leaves Delete showing beside the row. A tap closes it, then swipe again.
+        for _ in 0..<3 {
+            row.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5)).press(forDuration: 0.05, thenDragTo: row.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: app.frame.maxX - 8 - row.frame.minX, dy: 0)), withVelocity: .default, thenHoldForDuration: 0.3)
+            if row.waitForNonExistence(timeout: 5) { break }
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5)).tap()
+            RunLoop.current.run(until: Date().addingTimeInterval(1))
+        }
+        XCTAssertFalse(row.exists)
         tap(app.buttons["Undo"])
         XCTAssertTrue(row.waitForExistence(timeout: 8))
         // Everything a swipe does is in the menu too.
-        row.press(forDuration: 1.2)
+        row.hold(until: app.buttons["File or nest"], in: app)
         for name in ["Complete", "File or nest", "Work on it", "Delete"] { XCTAssertTrue(app.buttons[name].waitForExistence(timeout: 6), name) }
     }
 
@@ -197,7 +203,7 @@ final class ArrangementUITests: XCTestCase {
         reach(sleep, in: app)
         XCTAssertEqual(sleep.value as? String, "0")
         XCTAssertFalse(app.staticTexts["Go to sleep"].exists)
-        sleep.switches.firstMatch.tap()
+        sleep.switches.firstMatch.flip()
         seen("Sleeping hours saved", in: app)
         XCTAssertTrue(app.staticTexts["Go to sleep"].waitForExistence(timeout: 6) && app.staticTexts["Get up"].exists)
         tap(app.buttons["Undo"])
@@ -215,7 +221,7 @@ final class ArrangementUITests: XCTestCase {
         // The day then has the hour it is now, however early or late the test runs.
         let sleep = app.switches.matching(NSPredicate(format: "label BEGINSWITH 'Sleeping hours'")).firstMatch
         reach(sleep, in: app)
-        sleep.switches.firstMatch.tap()
+        sleep.switches.firstMatch.flip()
         seen("Sleeping hours saved", in: app)
         tap(app.buttons["Settings"].firstMatch)
         tap(app.buttons["Today"].firstMatch)

@@ -19,7 +19,7 @@ final class DaylightUITests: XCTestCase {
     @MainActor
     private func tap(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertTrue(element.waitForExistence(timeout: 6), "Couldn't find \(element)", file: file, line: line)
-        element.tap()
+        element.tapWhenStill()
     }
 
     @MainActor
@@ -813,5 +813,43 @@ private extension XCUIElement {
             typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: current.count))
         }
         typeText(text)
+    }
+}
+
+extension XCUIElement {
+    /// A tap on a page that still glides only stops it, and one on something that moves lands beside it. A slow computer shows both.
+    @MainActor
+    func tapWhenStill(press: TimeInterval? = nil) {
+        var last = CGRect.null
+        for _ in 0..<20 {
+            let now = frame
+            if now == last { break }
+            last = now
+            RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+        }
+        if let press { self.press(forDuration: press) } else { tap() }
+    }
+    /// Holds a finger on it until its menu shows `item`. On a very busy computer the hold can arrive as a tap, which opens the row's page.
+    @MainActor
+    func hold(until item: XCUIElement, in app: XCUIApplication) {
+        for _ in 0..<3 {
+            tapWhenStill(press: 1.2)
+            if item.waitForExistence(timeout: 5) { return }
+            if !exists { app.buttons["Back"].firstMatch.tap() }
+            _ = waitForExistence(timeout: 6)
+        }
+    }
+    /// Turns a switch with a press as long as a finger's. On a very busy computer iOS misses short taps on any switch, also in its own Settings.
+    @MainActor
+    func flip() {
+        let before = value as? String
+        for _ in 0..<4 {
+            tapWhenStill(press: 0.1)
+            let end = Date().addingTimeInterval(4)
+            while Date() < end {
+                if !exists || value as? String != before { return }
+                RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+            }
+        }
     }
 }

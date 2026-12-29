@@ -17,7 +17,7 @@ final class TemplatesUITests: XCTestCase {
     @MainActor
     private func tap(_ element: XCUIElement, wait: TimeInterval = 6, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertTrue(element.waitForExistence(timeout: wait), "Couldn't find \(element)", file: file, line: line)
-        element.tap()
+        element.tapWhenStill()
     }
     @MainActor
     private func button(_ app: XCUIApplication, _ start: String) -> XCUIElement {

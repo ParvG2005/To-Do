@@ -15,7 +15,7 @@ final class TrackersUITests: XCTestCase {
     @MainActor
     private func tap(_ element: XCUIElement, wait: TimeInterval = 8, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertTrue(element.waitForExistence(timeout: wait), "Couldn't find \(element)", file: file, line: line)
-        element.tap()
+        element.tapWhenStill()
     }
     @MainActor
     private func text(_ part: String, in app: XCUIApplication) -> XCUIElement {
@@ -39,14 +39,12 @@ final class TrackersUITests: XCTestCase {
             last = element.frame
         }
     }
-    /// An entry in the sheet of a date. The page behind it lists the same ones.
+    /// An entry in the sheet of a date. The page behind it lists the same ones, so it goes by the name of the sheet's rows.
     @MainActor
     private func entry(_ words: String, in app: XCUIApplication) -> XCUIElement {
-        XCTAssertTrue(app.buttons["Log for this day"].waitForExistence(timeout: 8))
-        // One of the page can go away while they are read.
-        let found = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", words)).allElementsBoundByIndex.first { $0.exists && $0.isHittable }
-        XCTAssertNotNil(found, "Couldn't find an entry of \(words)")
-        return found ?? app.buttons[words]
+        let found = app.buttons.matching(identifier: "DayEntry").matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch
+        XCTAssertTrue(found.waitForExistence(timeout: 8), "Couldn't find an entry of \(words)")
+        return found
     }
     /// Scrolls until it is clear of the bar at the bottom.
     @MainActor
@@ -84,8 +82,8 @@ final class TrackersUITests: XCTestCase {
         let today = button(day(0) + ", Today", in: app)
         reach(today, in: app)
         XCTAssertEqual(today.label, day(0) + ", Today, Logged, 250 ml")
-        today.tap()
-        entry("1 glass", in: app).tap()
+        today.tapWhenStill()
+        entry("1 glass", in: app).tapWhenStill()
         XCTAssertTrue(app.navigationBars["Edit entry"].waitForExistence(timeout: 8))
         tap(app.buttons["Cancel"])
         app.scrollViews.firstMatch.swipeDown(velocity: .fast)
@@ -158,7 +156,7 @@ final class TrackersUITests: XCTestCase {
         let star = app.switches.matching(NSPredicate(format: "label BEGINSWITH 'Favourite'")).firstMatch
         reach(star, in: app)
         XCTAssertEqual(star.value as? String, "1")
-        star.switches.firstMatch.tap()
+        star.switches.firstMatch.flip()
         seen("Removed from favourites", in: app)
         tap(button("Quick amounts", in: app))
         XCTAssertTrue(app.buttons["Remove 5 minutes"].waitForExistence(timeout: 8))
@@ -225,16 +223,16 @@ final class TrackersUITests: XCTestCase {
         if calendar.component(.day, from: .now) == 1 { app.buttons["Previous month"].tap() }
         reach(day, in: app)
         XCTAssertTrue(day.label.hasSuffix("Goal missed, 1.75 L"), day.label)
-        day.tap()
-        entry("6 glasses", in: app).tap()
+        day.tapWhenStill()
+        entry("6 glasses", in: app).tapWhenStill()
         let field = app.textFields.firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 8))
         field.tap(); field.typeText(XCUIKeyboardKey.delete.rawValue + "7")
         tap(app.buttons["Save"])
         seen("Entry saved", in: app)
         XCTAssertTrue(button(self.day(-1) + ", Goal met, 2 L", in: app).waitForExistence(timeout: 8), day.label)
-        day.tap()
-        entry("1 glass", in: app).tap()
+        day.tapWhenStill()
+        entry("1 glass", in: app).tapWhenStill()
         let delete = app.buttons["Delete entry"].firstMatch
         for _ in 0..<4 where !delete.isHittable { app.swipeUp() }
         tap(delete)

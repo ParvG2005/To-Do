@@ -18,7 +18,7 @@ final class FocusUITests: XCTestCase {
     @MainActor
     private func tap(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertTrue(element.waitForExistence(timeout: 8), "Couldn't find \(element)", file: file, line: line)
-        element.tap()
+        element.tapWhenStill()
     }
     @MainActor
     private func seen(_ part: String, in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
@@ -207,13 +207,13 @@ final class FocusUITests: XCTestCase {
         tap(app.buttons["Lists"])
         add("Fix the resume", app)
         tap(app.buttons["Inbox"])
-        row("Fix the resume", in: app).press(forDuration: 1.1)
+        row("Fix the resume", in: app).hold(until: app.buttons["Start focus"], in: app)
         tap(app.buttons["Start focus"])
         tap(app.buttons["Stopwatch"])
         XCTAssertTrue(app.alerts["End the other session?"].waitForExistence(timeout: 6))
         tap(app.alerts.buttons["Cancel"])
         XCTAssertTrue(app.buttons["FocusBar"].label.contains("Placement"), app.buttons["FocusBar"].label)
-        row("Fix the resume", in: app).press(forDuration: 1.1)
+        row("Fix the resume", in: app).hold(until: app.buttons["Start focus"], in: app)
         tap(app.buttons["Start focus"])
         tap(app.buttons["Stopwatch"])
         tap(app.alerts.buttons["End it and start"])

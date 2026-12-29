@@ -19,7 +19,7 @@ final class ProfileUITests: XCTestCase {
     @MainActor
     private func tap(_ element: XCUIElement, wait: TimeInterval = 6, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertTrue(element.waitForExistence(timeout: wait), "Couldn't find \(element)", file: file, line: line)
-        element.tap()
+        element.tapWhenStill()
     }
     @MainActor
     private func seen(_ text: String, in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
@@ -177,7 +177,13 @@ final class ProfileUITests: XCTestCase {
             last = save
             RunLoop.current.run(until: Date().addingTimeInterval(0.5))
         }
-        for _ in 0..<4 where starting("List", in: app).frame.maxY > app.buttons["Save goal"].frame.minY - 40 { app.collectionViews.firstMatch.swipeUp(velocity: .slow) }
+        // The list goes on behind the keyboard, so the finger starts in the part that shows.
+        for _ in 0..<6 {
+            let save = app.buttons["Save goal"].frame.minY
+            if starting("List", in: app).frame.maxY <= save - 40 { break }
+            let finger = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 60, dy: save - 60))
+            finger.press(forDuration: 0.05, thenDragTo: finger.withOffset(CGVector(dx: 0, dy: -120)), withVelocity: .slow, thenHoldForDuration: 0.3)
+        }
         tap(starting("List", in: app))
         tap(app.buttons["Placement"])
         seen("Finish 8 Placement tasks each week", in: app)
@@ -216,7 +222,9 @@ final class ProfileUITests: XCTestCase {
         XCTAssertTrue(starting(first, in: app).waitForExistence(timeout: 6))
         XCTAssertLessThan(starting(first, in: app).frame.minY, starting(second, in: app).frame.minY)
         tap(app.buttons["Options for \(second)"])
+        // A tap that comes while a menu still grows only marks the line.
         tap(app.buttons["Move up"])
+        if !app.buttons["Move up"].waitForNonExistence(timeout: 3) { tap(app.buttons["Move up"]) }
         let moved = expectation(for: NSPredicate { _, _ in MainActor.assumeIsolated {
             self.starting(second, in: app).frame.minY < self.starting(first, in: app).frame.minY } }, evaluatedWith: nil)
         wait(for: [moved], timeout: 6)

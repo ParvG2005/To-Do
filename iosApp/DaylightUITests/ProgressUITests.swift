@@ -16,7 +16,7 @@ final class ProgressUITests: XCTestCase {
     @MainActor
     private func tap(_ element: XCUIElement, wait: TimeInterval = 8, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertTrue(element.waitForExistence(timeout: wait), "Couldn't find \(element)", file: file, line: line)
-        element.tap()
+        element.tapWhenStill()
     }
     @MainActor
     private func text(_ part: String, in app: XCUIApplication) -> XCUIElement {
