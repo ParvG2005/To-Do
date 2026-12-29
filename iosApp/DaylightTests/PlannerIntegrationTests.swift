@@ -636,6 +636,27 @@ struct FirstSetTests {
         let whole = try add(app,"Clean",["block":WorkBlock(date:day).payload])
         #expect(app.state.item(whole)?.plannedMin == nil)
     }
+    @Test func aSecondTapOpensNoSecondPage() throws {
+        let app = try planner()
+        let id = try add(app,"Essay"), other = try add(app,"Lab")
+        app.path.append(.item(id))
+        app.path.append(.item(id))
+        #expect(app.path == [.item(id)])
+        app.path.append(.item(other))
+        app.path.append(.item(id))
+        #expect(app.path == [.item(id),.item(other),.item(id)])
+    }
+    @Test func foldedStepsStayFoldedAfterARestart() throws {
+        let library = try TestLibrary()
+        let essay = try library.task("Essay"), lab = try library.task("Lab")
+        library.app.closed.insert(essay)
+        library.app.closed.insert(lab)
+        library.app.place(essay).folded = [lab]
+        library.app.closed.remove(lab)
+        library.reopen()
+        #expect(library.app.closed.contains(essay) && !library.app.closed.contains(lab))
+        #expect(library.app.place(essay).folded == [lab] && library.app.place(lab).folded.isEmpty)
+    }
     @Test func planComesBackToToday() {
         let old = Date(), new = old.daysLater(1)
         #expect(PlanScreen.kept(nil,was:old,now:new) == nil)

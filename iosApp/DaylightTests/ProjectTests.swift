@@ -147,6 +147,7 @@ import Testing
         #expect(app.project(id)?.rows.count == 1)
         app.place(id).folded = ["x"]
         library.lock()
-        #expect(app.path.isEmpty && app.project(id) == nil && app.place(id).folded.isEmpty)
+        #expect(app.path.isEmpty && app.project(id) == nil)
+        #expect(app.place(id).folded == ["x"], "Only an id, for when it opens again")
     }
 }

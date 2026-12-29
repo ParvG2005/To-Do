@@ -245,8 +245,13 @@ struct PlanFocus: Equatable {
     /// The day Plan lists tasks for; nil while it shows a longer period.
     @ObservationIgnored var planDay: Date?
     /// Tasks whose steps are folded away in an outline.
-    var closed = Set<String>()
-    var path = [Page]()
+    var closed = Folds.read() { didSet { Folds.keep(closed, was: oldValue) } }
+    var path = [Page]() {
+        didSet {
+            // A row can be tapped twice before its page covers it.
+            if path.count > oldValue.count, path.count > 1, path.last == path[path.count - 2] { path.removeLast() }
+        }
+    }
     var planFocus: PlanFocus?
     /// Back label for screens opened from more than one place (Archived, Recently Deleted, Templates):
     /// the screen underneath, or else the current tab.
