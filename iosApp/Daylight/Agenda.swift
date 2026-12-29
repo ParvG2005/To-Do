@@ -503,7 +503,7 @@ struct BatchBar: View {
                 HStack(spacing:4) { first(ids) }
                 HStack(spacing:4) { second(ids) }
             }
-            VStack(spacing:4) { first(ids); second(ids) }
+            Wrap(spacing:4) { first(ids); second(ids) }
         }.disabled(ids.isEmpty).opacity(ids.isEmpty ? 0.5:1).padding(.vertical,6).padding(.horizontal,4).surface().padding(10)
             .confirmationDialog(Self.question(ids.count),isPresented:$deleting,titleVisibility:.visible) {
                 Button("Delete",role:.destructive) { model.send("deleteTasks",["ids":ids],toast:Self.deleted(ids.count)) }
@@ -526,7 +526,7 @@ struct BatchBar: View {
         action("Delete","trash") { deleting = true }
     }
     func action(_ label:String,_ icon:String,_ perform:@escaping () -> Void) -> some View {
-        Button(action:perform) { VStack { Image(systemName:icon); Text(label).font(.bodyText(11,bold:true)).lineLimit(1) }
+        Button(action:perform) { VStack { Image(systemName:icon); Text(label).font(.bodyText(11,bold:true)).lineLimit(1).fixedSize() }
             .frame(maxWidth:.infinity,minHeight:44).foregroundStyle(label == "Delete" ? Color.signal : Color.ink).contentShape(Rectangle()) }
     }
 }
