@@ -680,6 +680,54 @@ final class DaylightUITests: XCTestCase {
         }
     }
 
+    /// The sheet is short on iPhone Duo opened out, and the lengths and both buttons must show without a scroll.
+    @MainActor
+    func testStartFocusShowsBothWaysToStartAtOnce() {
+        let app = start()
+        defer { fold(to: 0) }
+        capture(app, "Read chapter 4")
+        tap(app.buttons["Inbox"])
+        tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Read chapter 4'")).firstMatch)
+        let opened = fold(to: .pi)
+        tap(app.buttons["Start focus"])
+        let timer = app.buttons["Start timer"], watch = app.buttons["Stopwatch"], length = app.textFields["Minutes"]
+        XCTAssertTrue(timer.waitForExistence(timeout: 6))
+        let shown = NSPredicate { _, _ in MainActor.assumeIsolated {
+            length.exists && length.frame.maxY <= timer.frame.minY && timer.isHittable && watch.isHittable && watch.frame.maxY <= bottom(app.frame)
+        } }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: shown, object: nil)], timeout: 4), .completed,
+                       "Something is cut off: \(length.frame), \(timer.frame), \(watch.frame) in \(app.frame)")
+        // Opened out, the screen is wide, but the app's frame is still given as if it were upright.
+        func bottom(_ screen: CGRect) -> CGFloat { opened ? min(screen.width, screen.height) : screen.maxY }
+    }
+
+    /// The calendars show whole, with the arrows that change the month, also where half the screen is short.
+    @MainActor
+    func testTheCalendarOfADayShowsWhole() {
+        let app = start()
+        defer { fold(to: 0) }
+        let opened = fold(to: .pi)
+        func bottom(_ screen: CGRect) -> CGFloat { opened ? min(screen.width, screen.height) : screen.maxY }
+        func check(_ place: String, _ last: XCUIElement) {
+            let next = app.buttons["Next Month"], grabber = app.buttons["Sheet Grabber"], picker = app.datePickers.firstMatch
+            XCTAssertTrue(picker.waitForExistence(timeout: 6), app.debugDescription)
+            let shown = NSPredicate { _, _ in MainActor.assumeIsolated { next.isHittable && next.frame.minY >= grabber.frame.maxY && last.isHittable && last.frame.maxY <= bottom(app.frame) } }
+            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: shown, object: nil)], timeout: 4), .completed,
+                           "\(place): \(grabber.frame), \(next.frame), \(last.frame) in \(app.frame)")
+        }
+        tap(app.buttons["Plan"])
+        let day = app.buttons.matching(NSPredicate(format: "label CONTAINS ' planned'")).firstMatch
+        tap(day)
+        let todays = app.buttons.matching(NSPredicate(format: "label == 'Today'"))
+        check("Plan", todays.element(boundBy: todays.count - 1))
+        todays.element(boundBy: todays.count - 1).tap()
+        XCTAssertTrue(app.datePickers.firstMatch.waitForNonExistence(timeout: 6))
+        tap(app.buttons["Profile"])
+        tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'My progress'")).firstMatch)
+        tap(app.buttons["ProgressDate"])
+        check("My progress", app.buttons["Next Month"])
+    }
+
     /// On a wide screen Capture is on the tabs' row, so the page gets the height a row of its own took.
     @MainActor
     func testCaptureSitsBesideTheTabsOnAWideScreen() throws {

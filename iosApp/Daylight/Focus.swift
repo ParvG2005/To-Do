@@ -38,7 +38,7 @@ struct FocusStartSheet: View {
     }
     var body: some View {
         let minutes = minutesTyped(typed)
-        MinuteSheet(title: "Start focus", isPrivate: !model.state.isPublic([start.taskId])) {
+        MinuteSheet(title: "Start focus", isPrivate: !model.state.isPublic([start.taskId]), room: 490) {
             Section { Text(model.tasksById[start.taskId]?.title ?? "").font(.type(.titleMd)) }
             Section { MinuteChoices(usual: [15, 25, 45, 60], chosen: minutes) { typed = String($0) }; MinuteField(typed: $typed) }
         } buttons: {
@@ -52,7 +52,7 @@ struct FocusMoreSheet: View {
     @State private var typed = ""
     var body: some View {
         let minutes = minutesTyped(typed)
-        MinuteSheet(title: "Add time", isPrivate: false) {
+        MinuteSheet(title: "Add time", isPrivate: false, room: 350) {
             Section { MinuteChoices(usual: [5, 10, 15, 30], chosen: minutes) { typed = String($0) }; MinuteField(typed: $typed) }
         } buttons: {
             Button {
@@ -64,19 +64,28 @@ struct FocusMoreSheet: View {
 }
 private struct MinuteSheet<Fields: View, Buttons: View>: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.verticalSizeClass) private var height
     let title: String
     let isPrivate: Bool
+    let room: CGFloat
     @ViewBuilder let fields: () -> Fields
     @ViewBuilder let buttons: () -> Buttons
     var body: some View {
+        // The buttons stay in sight while there is room for them.
+        let pinned = !textSize.isAccessibilitySize && height != .compact
+        let choices = VStack(spacing: 10) { buttons() }.buttonStyle(.plain)
         NavigationStack {
             Form {
                 fields()
-                Section { VStack(spacing: 10) { buttons() }.buttonStyle(.plain) }.listRowBackground(Color.clear).listRowInsets(EdgeInsets())
+                if !pinned { Section { choices }.listRowBackground(Color.clear).listRowInsets(EdgeInsets()) }
             }.scrollContentBackground(.hidden).background(Color.paper)
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    if pinned { choices.padding(.horizontal, 20).padding(.vertical, 12).background(Color.paper.ignoresSafeArea(edges: .bottom)) }
+                }
                 .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
-        }.draft(false, isPrivate: isPrivate).presentationDetents([.medium, .large])
+        }.draft(false, isPrivate: isPrivate).sheetRoom(room)
     }
 }
 

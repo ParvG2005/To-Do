@@ -69,11 +69,11 @@ struct PlanScreen: View {
         }.animation(.easeInOut(duration:0.18),value:period)
         .sheet(isPresented:$edit) { RangeEditor(period:range ?? .next(7)) { range = $0 } }
         .sheet(isPresented:$choosingDate) {
-            VStack {
+            ScrollView { VStack {
                 DatePicker("Choose day",selection:Binding(get:{current},set:{date = $0; choosingDate = false}),displayedComponents:.date)
                     .datePickerStyle(.graphical).environment(\.calendar,cal)
                 Button("Today") { date = model.now; choosingDate = false }.fullButton()
-            }.padding().presentationDetents([.medium,.large])
+            }.padding() }.scrollBounceBehavior(.basedOnSize).sheetRoom(530).presentationBackground(Color.paper)
         }
         .onAppear(perform:takeFocus)
         // Month counts what was finished, and a day that is over keeps what it held. Other days need no history.

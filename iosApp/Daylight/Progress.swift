@@ -364,10 +364,10 @@ struct ProgressScreen: View {
             .onChange(of: model.state.unlocked) { if !model.state.unlocked { filtering = false; ask = model.publicOnly(ask) } }
             .sheet(isPresented: $filtering) { filter.privacyShield(phase) }
             .sheet(isPresented: $choosing) {
-                VStack {
+                ScrollView { VStack {
                     DatePicker("Choose a date", selection: Binding { model.days(ask).0.planDate ?? model.now } set: { ask = model.jumped(ask, to: $0); choosing = false }, displayedComponents: .date)
                         .datePickerStyle(.graphical).environment(\.calendar, model.calendar)
-                }.padding().presentationDetents([.medium, .large])
+                }.padding() }.scrollBounceBehavior(.basedOnSize).sheetRoom(470).presentationBackground(Color.paper)
             }
     }
 
@@ -383,7 +383,7 @@ struct ProgressScreen: View {
             HStack(spacing: 4) {
                 arrow("chevron.left", "Previous \(ask.period)", -1)
                 Button { choosing = true } label: { Text(model.title(ask)).typeStyle(.headlineSm).multilineTextAlignment(.center).frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle()) }
-                    .accessibilityHint("Choose a date")
+                    .accessibilityHint("Choose a date").accessibilityIdentifier("ProgressDate")
                 arrow("chevron.right", "Next \(ask.period)", 1)
             }.foregroundStyle(Color.ink)
         }

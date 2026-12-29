@@ -122,6 +122,9 @@ extension View {
         background(Color.sheet, in: RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.line, lineWidth: 0.7).allowsHitTesting(false))
     }
+    /// A sheet as high as its content needs, `room` points at the usual text size, or the whole screen.
+    /// Not `.medium`: half the screen cuts it off on iPhone Duo opened out.
+    func sheetRoom(_ room: CGFloat) -> some View { modifier(SheetRoom(room: ScaledMetric(wrappedValue: room))) }
     /// Applies a DESIGN type token: font, tracking and line height.
     func typeStyle(_ token: TypeToken) -> some View {
         font(token.font).tracking(token.tracking).lineSpacing(max(0, token.lineHeight - token.size * 1.2))
@@ -198,6 +201,11 @@ struct NavBack: View {
     var body: some View {
         Button { dismiss() } label: { HStack(spacing:5) { Image(systemName:"chevron.left"); Text(title) }.frame(minHeight:44) }
     }
+}
+private struct SheetRoom: ViewModifier {
+    @ScaledMetric var room: CGFloat
+    init(room: ScaledMetric<CGFloat>) { _room = room }
+    func body(content: Content) -> some View { content.presentationDetents([.height(room), .large]) }
 }
 struct NoTasks: View {
     var icon: String
