@@ -601,11 +601,23 @@ final class DaylightUITests: XCTestCase {
         XCTAssertFalse(app.buttons["Complete Wash clothes"].exists)
     }
 
+    /// Opens or closes iPhone Duo. False where nothing folds, and with an Xcode before 27.3, which cannot do it.
+    @MainActor @discardableResult
+    private func fold(to angle: Double) -> Bool {
+        #if compiler(>=6.4.4)
+        guard let hinge = XCUIDevice.shared.hinge else { return false }
+        hinge.angle = angle
+        return true
+        #else
+        return false
+        #endif
+    }
+
     /// Turning the phone, and opening or closing iPhone Duo, keeps the text and leaves the title and Add above the keyboard.
     @MainActor
     func testNewTaskFitsAfterTurningAndUnfolding() {
         let device = XCUIDevice.shared, app = start(), title = newTask(app)
-        defer { device.orientation = .portrait; device.hinge?.angle = 0 }
+        defer { device.orientation = .portrait; fold(to: 0) }
         title.typeText("Lab report tomorrow 5pm")
         func check(_ place: String) {
             RunLoop.current.run(until: Date().addingTimeInterval(1.5))
@@ -626,10 +638,9 @@ final class DaylightUITests: XCTestCase {
             check(place + ", turned back")
         }
         turn("closed")
-        if let hinge = device.hinge {
-            hinge.angle = .pi
+        if fold(to: .pi) {
             turn("open")
-            hinge.angle = 0
+            fold(to: 0)
             check("closed again")
         }
     }
@@ -637,10 +648,9 @@ final class DaylightUITests: XCTestCase {
     /// On a wide screen Capture is on the tabs' row, so the page gets the height a row of its own took.
     @MainActor
     func testCaptureSitsBesideTheTabsOnAWideScreen() throws {
-        let device = XCUIDevice.shared, app = start(), hinge = device.hinge
-        guard hinge != nil || UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("Needs a wide screen") }
-        defer { hinge?.angle = 0 }
-        hinge?.angle = .pi
+        let device = XCUIDevice.shared, app = start(), opened = fold(to: .pi)
+        guard opened || UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("Needs a wide screen") }
+        defer { fold(to: 0) }
         let capture = app.buttons["Capture"], names = ["Today","Inbox","Lists","Plan","Track"]
         // By identifier alone: a page's back button can be called Today too.
         let tabs = names.map { app.buttons.matching(NSPredicate(format: "identifier == %@", $0)).firstMatch }
