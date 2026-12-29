@@ -75,7 +75,7 @@ struct PlanEvent: Decodable, Identifiable {
     let taskId, kind: String
     var occurrenceId: String?
     var block: WorkBlock?
-    let start: Due
+    var start: Due
     let minutes, missed: Int
     let overlap, done: Bool
     let blockedBy: [String]

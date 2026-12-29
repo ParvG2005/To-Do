@@ -193,6 +193,28 @@ struct CalendarTests {
         #expect(try planned(app, "Essay") == "2026-12-15 13:00 60")
     }
 
+    /// The second one can come before the page shows the first.
+    @Test func twoQuickMovesOfABlockBothCount() throws {
+        let app = try planner()
+        func twice(_ title: String, _ name: String) throws {
+            let action = try #require(app.moveActions(try event(app, title)).first { $0.name == name })
+            action.run(); action.run()
+        }
+        try add(app, "Essay", "13:00")
+        try twice("Essay", "Move 15 minutes later")
+        #expect(try planned(app, "Essay") == "2026-12-15 13:30 60")
+        try twice("Essay", "Make 15 minutes longer")
+        #expect(try planned(app, "Essay") == "2026-12-15 13:30 90")
+        try twice("Essay", "Move to the next day")
+        #expect(try planned(app, "Essay") == "2026-12-17 13:30 90")
+        try add(app, "Call", "09:00", 30)
+        try twice("Call", "Make 15 minutes shorter")
+        #expect(try planned(app, "Call") == "2026-12-15 09:00 15")
+        let gym = try add(app, "Gym", "16:00", more: ["repeatRule": RepeatRule(startDate: day).payload])
+        try twice("Gym", "Move 15 minutes later")
+        #expect(app.blocks(gym, occurrence: "\(gym)@\(day)").map(\.time) == ["16:30"])
+    }
+
     // MARK: 4. Two warnings
 
     @Test func anOverlapNamesTheOtherWorkAndOffersChoices() throws {

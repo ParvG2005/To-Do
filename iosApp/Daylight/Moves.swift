@@ -183,25 +183,38 @@ extension Planner {
     /// "Due Fri 5 PM", or "Due soon, tomorrow 9 AM".
     func dueText(_ due: Due, soon: Bool) -> String { (soon ? "Due soon, " : "Due ") + shortDay(due) }
 
+    /// `event` as it is saved now. A second quick action can come before the page shows the first.
+    private func latest(_ event: PlanEvent) -> PlanEvent? {
+        let saved = event.occurrenceId.map { blocks(event.taskId, occurrence: $0) } ?? tasksById[event.taskId]?.blocks ?? []
+        guard var block = saved.first(where: { $0.id == event.block?.id }) else { return nil }
+        block.zone = block.zone ?? event.block?.zone
+        var now = event
+        now.block = block
+        now.start = block.start
+        return now
+    }
     /// Every drag as an action for VoiceOver. A repeating block changes on this date only.
     func moveActions(_ event: PlanEvent) -> [MoveAction] {
         guard let block = event.block, !event.done, !event.locked else { return [] }
-        func action(_ name: String, to start: Date? = nil, minutes: Int? = nil) -> MoveAction {
+        func action(_ name: String, to start: @escaping (PlanEvent) -> Date? = { _ in nil }, minutes: @escaping (Int) -> Int? = { _ in nil }) -> MoveAction {
             MoveAction(name: name) { [weak self] in
                 guard let self else { return }
-                guard let move = previewMove(moveOf(event, to: start, minutes: minutes)) else { error = Self.cannotMove; return }
-                saveMove(event, move, scope: event.ownScope)
+                guard let now = latest(event), let length = now.block?.durationMin,
+                      let move = previewMove(moveOf(now, to: start(now), minutes: minutes(length))) else { error = Self.cannotMove; return }
+                saveMove(now, move, scope: event.ownScope)
             }
         }
-        let at = event.start.localDate
+        func step(_ direction: Int) -> (PlanEvent) -> Date? {
+            return { let at = $0.start.localDate; return at.at(minute: at.minuteOfDay.quarter(direction)) }
+        }
         var actions = [MoveAction]()
         if event.movable {
-            actions = [action("Move 15 minutes earlier", to: at.at(minute: at.minuteOfDay.quarter(-1))),
-                       action("Move 15 minutes later", to: at.at(minute: at.minuteOfDay.quarter(1))),
-                       action("Make 15 minutes longer", minutes: block.durationMin.quarter(1))]
-            if block.durationMin > 15 { actions.append(action("Make 15 minutes shorter", minutes: block.durationMin.quarter(-1))) }
+            actions = [action("Move 15 minutes earlier", to: step(-1)),
+                       action("Move 15 minutes later", to: step(1)),
+                       action("Make 15 minutes longer", minutes: { $0.quarter(1) })]
+            if block.durationMin > 15 { actions.append(action("Make 15 minutes shorter", minutes: { max(15, $0.quarter(-1)) })) }
         }
-        return actions + [action("Move to the previous day", to: start(event, days: -1)), action("Move to the next day", to: start(event, days: 1))]
+        return actions + [action("Move to the previous day", to: { self.start($0, days: -1) }), action("Move to the next day", to: { self.start($0, days: 1) })]
     }
 }
 

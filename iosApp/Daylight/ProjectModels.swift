@@ -94,9 +94,15 @@ extension Planner {
     /// Where a step can go in one tap. `beside` are the steps next to it, as they are shown.
     func places(_ id: String, beside: [String]) -> [RowAction] {
         guard let at = beside.firstIndex(of: id), let parent = tasksById[id]?.parentId.flatMap({ tasksById[$0] }) else { return [] }
+        /// One place on from where it is now: a second quick move can come before the page shows the first.
+        func step(_ by: Int) {
+            let now = beside.compactMap { self.tasksById[$0] }.filter { $0.parentId == self.tasksById[id]?.parentId }.sorted { $0.order < $1.order }.map(\.id)
+            guard let at = now.firstIndex(of: id), now.indices.contains(at + by) else { return }
+            moveStep(id, by < 0 ? "before" : "after", now[at + by])
+        }
         var all = [RowAction]()
-        if at > 0 { all.append(RowAction(title: "Move up", icon: "arrow.up") { self.moveStep(id, "before", beside[at - 1]) }) }
-        if at + 1 < beside.count { all.append(RowAction(title: "Move down", icon: "arrow.down") { self.moveStep(id, "after", beside[at + 1]) }) }
+        if at > 0 { all.append(RowAction(title: "Move up", icon: "arrow.up") { step(-1) }) }
+        if at + 1 < beside.count { all.append(RowAction(title: "Move down", icon: "arrow.down") { step(1) }) }
         if at > 0, let before = tasksById[beside[at - 1]] {
             all.append(RowAction(title: "Move into “\(before.title)”", icon: "increase.indent") { self.moveStep(id, "into", before.id) })
         }

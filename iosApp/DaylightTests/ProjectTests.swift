@@ -85,6 +85,19 @@ import Testing
         #expect(app.state.item(ids[5])?.parentId == ids[3])
     }
 
+    @Test func twoQuickMovesOfAStepBothCount() throws {
+        let library = try TestLibrary(), app = library.app
+        let project = try library.task("Placement"), steps = try ["One", "Two", "Three"].map { try library.task($0, ["parentId": project]) }
+        func twice(_ id: String, _ title: String) throws {
+            let action = try #require(app.places(id, beside: app.state.children(project).map(\.id)).first { $0.title == title })
+            action.run(); action.run()
+        }
+        try twice(steps[2], "Move up")
+        #expect(app.state.children(project).map(\.id) == [steps[2], steps[0], steps[1]])
+        try twice(steps[2], "Move down")
+        #expect(app.state.children(project).map(\.id) == steps)
+    }
+
     /// What a drop on a row means: the middle goes inside, an edge lands beside, and never on a step of its own.
     @Test func aDropLandsBesideOrInside() async throws {
         let library = try TestLibrary(), app = library.app
