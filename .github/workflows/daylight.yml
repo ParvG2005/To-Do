@@ -68,7 +68,7 @@ jobs:
             androidApp/build/outputs/roborazzi/
 
   # The screen tests take most of an hour one after another, so they run in parts side by side.
-  # "rest" skips the classes that "screens" names, so a new test class always runs in "rest".
+  # "rest" skips the classes that the other parts name, so a new test class always runs in "rest".
   ios:
     name: ios (${{ matrix.part }})
     runs-on: xcode-27
@@ -76,10 +76,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [shared, screens, rest]
+        part: [shared, days, plans, tracking, rest]
     env:
       PART: ${{ matrix.part }}
-      SCREENS: ArrangementUITests CalendarUITests FocusUITests ProgressUITests ProjectsUITests TemplatesUITests
+      DAYS: ArrangementUITests CalendarUITests
+      PLANS: FocusUITests ProgressUITests ProjectsUITests TemplatesUITests
+      TRACKING: ProfileUITests TrackersUITests
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -116,11 +118,14 @@ jobs:
       - name: iOS unit, snapshot and acceptance tests
         if: matrix.part != 'shared'
         run: |
+          case "$PART" in
+            days) HOW=only NAMES=$DAYS ;;
+            plans) HOW=only NAMES=$PLANS ;;
+            tracking) HOW=only NAMES=$TRACKING ;;
+            rest) HOW=skip NAMES="$DAYS $PLANS $TRACKING" ;;
+          esac
           CHOICE=()
-          for NAME in $SCREENS; do
-            if [ "$PART" = screens ]; then CHOICE+=("-only-testing:DaylightUITests/$NAME")
-            else CHOICE+=("-skip-testing:DaylightUITests/$NAME"); fi
-          done
+          for NAME in $NAMES; do CHOICE+=("-$HOW-testing:DaylightUITests/$NAME"); done
           xcodebuild test -project iosApp/Daylight.xcodeproj -scheme Daylight \
             -destination "platform=iOS Simulator,id=$DEVICE" -resultBundlePath Daylight.xcresult \
             -parallel-testing-enabled NO "${CHOICE[@]}" $ASSISTANT_PAUSED

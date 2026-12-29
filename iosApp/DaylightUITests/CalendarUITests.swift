@@ -46,6 +46,16 @@ final class CalendarUITests: XCTestCase {
             RunLoop.current.run(until: Date().addingTimeInterval(0.5))
         }
     }
+    /// Waits until it no longer moves. A finger put down on a gliding page lands beside it.
+    @MainActor
+    private func still(_ element: XCUIElement) {
+        var last = CGRect.null, same = 0
+        for _ in 0..<24 where same < 2 {
+            same = element.frame == last ? same + 1 : 0
+            last = element.frame
+            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        }
+    }
     /// Tomorrow in Plan, with a task made by tapping its empty 1 PM.
     @MainActor
     private func planned(_ title: String) -> XCUIApplication {
@@ -184,6 +194,7 @@ final class CalendarUITests: XCTestCase {
         XCTAssertTrue(pill.waitForExistence(timeout: 6), app.debugDescription)
         // The last day of the week can sit under the capture bar.
         if !pill.isHittable || pill.frame.maxY > app.buttons["Capture"].firstMatch.frame.minY - 120 { app.swipeUp(velocity: .slow) }
+        still(pill)
         let last = (Calendar.current.component(.weekday, from: Date().addingTimeInterval(86400)) + 5) % 7 >= 5
         let from = pill.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5)), before = pill.frame.midY
         let moved = starting(app.staticTexts, "Moved to ")
@@ -192,7 +203,11 @@ final class CalendarUITests: XCTestCase {
             from.press(forDuration: hold, thenDragTo: from.withOffset(CGVector(dx: 0, dy: last ? -150 : 80)), withVelocity: .slow, thenHoldForDuration: 0.6)
             if moved.waitForExistence(timeout: 5) { break }
             XCTAssertFalse(app.descendants(matching: .any)["MovePreview"].firstMatch.exists, "The preview goes when the finger does")
+            // Too late: the menu is open, or the finger slid onto its "Open task".
             if app.buttons["Open task"].exists { app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.12)).tap() }
+            else if !pill.exists { tap(app.buttons["Back"].firstMatch) }
+            XCTAssertTrue(pill.waitForExistence(timeout: 6), app.debugDescription)
+            still(pill)
         }
         XCTAssertTrue(moved.exists, app.debugDescription)
         XCTAssertFalse(app.descendants(matching: .any)["MovePreview"].firstMatch.exists)

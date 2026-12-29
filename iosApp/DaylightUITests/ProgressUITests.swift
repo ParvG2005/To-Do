@@ -34,7 +34,15 @@ final class ProgressUITests: XCTestCase {
     @MainActor
     private func reach(_ element: XCUIElement, in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         for _ in 0..<14 {
-            if element.waitForExistence(timeout: 1.5), element.isHittable, element.isEnabled { return }
+            if element.waitForExistence(timeout: 1.5), element.isHittable, element.isEnabled {
+                // A tap on a page that still glides only stops it.
+                var last = CGRect.null
+                for _ in 0..<20 where element.frame != last {
+                    last = element.frame
+                    RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+                }
+                if element.isHittable { return }
+            }
             app.scrollViews.firstMatch.swipeUp(velocity: 700)
         }
         XCTFail("Couldn't reach \(element)", file: file, line: line)

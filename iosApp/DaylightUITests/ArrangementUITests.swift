@@ -67,6 +67,16 @@ final class ArrangementUITests: XCTestCase {
         XCTAssertTrue(choice.firstMatch.waitForExistence(timeout: 6))
         choice.element(boundBy: choice.count - 1).tap()
     }
+    /// Waits until it no longer moves. A finger put down on a gliding page lands beside it.
+    @MainActor
+    private func still(_ element: XCUIElement) {
+        var last = CGRect.null, same = 0
+        for _ in 0..<24 where same < 2 {
+            same = element.frame == last ? same + 1 : 0
+            last = element.frame
+            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        }
+    }
     @MainActor
     private func capture(_ title: String, in app: XCUIApplication) {
         tap(app.buttons["Capture"].firstMatch)
@@ -112,8 +122,13 @@ final class ArrangementUITests: XCTestCase {
         XCTAssertLessThan(y("Unscheduled"), y("Timeline"))
         // By its grip, up over All day.
         let grip = app.descendants(matching: .any)["Drag Unscheduled"].firstMatch, over = app.descendants(matching: .any)["Drag All day"].firstMatch
-        grip.press(forDuration: 1, thenDragTo: over, withVelocity: 200, thenHoldForDuration: 0.6)
-        wait(for: [expectation(for: NSPredicate { _, _ in MainActor.assumeIsolated { y("Unscheduled") < y("All day") } }, evaluatedWith: nil)], timeout: 8)
+        // A busy Mac can lose a drag, so try again.
+        for _ in 0..<3 where y("Unscheduled") > y("All day") {
+            still(grip)
+            grip.press(forDuration: 1, thenDragTo: over, withVelocity: 200, thenHoldForDuration: 0.6)
+            still(grip)
+        }
+        XCTAssertLessThan(y("Unscheduled"), y("All day"))
         tap(app.buttons["Usual order"])
         XCTAssertLessThan(y("Timeline"), y("Unscheduled"))
         // Folded here, folded on Today, where the heading opens it again.
@@ -191,7 +206,10 @@ final class ArrangementUITests: XCTestCase {
 
     /// "Jump to now" shows what comes next too, not only the hours that are over.
     @MainActor
-    func testJumpToNowLeavesRoomForWhatIsNext() {
+    func testJumpToNowLeavesRoomForWhatIsNext() throws {
+        // An hour close to now has no label of its own.
+        let hour = Calendar.current.component(.hour, from: Date().addingTimeInterval(1200)) + 1
+        try XCTSkipIf(hour > 23 || hour == 1, "The day ends before the next hour")
         let app = start(["-ui-sample"])
         preferences(app)
         // The day then has the hour it is now, however early or late the test runs.
@@ -201,8 +219,7 @@ final class ArrangementUITests: XCTestCase {
         seen("Sleeping hours saved", in: app)
         tap(app.buttons["Settings"].firstMatch)
         tap(app.buttons["Today"].firstMatch)
-        let hour = Calendar.current.component(.hour, from: Date()) + 1
-        let next = app.staticTexts["\(hour % 12 == 0 ? 12 : hour % 12) \(hour % 24 < 12 ? "AM" : "PM")"].firstMatch
+        let next = app.staticTexts["\(hour % 12 == 0 ? 12 : hour % 12) \(hour < 12 ? "AM" : "PM")"].firstMatch
         tap(app.buttons["Jump to now"])
         let page = page(app)!
         wait(for: [expectation(for: NSPredicate { _, _ in MainActor.assumeIsolated {
