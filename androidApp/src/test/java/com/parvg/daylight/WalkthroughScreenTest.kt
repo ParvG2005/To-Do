@@ -89,4 +89,34 @@ class WalkthroughScreenTest : ScreenTest("2026-12-15T10:29:00Z") {
         ui.runOnIdle { alerts(AlertStatus(loaded = true, allowed = true, blocked = setOf("task"))) }
         ui.waitForIdle(); assertEquals(2, count("Alerts off"))
     }
+
+    // ---- Plan and the day
+
+    @Test fun planMovesToTheNewDayButKeepsADayAhead() {
+        fun midnight(to: String) = ui.runOnIdle { now = java.time.ZonedDateTime.parse(to + "T08:00:00Z"); planner.refresh() }
+        shell()
+        assertEquals(day, planner.selectedDate.toString())
+        midnight("2026-12-16")
+        assertEquals("2026-12-16", planner.selectedDate.toString())
+        ui.runOnIdle { planner.selectedDate = java.time.LocalDate.parse("2026-12-18") }
+        midnight("2026-12-17")
+        assertEquals("2026-12-18", planner.selectedDate.toString())
+        midnight("2026-12-19")
+        assertEquals("2026-12-19", planner.selectedDate.toString())
+        // A day that was looked up stays while the day is the same.
+        ui.runOnIdle { planner.selectedDate = java.time.LocalDate.parse("2026-12-01"); planner.refresh() }
+        assertEquals("2026-12-01", planner.selectedDate.toString())
+    }
+
+    @Test fun thePlanTabOnPlanGoesToToday() {
+        shell()
+        val tab = ui.onNodeWithTag("tab-plan")
+        tab.performClick(); ui.waitForIdle()
+        ui.runOnIdle { planner.selectedDate = java.time.LocalDate.parse("2026-12-24") }
+        ui.onNodeWithTag("tab-today").performClick(); ui.waitForIdle()
+        tab.performClick(); ui.waitForIdle()
+        assertEquals("2026-12-24", planner.selectedDate.toString())
+        tab.performClick(); ui.waitForIdle()
+        assertEquals(day, planner.selectedDate.toString())
+    }
 }

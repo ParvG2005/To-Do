@@ -253,7 +253,11 @@ private val tabs=listOf("today","inbox","lists","plan","track")
                 HorizontalDivider(color=colors.outlineVariant)
                 NavigationBar(containerColor=colors.background,tonalElevation=0.dp,windowInsets=WindowInsets(0,0,0,0)){
                     tabs.forEachIndexed { i,tab ->
-                        NavigationBarItem(modifier=Modifier.testTag("tab-"+tab),selected=current==tab,onClick={model.open(tab)},icon={
+                        NavigationBarItem(modifier=Modifier.testTag("tab-"+tab),selected=current==tab,onClick={
+                            // A second tap on Plan is the way back to today.
+                            if(tab=="plan" && current==tab)model.selectedDate=model.today
+                            model.open(tab)
+                        },icon={
                             val count=if(i==1)model.state.tasks.count{it.deletedAt==null && it.listId==null && it.parentId==null && !it.done} else 0
                             BadgedBox(badge={if(count>0)Badge(containerColor=fillBlue,contentColor=Color.White){Text(count.toString())}}){Icon(icons[i],null)}
                         },label={Text(tab.replaceFirstChar {it.uppercase()},style=type.labelMedium)},

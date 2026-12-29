@@ -124,7 +124,10 @@ class Planner @JvmOverloads constructor(val app:Application, val store:daylight.
         profile=store.profileView()
         readFocus()
         revision++
+        val before=today
         now=clock()
+        // Plan does not stay on a day that is over. A day ahead that was chosen stays.
+        if(today!=before && (selectedDate==before || selectedDate<today))selectedDate=today
     }
     init {
         moveRoutines()

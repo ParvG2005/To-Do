@@ -48,7 +48,7 @@ abstract class ScreenTest(start: String) {
     /** The app starts again over the same library. */
     protected fun restart() {
         store.setUnlocked(false)
-        model = Planner(app, store).apply { secure = true; clock = { now }; now = this@ScreenTest.now; selectedDate = today; refresh() }
+        model = Planner(app, store).apply { secure = true; clock = { this@ScreenTest.now }; now = this@ScreenTest.now; selectedDate = today; refresh() }
     }
     protected fun at(time: String) {
         now = ZonedDateTime.parse(time)
