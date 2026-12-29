@@ -143,7 +143,7 @@ private struct HourRows: View {
     }
     private func time(_ clock: String) -> Date { Dates.format("yyyy-MM-dd HH:mm").date(from: Dates.day(model.now) + " " + clock.prefix(5)) ?? model.now }
     private func picker(_ name: String, _ value: Binding<Date>) -> some View {
-        DatePicker(name, selection: value, displayedComponents: .hourAndMinute).clockFormat(model.state.settings.timeFormat)
+        DatePicker(name, selection: value, displayedComponents: .hourAndMinute)
             .padding(.horizontal, 16).padding(.vertical, 6).frame(minHeight: 48)
     }
 }

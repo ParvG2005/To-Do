@@ -4,7 +4,6 @@ import Charts
 struct TrackDetail:View {
     @Environment(Planner.self) var model
     @Environment(\.accessibilityReduceMotion) private var still
-    @Environment(\.bottomBar) private var bar
     let id:String
     @State private var healthSheet = false
     /// Any moment of the month whose days are shown.
@@ -83,7 +82,7 @@ struct TrackDetail:View {
                 .overlay(alignment:.bottomTrailing) {
                     Button { model.trackLog(t) } label: {
                         Label(t.starterKind == "fitness" ? "Log workout" : "Log " + t.name,systemImage:"plus").font(.bodyText(16,bold:true)).foregroundStyle(.white).padding(.horizontal,18).frame(minHeight:46).background(Color.action,in:Capsule())
-                    }.padding(.horizontal,20).padding(.bottom,bar+6).ignoresSafeArea(.keyboard)
+                    }.padding(.horizontal,20).padding(.bottom,6).ignoresSafeArea(.keyboard)
                 }
             }.task(id:model.changes) { await model.readQuickLogs() }
                 .sheet(isPresented:$healthSheet) { TrackHealthSheet(original:t) }

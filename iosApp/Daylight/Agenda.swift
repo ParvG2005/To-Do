@@ -88,7 +88,7 @@ struct TodayScreen: View {
             if model.folded(id) != nil { FoldHeading(section:id,title:"Routines") }
             if model.folded(id) != true { Routines(day:day) }
         case "jump":
-            let jump = Button { withAnimation { proxy.scrollTo(Timeline.nowAnchor,anchor:.center) } } label: {
+            let jump = Button { withAnimation { proxy.scrollTo(Timeline.nowAnchor,anchor:UnitPoint(x:0.5,y:1.0/3)) } } label: {
                 Label("Jump to now",systemImage:"arrow.down").font(.type(.labelLg)).foregroundStyle(Color.blueInk)
                     .frame(minHeight:44).contentShape(Rectangle())
             }
@@ -209,16 +209,22 @@ struct CatchUpSheet: View {
             ScrollView {
                 VStack(alignment:.leading,spacing:18) {
                     Text("Work moves to the new date. A deadline changes only if it has passed.").font(.bodyText(14)).foregroundStyle(Color.muted)
+                    if large { actions }
                     group("Overdue",overdue)
                     group("Missed work",missed)
-                    if large { actions }
                 }.padding(20)
             }.background(Color.paper)
                 .safeAreaInset(edge:.bottom,spacing:0) {
                     if !large { actions.padding(.horizontal,20).padding(.vertical,12).background(Color.paper).overlay(alignment:.top) { Divider() } }
                 }
                 .navigationTitle("Catch up").navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement:.cancellationAction) { Button("Cancel") { dismiss() } } }
+                .toolbar {
+                    ToolbarItem(placement:.cancellationAction) { Button("Cancel") { dismiss() } }
+                    ToolbarItem(placement:.primaryAction) {
+                        let every = Set((overdue + missed).map(\.id)), all = left.isDisjoint(with:every)
+                        if !every.isEmpty { Button(all ? "Clear" : "Select all") { left = all ? every : [] } }
+                    }
+                }
         }.onAppear {
             date = model.now.daysLater(1)
             load()
@@ -271,7 +277,6 @@ struct CatchUpSheet: View {
                 Toggle("Set a time",isOn:Binding(get:{ time != nil },set:{ time = $0 ? Due.firstTime(on:date,now:model.now) : nil }))
                 if let chosenTime = time {
                     DatePicker("Time",selection:Binding(get:{ chosenTime },set:{ time = $0 }),displayedComponents:.hourAndMinute)
-                        .clockFormat(model.state.settings.timeFormat)
                 }
                 Button { move(date,time:time.map { $0.label("HH:mm") }) } label: { Text("Move to \(date.label("EEE d MMM"))").fullButton() }
                 Button("Back") { choosing = false }.font(.type(.titleMd)).foregroundStyle(Color.blueInk).frame(minHeight:44)

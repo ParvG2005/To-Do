@@ -11,7 +11,6 @@ struct BlockFields: View {
             block.date = Dates.day(date); block.epochMillis = nil
             if block.time != nil { block.time = date.label("HH:mm"); block.zone = TimeZone.current.identifier }
         }),displayedComponents:block.time == nil ? [.date] : [.date,.hourAndMinute])
-        .clockFormat(model.state.settings.timeFormat)
         if block.time == nil { Stepper("\(block.days) days",value:$block.days,in:1...366) }
         else {
             HStack {
@@ -114,7 +113,6 @@ struct PostponeEditor: View {
         },changed:first != nil && date != first,isPrivate:!model.state.isPublic([event.taskId])) {
             Section {
                 DatePicker("Move to",selection:$date,displayedComponents:event.start.time == nil ? [.date] : [.date,.hourAndMinute])
-                    .clockFormat(model.state.settings.timeFormat)
             } footer: { if let note = model.postponeNote(event) { Text(note) } }
         }.onAppear { date = Self.defaultDate(for:event.start.localDate,now:model.now); first = date }
         .presentationDetents([.medium])

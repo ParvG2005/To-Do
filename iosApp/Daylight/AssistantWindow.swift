@@ -116,9 +116,8 @@ extension View {
     func keepsClearOfAssistant() -> some View { anchorPreference(key: AssistantAvoidance.self, value: .bounds) { [$0] } }
 }
 
-/// Room at the end of a scrolling page: the capture pill is not part of the scroll inset,
-/// so the last rows (and "Add task") need this much space to scroll clear of it and of the orb.
-/// A docked orb sits beside the pill, outside the rows, so it needs no extra room.
+/// Room at the end of a scrolling page, so its last rows (and "Add task") scroll clear of a floating orb.
+/// A docked orb sits beside the pill, outside the rows, so it needs none.
 struct OrbClearance: View {
     @Environment(Planner.self) private var model
     @AppStorage("assistant.orb.hidden") private var hidden = false
@@ -126,7 +125,7 @@ struct OrbClearance: View {
     @AppStorage("assistant.orb.y") private var y = 1.0
     var body: some View {
         let floating = model.pro.available && !hidden && !AssistantSurface.isDocked(x: x, y: y)
-        Color.clear.frame(height: floating ? 136 : 72).accessibilityHidden(true)
+        Color.clear.frame(height: floating ? 64 : 0).accessibilityHidden(true)
     }
 }
 

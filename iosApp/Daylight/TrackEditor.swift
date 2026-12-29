@@ -348,7 +348,7 @@ private struct TrackGoalEdit:View {
     var body:some View {
         Picker("Comparison",selection:$goal.atMost) { Text("At least").tag(false); Text("At most").tag(true) }.pickerStyle(.segmented)
         HStack { Text("Value"); TextField("Target",value:$goal.target,format:.number).numberKeys(decimal: true).multilineTextAlignment(.trailing)
-            if let f = fields.first(where:{ $0.id == goal.fieldId }) { Text(f.unit).foregroundStyle(Color.muted) }
+            if let f = fields.first(where:{ $0.id == goal.fieldId }) { Text(f.unit).foregroundStyle(Color.muted).lineLimit(1).layoutPriority(1) }
         }
         Picker("Target",selection:$goal.fieldId) {
             Text("Entry count").tag(String?.none)

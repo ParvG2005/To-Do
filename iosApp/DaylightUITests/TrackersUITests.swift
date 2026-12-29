@@ -96,6 +96,24 @@ final class TrackersUITests: XCTestCase {
         seen("1 of 8 glasses", in: app)
     }
 
+    /// The clock chosen in Settings is the one to set a time with, on a phone that uses the other.
+    @MainActor
+    func testTimesAreSetWithTheChosenClock() {
+        let app = start(["-ui-trackers"])
+        tap(app.buttons["Settings"])
+        tap(button("Time format", in: app))
+        tap(app.buttons["24-hour"])
+        XCTAssertTrue(button("Time format, 24-hour", in: app).waitForExistence(timeout: 8))
+        tap(app.buttons["Today"].firstMatch)
+        tap(app.buttons["Track"])
+        tap(button("View Water details", in: app))
+        tap(app.buttons["Log Water"])
+        XCTAssertTrue(app.navigationBars["Log Water"].waitForExistence(timeout: 8))
+        let halves = app.descendants(matching: .any).matching(NSPredicate(format: "label ENDSWITH 'AM' OR label ENDSWITH 'PM' OR value ENDSWITH 'AM' OR value ENDSWITH 'PM'"))
+        XCTAssertTrue(app.staticTexts["Time"].waitForExistence(timeout: 8))
+        XCTAssertEqual(halves.count, 0, halves.firstMatch.debugDescription)
+    }
+
     /// On iPad the number pad once swallowed the first taps on a menu below it.
     @MainActor
     func testAMenuOpensOnTheFirstTapAfterANumber() {

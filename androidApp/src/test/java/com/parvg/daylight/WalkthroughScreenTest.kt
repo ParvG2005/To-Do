@@ -218,6 +218,30 @@ class WalkthroughScreenTest : ScreenTest("2026-12-15T10:29:00Z") {
         assertEquals("1 moved · Today is over by 15m", planner.notice)
     }
 
+    /** With much to catch up on, one tap clears the ticks, so a few can be chosen. */
+    @Test fun catchUpCanStartFromNothing() {
+        for (title in listOf("Essay", "Laundry", "Call the bank")) save(CreateTask(title, block = block("09:00", 15, "2026-12-14")))
+        ui.runOnUiThread { planner.sheet("catchUp") }
+        show("today")
+        seen("3 selected")
+        tap("Clear")
+        seen("Nothing selected")
+        find(hasText("Laundry") and isToggleable()).performClick()
+        seen("1 selected")
+        tap("Select all")
+        seen("3 selected")
+    }
+
+    /** Without room to keep the buttons in view they come before the rows: after them, forty tasks would be scrolled past to move one. */
+    @Test @Config(qualifiers = "en-rUS-w411dp-h560dp-mdpi")
+    fun catchUpButtonsAreAtHandInASmallWindow() {
+        repeat(14) { save(CreateTask("Loose $it", block = block("09:00", 15, "2026-12-14"))) }
+        ui.runOnUiThread { planner.sheet("catchUp") }
+        show("today")
+        seen("14 selected")
+        find(hasText("Tomorrow") and hasClickAction()).assertIsDisplayed()
+    }
+
     // ---- Blocks are as long as their time
 
     /** Where the card of [title] ends, in hours of the timeline. An hour takes 64 dp, also where one with more to show is taller. */

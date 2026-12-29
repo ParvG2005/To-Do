@@ -299,6 +299,8 @@ extension Planner {
     var calendar: Calendar {
         var cal = Calendar.current
         if state.settings.firstWeekday != 0 { cal.firstWeekday = state.settings.firstWeekday }
+        // Week 1 has at least four days in the new year, as on Android.
+        cal.minimumDaysInFirstWeek = 4
         return cal
     }
     func report(_ start:Date, _ end:Date, list:String? = nil, tag:String? = nil) -> PlanReport {

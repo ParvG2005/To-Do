@@ -542,6 +542,12 @@ struct FirstSetTests {
         #expect(try line("18:00") == nil)
         #expect(Timeline.nowLine([],on:"2026-12-16",now:try #require(format.date(from:"2026-12-15 10:00"))) == nil)
     }
+    /// At 11:56 the label of 12 PM would be cut in half by the current time.
+    @Test func theCurrentTimeStandsAloneAmongTheHours() {
+        func hidden(_ now:Int?) -> [Int] { (8...18).filter { Timeline.covers(now,hour:$0,scale:62) } }
+        #expect(hidden(716) == [12] && hidden(720) == [12] && hidden(727) == [12])
+        #expect(hidden(750).isEmpty && hidden(nil).isEmpty)
+    }
     @Test func tappingTheOpenTabGoesToItsTop() throws {
         let app = try planner()
         app.select(.plan)
@@ -828,6 +834,14 @@ struct WordingTests {
         #expect(event(Due(date:"2026-12-15",time:"09:00"),minutes:60).chipStart("12") == "9 AM")
         #expect(event(Due(date:"2026-12-15",time:"13:30"),minutes:60).chipStart("24") == "13:30")
         #expect(event(Due(date:"2026-12-15")).chipStart("12") == "All day")
+    }
+    /// As on Android and in the calendars people here use: the week with most of its days in January is week 1.
+    @Test func weeksAreCountedLikeOnAndroid() throws {
+        let model = Planner(path:FileManager.default.temporaryDirectory.appending(path:"weeks-\(UUID()).sqlite").path)
+        model.send("settings",["firstWeekday":2])
+        func week(_ day:String) throws -> Int { model.calendar.component(.weekOfYear,from:try #require(day.planDate)) }
+        #expect(try week("2026-12-28") == 53)
+        #expect(try week("2027-01-04") == 1)
     }
     @Test func todaysStripSaysWhatItHolds() {
         #expect(TodayStrip.title(allDay:2,checkIns:0) == "All day · 2")

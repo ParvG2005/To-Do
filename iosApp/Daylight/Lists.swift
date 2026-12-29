@@ -199,7 +199,7 @@ struct FolderContent: View {
                 }
                 if folder.archived { Label("Archived · Read only",systemImage:"archivebox").foregroundStyle(Color.muted) }
                 let available = model.state.visible.filter { $0.listId == folder.id && $0.ready }
-                Button { ready.toggle() } label: { Label("Ready · \(available.count)",systemImage:ready ? "checkmark.circle.fill" : "circle").chip(active:ready) }
+                Button { ready.toggle() } label: { Label("Ready",systemImage:ready ? "checkmark.circle.fill" : "circle").chip(active:ready) }
                 if ready { TaskGroup(items:available) }
                 else if !roots.isEmpty { TaskGroup(items:roots,nested:true) }
                 if !folder.archived && !model.selecting {

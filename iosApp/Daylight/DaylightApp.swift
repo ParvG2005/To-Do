@@ -75,6 +75,7 @@ struct RootScreen: View {
                 case .lists: FoldersScreen()
                 }
             }
+            .modifier(AboveBar())
             .background { KeepsPlace(tab:model.tab,restart:model.restarts[model.tab] ?? 0,model:model).id(model.tab) }
             .toolbar(.hidden,for:.navigationBar)
             .navigationDestination(for:Page.self) { route in
@@ -109,12 +110,13 @@ struct RootScreen: View {
                     case .ready(let ids): ReadyScreen(ids:ids)
                     case .focus: FocusScreen()
                     }
-                }.background(Color.paper.ignoresSafeArea()).toolbar(.hidden,for:.navigationBar)
+                }.modifier(AboveBar()).background(Color.paper.ignoresSafeArea()).toolbar(.hidden,for:.navigationBar)
             }
             .background(Color.paper.ignoresSafeArea())
         }
         .statusBarBackdrop()
-        .safeAreaInset(edge:.bottom, spacing:0) {
+        // Not a safe-area inset: a navigation stack doesn't pass that on to its pages, so each page leaves the room itself.
+        .overlay(alignment:.bottom) {
             BottomBar(dock: $captureDock).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { barHeight = $0 }
                 .overlay(alignment:.top) { DragPreview(top:false).alignmentGuide(.top) { $0[.bottom] } }
         }
@@ -187,6 +189,7 @@ struct RootScreen: View {
             if phase == .background { model.left() }
         }
         .modifier(SystemActions()).modifier(FocusWatch())
+        .clockFormat(model.state.settings.timeFormat)
         .asksBeforeLogging(model)
         .welcomes()
         .privacyShield(phase)
@@ -208,6 +211,11 @@ struct RootScreen: View {
             if phase == .active { model.reload(); model.pro.refresh() }
         }}
     }
+}
+/// Lets a page scroll until its end is clear of the bar.
+private struct AboveBar: ViewModifier {
+    @Environment(\.bottomBar) private var bar
+    func body(content: Content) -> some View { content.safeAreaPadding(.bottom,bar) }
 }
 /// Remembers how far each tab was scrolled and returns to it when the tab opens again.
 /// UIKit, because iOS 17 can only restore a SwiftUI scroll view to a row, not to a distance, and Inbox is a List.
@@ -357,7 +365,7 @@ struct MessageBar: View {
 struct BottomBar: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(Planner.self) var model
-    /// The bar sits in the root's bottom safe-area inset, so the keyboard would lift it over the content
+    /// The bar stays above the keyboard, so the keyboard would lift it over the content
     /// (Search results). While Search's field has the keyboard up, the tabs step aside.
     @State private var keyboardUp = false
     /// The capture control's frame in this bar, so the resting Assistant orb can dock beside it.

@@ -83,7 +83,7 @@ extension TrackData {
 struct LogQuestion { let title, message, button: String; let act: () -> Void }
 
 extension EnvironmentValues {
-    /// How much of a page the bar at the bottom covers. What a page pins to its own bottom goes above it.
+    /// How much of a page the bar at the bottom covers. RootScreen makes room for it on every page.
     @Entry var bottomBar: CGFloat = 0
 }
 extension View {

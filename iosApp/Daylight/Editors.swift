@@ -114,7 +114,7 @@ struct DeadlineFields: View {
             if current.time != nil {
                 if picking {
                     DatePicker("Time",selection:Binding(get:{ current.localDate },set:{ due = Dates.due($0,timed:true) }),displayedComponents:.hourAndMinute)
-                        .datePickerStyle(.wheel).labelsHidden().frame(maxWidth:.infinity).clockFormat(model.state.settings.timeFormat)
+                        .datePickerStyle(.wheel).labelsHidden().frame(maxWidth:.infinity)
                 }
                 Button("Back to end of day") { due = Dates.due(current.localDate,timed:false); picking = false }
                     .listRowSeparator(.hidden,edges:.top).buttonStyle(.borderless).foregroundStyle(Color.blueInk).frame(maxWidth:.infinity,minHeight:44,alignment:.trailing)

@@ -212,7 +212,7 @@ struct CapacityScreen: View {
         model.save("Working hours saved") { $0.saveWorkHours(start:from,end:to) }
     }
     private func picker(_ name:String, _ value:Binding<Date>) -> some View {
-        DatePicker(name,selection:value,displayedComponents:.hourAndMinute).clockFormat(model.state.settings.timeFormat)
+        DatePicker(name,selection:value,displayedComponents:.hourAndMinute)
             .padding(.horizontal,14).padding(.vertical,6).frame(minHeight:48)
     }
     private func section<Rows: View>(_ title:String, @ViewBuilder _ rows:() -> Rows) -> some View {

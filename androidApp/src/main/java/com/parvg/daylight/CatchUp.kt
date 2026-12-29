@@ -33,7 +33,14 @@ private val PlanEvent.key get()=occurrenceId?:taskId
     var choosing by rememberSaveable{mutableStateOf(false)}
     var date by rememberSaveable{mutableStateOf(model.today.plusDays(2).toString())}
     var time by rememberSaveable{mutableStateOf<String?>(null)}
-    Text("Catch up",style=type.headlineMedium)
+    val rows=late?.let{(overdue,missed)->overdue+missed}.orEmpty().filter{!it.locked && model.item(it.taskId)!=null}
+    Row(Modifier.fillMaxWidth(),Arrangement.SpaceBetween,Alignment.CenterVertically) {
+        Text("Catch up",Modifier.weight(1f),style=type.headlineMedium)
+        if(rows.isNotEmpty()) {
+            val all=rows.none{it.key in skipped}
+            TextButton({skipped=if(all)ArrayList(rows.map{it.key}) else arrayListOf()}){Text(if(all)"Clear" else "Select all")}
+        }
+    }
     Text("Work moves to the new date. A deadline changes only if it has passed.",style=type.bodyMedium,color=colors.secondary)
     val (overdue,missed)=late?:return
     // A locked snapshot replaces this one a moment later; never show or move a row it no longer has.
@@ -66,9 +73,10 @@ private val PlanEvent.key get()=occurrenceId?:taskId
             Primary("Move to "+LocalDate.parse(date).format(DateTimeFormatter.ofPattern("EEE d MMM"))){move(LocalDate.parse(date),time)}
         }
     }
-    // The buttons stay in view, unless a small window or large text needs that room for the list.
+    // The buttons stay in view. When a small window or large text needs that room, they scroll away with the start of the list.
     val pinned=LocalConfiguration.current.screenHeightDp>=600 && LocalDensity.current.fontScale<=1.3f
     LazyColumn(Modifier.weight(1f,fill=false)) {
+        if(!pinned)item("actions"){Box(Modifier.padding(bottom=10.dp)){Actions()}}
         for((title,events) in groups) {
             item(title){Section(title,events.size.toString())}
             items(events,key={title+it.key}){event->
@@ -88,7 +96,6 @@ private val PlanEvent.key get()=occurrenceId?:taskId
                 }
             }
         }
-        if(!pinned)item("actions"){Box(Modifier.padding(top=10.dp)){Actions()}}
     }
     if(pinned)Actions()
 }

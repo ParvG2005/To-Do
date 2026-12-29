@@ -189,6 +189,76 @@ final class ArrangementUITests: XCTestCase {
         wait(for: [expectation(for: NSPredicate(format: "value == '0'"), evaluatedWith: sleep)], timeout: 8)
     }
 
+    /// "Jump to now" shows what comes next too, not only the hours that are over.
+    @MainActor
+    func testJumpToNowLeavesRoomForWhatIsNext() {
+        let app = start(["-ui-sample"])
+        preferences(app)
+        // The day then has the hour it is now, however early or late the test runs.
+        let sleep = app.switches.matching(NSPredicate(format: "label BEGINSWITH 'Sleeping hours'")).firstMatch
+        reach(sleep, in: app)
+        sleep.switches.firstMatch.tap()
+        seen("Sleeping hours saved", in: app)
+        tap(app.buttons["Settings"].firstMatch)
+        tap(app.buttons["Today"].firstMatch)
+        let hour = Calendar.current.component(.hour, from: Date()) + 1
+        let next = app.staticTexts["\(hour % 12 == 0 ? 12 : hour % 12) \(hour % 24 < 12 ? "AM" : "PM")"].firstMatch
+        tap(app.buttons["Jump to now"])
+        let page = page(app)!
+        wait(for: [expectation(for: NSPredicate { _, _ in MainActor.assumeIsolated {
+            next.exists && next.frame.minY > page.minY && next.frame.maxY < page.minY + page.height * 0.55
+        } }, evaluatedWith: nil)], timeout: 8)
+    }
+
+    /// The end of a long page stays clear of the bar, and of a message that makes the bar taller.
+    @MainActor
+    func testTheEndOfAPageIsReachable() {
+        let app = start(["-ui-sample", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"])
+        let archived = button("Archived ·", in: app)
+        tap(app.buttons["Lists"])
+        XCTAssertTrue(archived.waitForExistence(timeout: 8))
+        XCTAssertGreaterThan(archived.frame.maxY, bar(app), "The page is longer than the screen")
+        endsAboveTheBar(archived, in: app)
+        tap(app.buttons["Track"])
+        endsAboveTheBar(app.buttons["New tracker"].firstMatch, in: app)
+    }
+    @MainActor
+    private func bar(_ app: XCUIApplication) -> CGFloat { app.buttons["Capture"].firstMatch.frame.minY }
+    @MainActor
+    private func endsAboveTheBar(_ last: XCUIElement, in app: XCUIApplication, line: UInt = #line) {
+        for _ in 0..<5 { app.swipeUp(velocity: .fast) }
+        let clear = NSPredicate { _, _ in MainActor.assumeIsolated { last.frame.maxY <= self.bar(app) } }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: clear, object: nil)], timeout: 4), .completed,
+                       "\(last.frame) is under the bar at \(bar(app))", line: line)
+    }
+
+    /// With much to catch up on, one tap clears the ticks, so a few can be chosen.
+    @MainActor
+    func testCatchUpCanStartFromNothing() {
+        let app = start(["-ui-sample"])
+        tap(app.buttons["Catch up"])
+        XCTAssertTrue(app.navigationBars["Catch up"].waitForExistence(timeout: 8))
+        let rows = app.scrollViews.buttons.matching(NSPredicate(format: "isSelected == true"))
+        XCTAssertGreaterThan(rows.count, 0)
+        tap(app.buttons["Clear"])
+        seen("0 selected", in: app)
+        XCTAssertFalse(app.buttons["Tomorrow"].isEnabled)
+        tap(app.buttons["Select all"])
+        XCTAssertTrue(app.buttons["Clear"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.buttons["Tomorrow"].isEnabled)
+    }
+
+    /// With large text the buttons come before the rows: after them, forty tasks would be scrolled past to move one.
+    @MainActor
+    func testCatchUpButtonsAreAtHandWithLargeText() {
+        let app = start(["-ui-sample", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"])
+        reach(app.buttons["Catch up"], in: app)
+        tap(app.buttons["Catch up"])
+        XCTAssertTrue(app.navigationBars["Catch up"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["Choose date"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.buttons["Choose date"].isHittable)
+    }
+
     /// The name of a new list can be typed at once, and it has a heading once the placeholder is gone.
     @MainActor
     func testANewListTakesItsNameWithoutATap() {

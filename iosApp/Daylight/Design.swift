@@ -146,9 +146,12 @@ extension View {
             .foregroundStyle(active ? Color.blueInk : Color.ink)
             .background(active ? Color.wash : Color.tray,in:Capsule())
     }
-    /// Date pickers follow Settings › Time format: "24" and "12" pin the clock, "system" keeps the device locale.
+    /// Everything that sets a time follows Settings › Time format. Only the clock changes: dates stay as this device writes them.
+    /// On the root, so sheets and every picker in them have it too.
     func clockFormat(_ setting: String) -> some View {
-        environment(\.locale, setting == "system" ? .current : Locale(identifier: setting == "24" ? "en_GB" : "en_US"))
+        var parts = Locale.Components(locale: .current)
+        if setting != "system" { parts.hourCycle = setting == "24" ? .zeroToTwentyThree : .oneToTwelve }
+        return environment(\.locale, setting == "system" ? .current : Locale(components: parts))
     }
     /// Paper behind the status bar, so scrolled content doesn't show through under the clock.
     func statusBarBackdrop() -> some View {

@@ -396,12 +396,15 @@ struct Timeline: View {
         let minute = (clock.hour ?? 0)*60 + (clock.minute ?? 0)
         return day == Dates.day(now) && minute >= start*60 && minute < end*60 ? minute : nil
     }
+    /// Whether the current time stands where the label of this hour is, which then makes room for it.
+    static func covers(_ now:Int?, hour:Int, scale:CGFloat) -> Bool { now.map { abs(CGFloat($0-hour*60))*scale/60 < 14 } ?? false }
     /// Scroll target of "Jump to now".
     static let nowAnchor = "Timeline.now"
     var body: some View {
         let (start,end) = Self.hours(events,on:day.date,now:model.now,awake:model.prefs.awake)
         let items = layout(start:start)
         let railHeight = CGFloat(end-start)*scale
+        let now = Self.nowLine(events,on:day.date,now:model.now,awake:model.prefs.awake)
         let drag = model.drag
         let held = drag.day == day.date ? items.first { $0.id == drag.event?.id } : nil
         ZStack(alignment:.topLeading) {
@@ -409,6 +412,7 @@ struct Timeline: View {
             ForEach(start...end,id:\.self) { hour in
                 HStack(spacing:14) {
                     Text(hourLabel(hour)).font(.bodyText(11,bold:true)).foregroundStyle(Color.muted).monospacedDigit().lineLimit(1).minimumScaleFactor(0.4).frame(width:49,alignment:.leading)
+                        .opacity(Self.covers(now,hour:hour,scale:scale) ? 0 : 1)
                     Rectangle().fill(Color.line).frame(height:0.6)
                 }.offset(y:CGFloat(hour-start)*scale-6)
             }
@@ -457,10 +461,10 @@ struct Timeline: View {
                         .frame(width:gutter-3,alignment:.trailing).offset(y:CGFloat(minute-start*60)*scale/60-10).zIndex(2).accessibilityHidden(true)
                 }
             }
-            if let minute = Self.nowLine(events,on:day.date,now:model.now,awake:model.prefs.awake) {
+            if let minute = now {
                 let y = CGFloat(minute-start*60)*scale/60
-                // Padding, not an offset: scrolling goes to where a view is laid out.
-                Color.clear.frame(width:1,height:1).id(Self.nowAnchor).padding(.top,y)
+                // Scrolling goes to where a view is laid out, padding included, so room above it and not padding or an offset.
+                VStack(spacing:0) { Color.clear.frame(width:1,height:y); Color.clear.frame(width:1,height:1).id(Self.nowAnchor) }
                     .allowsHitTesting(false).accessibilityHidden(true)
                 Text(Dates.clock(model.now,model.state.settings.timeFormat)).font(.bodyText(10,bold:true)).monospacedDigit()
                     .lineLimit(1).minimumScaleFactor(0.6).foregroundStyle(Color.blueInk).padding(.trailing,3).background(Color.paper)

@@ -449,7 +449,7 @@ private struct ReminderChoice: View {
                 guard next.indices.contains(index) else { return }
                 next[index] = Self.at(date)
                 form.task.alerts = next
-            }), in: model.now...).labelsHidden().clockFormat(model.state.settings.timeFormat)
+            }), in: model.now...).labelsHidden()
             Spacer(minLength: 0)
             remove(index)
         }
