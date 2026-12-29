@@ -24,6 +24,17 @@ final class CalendarUITests: XCTestCase {
     private func shows(_ app: XCUIApplication, _ text: String, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertTrue(app.staticTexts[text].firstMatch.waitForExistence(timeout: 6), "\(text) is not on screen\n" + app.debugDescription, file: file, line: line)
     }
+    /// Scrolls until the element lies between the top and `room` above Capture. It holds at the end, as a page that glides
+    /// on can leave the element at the very top, where a tap scrolls the page back up.
+    @MainActor
+    private func bring(_ element: XCUIElement, in app: XCUIApplication, above room: CGFloat) {
+        for _ in 0..<8 {
+            let top: CGFloat = 80, low = app.buttons["Capture"].firstMatch.frame.minY - room, y = element.frame.midY
+            if y > top && y < low { return }
+            let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)), by = max(-200, min(200, (top + low) / 2 - y))
+            from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: by)), withVelocity: .slow, thenHoldForDuration: 0.3)
+        }
+    }
     /// Typing in a test hides the keyboard for a moment, and the sheet's buttons move with it. Waits until both are back.
     @MainActor
     private func settle(_ element: XCUIElement, in app: XCUIApplication) {
@@ -95,10 +106,11 @@ final class CalendarUITests: XCTestCase {
         tap(app.buttons["Next"])
         let slot = app.buttons["Add at 1 PM"]
         XCTAssertTrue(slot.waitForExistence(timeout: 6))
-        for _ in 0..<6 where slot.frame.midY > app.buttons["Capture"].firstMatch.frame.minY - 60 { app.swipeUp(velocity: .slow) }
+        bring(slot, in: app, above: 60)
         add(app, "Essay", "1 PM")
         let options = app.buttons["Options for Essay"]
-        for _ in 0..<4 where options.frame.midY > app.buttons["Capture"].firstMatch.frame.minY - 160 { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(options.waitForExistence(timeout: 6))
+        bring(options, in: app, above: 160)
         tap(options)
         tap(app.buttons["Move or change length"])
         XCTAssertTrue(app.navigationBars["Move work"].waitForExistence(timeout: 6), app.debugDescription)
