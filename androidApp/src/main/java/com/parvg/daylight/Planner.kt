@@ -395,7 +395,11 @@ class Planner @JvmOverloads constructor(val app:Application, val store:daylight.
         if(!reply.ok){error=reply.problem;return false}
         fun count(name:String)=reply[name]?.jsonPrimitive?.intOrNull?:0
         saved()
-        report(reply,caughtUp(count("moved"),count("late"),count("left")))
+        // The store counts older deadlines; the last date of a repeat can also leave older work behind.
+        val ids=items.mapTo(hashSetOf()){it.taskId}
+        val left=count("left")+focus().missed.count{it.occurrenceId!=null && it.taskId in ids}
+        val over=schedule(date).days.single().over.takeIf{it>0}?.let{(if(date==today)"Today" else "That day")+" is over by "+duration(it)}
+        report(reply,caughtUp(count("moved"),count("late"),left,over))
         return true
     }
     /** A start for [minutes] of work that leaves room before [deadline]. */
@@ -502,8 +506,8 @@ internal fun noticeMillis(context:Context):Long {
     val wanted=manager.getRecommendedTimeoutMillis(8000,AccessibilityManager.FLAG_CONTENT_TEXT or AccessibilityManager.FLAG_CONTENT_CONTROLS)
     return maxOf(wanted,if(manager.isTouchExplorationEnabled)30000 else 0).toLong()
 }
-internal fun caughtUp(moved:Int,late:Int,left:Int)=if(moved==0)"Nothing to move" else listOfNotNull("$moved moved",
-    when(late){0->null;1->"1 now ends after its deadline";else->"$late now end after their deadlines"},
+internal fun caughtUp(moved:Int,late:Int,left:Int,over:String?=null)=if(moved==0)"Nothing to move" else listOfNotNull("$moved moved",
+    when(late){0->null;1->"1 now ends after its deadline";else->"$late now end after their deadlines"},over,
     if(left>0)"older misses remain" else null).joinToString(" · ")
 internal fun endsNotice(titles:List<String>)=when(titles.size) {
     1->"“${titles[0]}” repeats. Finishing ends it."

@@ -198,4 +198,21 @@ class WalkthroughScreenTest : ScreenTest("2026-12-15T10:29:00Z") {
         ui.onNode(hasSetTextAction()).performTextInput("essay")
         reach(hasText("Sat 5 PM"))
     }
+
+    // ---- Catch up
+
+    @Test fun catchUpSaysWhatIsLeftAndWhenTheDayIsFull() {
+        store.saveCapacity(List(7) { 90 }.joinToString(",", "[", "]")).reply(); planner.refresh()
+        save(CreateTask("Standup", block = block("09:00", 15, "2026-12-14"), repeatRule = RepeatRule("daily", "2026-12-14")))
+        save(CreateTask("Client report", block = block("09:00", 90, "2026-12-14")))
+        ui.runOnUiThread { planner.sheet("catchUp") }
+        show("today")
+        tap("Tomorrow")
+        // Standup is there tomorrow anyway, and today's moved beside it. Yesterday's is still open.
+        assertEquals("2 moved · That day is over by 30m · older misses remain", planner.notice)
+        ui.runOnIdle { planner.undo(planner.message!!.change!!); planner.sheet("catchUp") }
+        find(hasText("Standup") and isToggleable()).performClick()
+        tap("Later today")
+        assertEquals("1 moved · Today is over by 15m", planner.notice)
+    }
 }
