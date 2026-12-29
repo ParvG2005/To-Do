@@ -215,12 +215,15 @@ fun DetailScreen(model: Planner, id: String) {
             }
             Section("Steps", if (children.isNotEmpty()) "${task.completed} of ${task.total}" else null)
             Panel {
-                children.forEach { step ->
+                // A project can have hundreds of steps, so they come in parts.
+                var shown by rememberSaveable(id) { mutableIntStateOf(AT_ONCE) }
+                children.take(shown).forEach { step ->
                     key(step.id) {
                         TaskRow(model, if (occurrence == null) step else step.copy(
                             done = step.id in occurrence.completedSteps, nextOccurrenceId = occurrence.id))
                     }
                 }
+                if (children.size > shown) TextButton({ shown += AT_ONCE }) { Text("Show ${minOf(AT_ONCE, children.size - shown)} more") }
                 FlowRow {
                     TextButton({ sheet("addStep/$id") }) { Text("+ Add step") }
                     if (children.isNotEmpty()) TextButton({ if (save()) model.open("project/$id") }) { Text("Open project") }

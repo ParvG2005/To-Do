@@ -337,6 +337,19 @@ class FirstSetTest {
         ui.onAllNodes(hasText("Show ", substring = true) and hasClickAction()).assertCountEquals(0)
     }
 
+    @Test fun aLongListOfStepsOnATaskComesInParts() {
+        val exam = save(CreateTask("Exam season"))
+        repeat(70) { save(CreateTask("Chapter %03d".format(it), parentId = exam)) }
+        show("task/$exam")
+        val more = hasText("Show 10 more") and hasClickAction()
+        val drawn = hasText("Chapter ", substring = true)
+        ui.waitUntil(5_000) { ui.onAllNodes(drawn, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        ui.onAllNodes(drawn, useUnmergedTree = true).assertCountEquals(60)
+        ui.onNode(more).performScrollTo().performClick()
+        ui.onAllNodes(drawn, useUnmergedTree = true).assertCountEquals(70)
+        ui.onAllNodes(hasText("Show ", substring = true) and hasClickAction()).assertCountEquals(0)
+    }
+
     @Test fun aMissedTaskIsNotAlsoUnscheduledOnToday() {
         val missed = save(CreateTask("Read paper", block = block("2026-12-14", "09:00")))
         val loose = save(CreateTask("Buy milk"))
