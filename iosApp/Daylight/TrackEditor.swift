@@ -147,6 +147,13 @@ struct TrackEdit: View {
     let nested:Bool
     private static let extraIcons = ["moon","sun.max","clock","music.note","guitars","pianokeys","heart","leaf","bicycle","figure.walk",
                                      "book","pencil","paintbrush","camera","dumbbell","cup.and.saucer","fork.knife","drop","star"]
+    static func icons(_ starters:[Tracker]) -> [String] { Array(Set(starters.map(\.icon) + extraIcons)).sorted() }
+    static let iconNames = ["bed.double":"Bed","bicycle":"Bicycle","book":"Book","brain.head.profile":"Mind","camera":"Camera","clock":"Clock",
+                            "creditcard":"Card","cup.and.saucer":"Cup","drop":"Drop","dumbbell":"Dumbbell","face.smiling":"Smile","figure.run":"Running",
+                            "figure.walk":"Walking","fork.knife":"Food","guitars":"Guitar","heart":"Heart","leaf":"Leaf","moon":"Moon","music.note":"Music",
+                            "paintbrush":"Paintbrush","paintpalette":"Palette","pencil":"Pencil","pianokeys":"Piano","pills":"Pills","scalemass":"Scales",
+                            "square.grid.2x2":"Grid","star":"Star","sun.max":"Sun","waterbottle":"Water bottle"]
+    static func name(icon:String) -> String { iconNames[icon] ?? icon.replacing(".",with:" ").capitalized }
     init(original:Tracker,nested:Bool = false) { _t = State(initialValue:original); _original = State(initialValue:original); self.nested = nested }
     var body: some View {
         Group { if nested { form } else { NavigationStack { form } } }
@@ -188,7 +195,7 @@ struct TrackEdit: View {
                         Button { t.color = color } label: {
                             Circle().fill(Tracker.tint(color)).overlay { if t.color == color { Image(systemName:"checkmark").foregroundStyle(.white) } }
                                 .frame(maxWidth:34).aspectRatio(1,contentMode:.fit)
-                        }.buttonStyle(.plain).accessibilityLabel(color).accessibilityAddTraits(t.color == color ? .isSelected : [])
+                        }.buttonStyle(.plain).accessibilityLabel(color.capitalized).accessibilityAddTraits(t.color == color ? .isSelected : [])
                     }
                 }
             }
@@ -201,13 +208,13 @@ struct TrackEdit: View {
                 ScrollViewReader { proxy in
                     ScrollView(.horizontal) {
                         HStack {
-                            ForEach(Array(Set(model.state.tracking.starters.map(\.icon) + Self.extraIcons + [t.icon])).sorted(),id:\.self) { icon in
+                            ForEach(Set(Self.icons(model.state.tracking.starters) + [t.icon]).sorted(),id:\.self) { icon in
                                 Button { t.icon = icon } label: {
                                     Image(systemName:icon).frame(width:42,height:42).background(t.icon == icon ? Color.wash : Color.tray,in:RoundedRectangle(cornerRadius:9))
                                         .overlay(RoundedRectangle(cornerRadius:9).stroke(t.icon == icon ? Color.blueInk : .clear,lineWidth:1.5))
                                         .foregroundStyle(t.icon == icon ? Color.blueInk : Color.ink)
                                 }.buttonStyle(.plain).id(icon)
-                                    .accessibilityLabel(icon.split(separator:".").first.map(String.init) ?? icon)
+                                    .accessibilityLabel(Self.name(icon:icon))
                                     .accessibilityAddTraits(t.icon == icon ? .isSelected : [])
                             }
                         }
