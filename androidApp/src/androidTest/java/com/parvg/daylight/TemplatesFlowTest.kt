@@ -54,8 +54,7 @@ class TemplatesFlowTest {
         assertEquals(200, Tree(model.state.tasks.associateBy { it.id }).branch(task).size)
         ui.onNodeWithText("Undo").performClick()
         ui.waitUntil(15000) { model.state.tasks.none { it.title == name } }
-        // Back leads to the preview, which can add again.
-        ui.runOnIdle { model.back() }
+        // Undo leaves the page of the task for the preview, which can add again.
         wait(fewer)
         ui.runOnIdle { model.back() }
         wait(row)
