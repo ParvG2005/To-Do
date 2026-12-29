@@ -217,7 +217,8 @@ final class ArrangementUITests: XCTestCase {
         let archived = button("Archived ·", in: app)
         tap(app.buttons["Lists"])
         XCTAssertTrue(archived.waitForExistence(timeout: 8))
-        XCTAssertGreaterThan(archived.frame.maxY, bar(app), "The page is longer than the screen")
+        // On iPad the whole page fits.
+        if UIDevice.current.userInterfaceIdiom == .phone { XCTAssertGreaterThan(archived.frame.maxY, bar(app), "The page is longer than the screen") }
         endsAboveTheBar(archived, in: app)
         tap(app.buttons["Track"])
         endsAboveTheBar(app.buttons["New tracker"].firstMatch, in: app)

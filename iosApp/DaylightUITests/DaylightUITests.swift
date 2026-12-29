@@ -449,6 +449,8 @@ final class DaylightUITests: XCTestCase {
         let period = app.segmentedControls.firstMatch
         XCTAssertTrue(period.waitForExistence(timeout: 6))
         let top = period.frame.minY
+        // While a message makes the bar taller, a page can scroll a little further than afterwards.
+        XCTAssertTrue(app.buttons["Undo"].firstMatch.waitForNonExistence(timeout: 20))
         app.swipeUp(velocity: .slow)
         RunLoop.current.run(until: Date().addingTimeInterval(1.5))
         let scrolled = period.frame.minY
@@ -460,6 +462,34 @@ final class DaylightUITests: XCTestCase {
         XCTAssertTrue(period.waitForExistence(timeout: 6))
         XCTAssertEqual(period.frame.minY, scrolled, accuracy: 2)
         tap(app.buttons["Plan"])
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        XCTAssertEqual(period.frame.minY, top, accuracy: 2)
+    }
+
+    /// The end reached while a message made the bar taller is gone afterwards. Going to the top must still count.
+    @MainActor
+    func testATabSentToItsTopIsStillThereLater() {
+        let app = start()
+        capture(app, "Lock the lab today 11pm")
+        tap(app.buttons["Plan"])
+        let period = app.segmentedControls.firstMatch
+        XCTAssertTrue(period.waitForExistence(timeout: 6))
+        let top = period.frame.minY
+        for _ in 0..<3 { app.swipeUp(velocity: .fast) }
+        XCTAssertTrue(app.buttons["Undo"].firstMatch.exists, "The message is still up at the end of the page")
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        tap(app.buttons["Inbox"])
+        XCTAssertTrue(app.buttons["Undo"].firstMatch.waitForNonExistence(timeout: 20))
+        tap(app.buttons["Plan"])
+        XCTAssertTrue(period.waitForExistence(timeout: 6))
+        XCTAssertLessThan(period.frame.minY, top - 40)
+        tap(app.buttons["Plan"])
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        XCTAssertEqual(period.frame.minY, top, accuracy: 2)
+        tap(app.buttons["Inbox"])
+        XCTAssertTrue(app.buttons["Complete Lock the lab"].waitForExistence(timeout: 6))
+        tap(app.buttons["Plan"])
+        XCTAssertTrue(period.waitForExistence(timeout: 6))
         RunLoop.current.run(until: Date().addingTimeInterval(1))
         XCTAssertEqual(period.frame.minY, top, accuracy: 2)
     }

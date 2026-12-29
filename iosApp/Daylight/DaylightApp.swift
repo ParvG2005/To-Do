@@ -259,6 +259,7 @@ private struct KeepsPlace: UIViewRepresentable {
         }
         func goToTop() {
             guard let scroll else { return }
+            returned = true // The top is asked for, so an old place that could not be reached no longer counts.
             scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: -scroll.adjustedContentInset.top), animated: true)
         }
         private func attach() {
