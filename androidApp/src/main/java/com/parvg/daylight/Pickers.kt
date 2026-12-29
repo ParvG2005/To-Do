@@ -55,6 +55,24 @@ private fun Locale.startingOn(day:DayOfWeek)=Locale.Builder().setLocale(this).se
     }
 }
 
+/** Two dates, on a calendar whose weeks start on [first]. The dates picked so far survive rotation. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable internal fun rangeState(start:LocalDate?,end:LocalDate?,month:LocalDate,first:DayOfWeek):DateRangePickerState {
+    val system=LocalConfiguration.current.locales[0]
+    val locale=remember(system,first) { system.startingOn(first) }
+    var from by rememberSaveable { mutableStateOf(start?.let {it.toEpochDay()*DAY_MILLIS}) }
+    var to by rememberSaveable { mutableStateOf(end?.let {it.toEpochDay()*DAY_MILLIS}) }
+    var typing by rememberSaveable { mutableStateOf(false) }
+    val state=remember(locale) { DateRangePickerState(locale,from,to,from ?: (month.withDayOfMonth(1).toEpochDay()*DAY_MILLIS),
+        initialDisplayMode=if(typing)DisplayMode.Input else DisplayMode.Picker) }
+    LaunchedEffect(state) {
+        snapshotFlow { Triple(state.selectedStartDateMillis,state.selectedEndDateMillis,state.displayMode) }.collect {(a,b,mode)->
+            from=a;to=b;typing=mode==DisplayMode.Input
+        }
+    }
+    return state
+}
+
 /** [off] adds a button that clears the time. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun TimeDialog(time:LocalTime,use24:Boolean,close:()->Unit,title:String="Choose a time",confirm:String="OK",

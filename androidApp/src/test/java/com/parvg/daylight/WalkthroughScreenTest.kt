@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.test.*
 import com.parvg.daylight.alerts.*
+import com.parvg.daylight.track.summary
 import daylight.core.*
 import daylight.store.*
 import kotlinx.serialization.json.*
@@ -417,6 +418,18 @@ class WalkthroughScreenTest : ScreenTest("2026-12-15T10:29:00Z") {
         tap("Continue")
         reach(hasContentDescription("Exercise"))
         assertEquals(0, ui.onAllNodesWithContentDescription("figure.run", useUnmergedTree = true).fetchSemanticsNodes().size)
+    }
+
+    private fun weeksStartOnMonday() {
+        fun left(n: Int) = find(hasText("December $n, 2026", substring = true) and hasClickAction()).fetchSemanticsNode().boundsInRoot.left
+        assertTrue("Sunday 13 is in the last column", left(7) < left(13) && left(7) == left(14))
+    }
+    @Test fun aRangeInPlanStartsItsWeeksOnTheChosenDay() { show("plan"); tap("Custom"); tap("15 – 28 Dec"); weeksStartOnMonday() }
+    @Test fun theDatesOfASearchStartTheirWeeksOnTheChosenDay() { show("search"); tap("Date ▾"); tap("Choose dates…"); weeksStartOnMonday() }
+
+    @Test fun aCountWithoutAUnitNamesItselfFirst() {
+        val tracker = Tracker(name = "Practice", fields = listOf(TrackField("n", "Problems", "count"), TrackField("m", "Pages", "count", unit = "pages")))
+        assertEquals("Problems 1 · 2 pages", tracker.summary(planner, listOf(TrackValue("n", "1"), TrackValue("m", "2"))))
     }
 
     @Test fun theTaskPageSaysWaitsOnAndHowLongIsPlanned() {

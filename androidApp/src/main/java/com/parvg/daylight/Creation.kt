@@ -48,7 +48,7 @@ import java.time.temporal.ChronoUnit
     fun withWork(value:WorkBlock?)=if(value==null)copy(work=null,dropWork=true,dropDay=true) else copy(work=value)
 
     /** The dates, repeat and reminders that a save would use, with [p] read from the title. */
-    fun read(p:ParsedCapture,today:String):Reading {
+    fun read(p:ParsedCapture):Reading {
         // Text with only a time is read as today, or tomorrow once that time has passed. On a chosen day it means that day.
         val named=p.phrase?.contains(namesDay)==true
         fun there(date:String)=if(named)date else day?:date
@@ -146,7 +146,7 @@ internal class Creation(private val model:Planner,val route:String,val parent:Ta
     var parsed by mutableStateOf(ParsedCapture(""))
     /** Whether every field shows, or only the few most used. */
     var allFields by mutableStateOf(model.showsAllFields)
-    val reading get()=task.read(parsed,model.today.toString())
+    val reading get()=task.read(parsed)
     private var kept=start
     val started get()=task.started
     private var added=false
@@ -167,7 +167,7 @@ internal class Creation(private val model:Planner,val route:String,val parent:Ta
     fun save(another:Boolean=false):Boolean {
         // Enter can report twice, and Add can be tapped twice, before the sheet is gone.
         if(added || task.input.isBlank())return false
-        val read=task.read(codec.decodeFromString<ParsedCapture>(model.store.parseInList(task.input,task.listId)),model.today.toString())
+        val read=task.read(codec.decodeFromString<ParsedCapture>(model.store.parseInList(task.input,task.listId)))
         val alerts=read.alerts?.map{read.fit(it)?:run{model.error="Choose a date or repeat schedule for this alert.";return false}}
         val preset=task.preset
         val made=DetailedTask(title=read.title,listId=task.listId,parentId=parent?.id,notes=task.notes.trim(),links=task.allLinks,tags=task.allTags,

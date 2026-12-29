@@ -23,6 +23,7 @@ import daylight.store.*
 import kotlinx.coroutines.*
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.*
+import com.parvg.daylight.track.weekStart
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -133,11 +134,11 @@ internal fun marks(text: String, words: List<String>): List<IntRange> = folded(t
             listOf("Other time…" to { other = true }, "Length is set" to { length(estimated = true) }, "No length yet" to { length(estimated = false) })) { length() }
     }
     if (other) MinutesDialog("How much time do you have?", "Show", { other = false }) { change(filter.copy(minutes = it, estimated = null)) }
-    if (dates) DatesDialog({ dates = false }) { first, last -> change(filter.copy(start = first, end = last, days = null)) }
+    if (dates) DatesDialog(model, { dates = false }) { first, last -> change(filter.copy(start = first, end = last, days = null)) }
 }
 
-@Composable private fun DatesDialog(close: () -> Unit, pick: (String, String) -> Unit) {
-    val picker = rememberDateRangePickerState()
+@Composable private fun DatesDialog(model: Planner, close: () -> Unit, pick: (String, String) -> Unit) {
+    val picker = rangeState(null, null, model.today, model.weekStart())
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize(), color = colors.background) {
             Column(Modifier.safeDrawingPadding()) {

@@ -35,7 +35,7 @@ class OldNumbersTest : ScreenTest("2026-12-07T08:00:00Z") {
         seen("December")
         ui.waitUntil(8000) { count("Commitments") > 0 }
         assertEquals("1 Done", total("Done"))
-        find(day("Monday 7 December, 1 commitments, 0 deadlines, 1 done"))
+        find(day("Monday 7 December, 1 commitment, 0 deadlines, 1 done"))
         tap("Done")
         assertEquals(1, ui.onAllNodes(hasText("Essay"), true).fetchSemanticsNodes().size)
         assertEquals(0, count("Step 1"))

@@ -119,7 +119,7 @@ internal fun Tracker.summary(model:Planner,values:List<TrackValue>):String = fie
         "multi","single" -> v.choices.mapNotNull { id -> field.options.find { it.id == id }?.name }.joinToString()
         "scale" -> "${field.name} ${v.value}/5"
         "text" -> v.value
-        else -> v.value.toDoubleOrNull()?.let { field.pretty(it) + if (field.unit.isEmpty()) " ${field.name}" else "" }
+        else -> v.value.toDoubleOrNull()?.let { (if (field.unit.isEmpty()) "${field.name} " else "") + field.pretty(it) }
     }
 }.joinToString(" · ")
 

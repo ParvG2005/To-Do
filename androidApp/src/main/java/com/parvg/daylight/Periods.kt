@@ -31,6 +31,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.parvg.daylight.track.weekStart
+import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.Instant
 import java.time.format.DateTimeFormatter
@@ -274,7 +275,7 @@ fun PlanScreen(model: Planner, initialMode: Int = 1, provided: Plan? = null) {
     val close = { dialog = null }
     when (dialog) {
         "jump" -> DateDialog(selected, model.weekStart(), close, "Go") { model.selectedDate = it }
-        "range" -> RangePicker(start, end, close) { a, b -> range(a, b) }
+        "range" -> RangePicker(start, end, model.weekStart(), close) { a, b -> range(a, b) }
         "name" -> Prompt("Range name", active?.name.orEmpty(), close = close) { text ->
             if (model.send(SaveRange(text, active?.id, start.toString().takeIf { rolling == 0 },
                     end.toString().takeIf { rolling == 0 }, rolling.takeIf { it > 0 }, list, tag),
@@ -377,10 +378,9 @@ private fun DeadlineDialog(model: Planner, close: () -> Unit, choose: (LocalDate
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun RangePicker(start: LocalDate, end: LocalDate, close: () -> Unit, select: (LocalDate, LocalDate) -> Unit) {
-    fun millis(date: LocalDate) = date.toEpochDay() * 86400000L
+private fun RangePicker(start: LocalDate, end: LocalDate, first: DayOfWeek, close: () -> Unit, select: (LocalDate, LocalDate) -> Unit) {
     fun parse(value: Long) = LocalDate.ofEpochDay(value / 86400000L)
-    val state = rememberDateRangePickerState(millis(start), millis(end))
+    val state = rangeState(start, end, start, first)
     val a = state.selectedStartDateMillis?.let(::parse)
     val b = state.selectedEndDateMillis?.let(::parse)
     val valid = a != null && b != null && b.toEpochDay() - a.toEpochDay() in 1L..91L
@@ -481,7 +481,7 @@ private fun MonthCell(model: Planner, day: DayPlan, selected: LocalDate, filter:
     val dots = monthDots(day, filter)
     val modifier = if (selected == date) Modifier.background(colors.primaryContainer).border(1.dp, colors.primary) else Modifier
     Column(modifier.fillMaxWidth().heightIn(min = 66.dp).clickable { open(date) }.semantics(mergeDescendants = true) {
-        contentDescription = "${date.print("EEEE d MMMM")}, ${day.commitments} commitments, ${day.deadlines} deadlines, ${day.completed} done"
+        contentDescription = "${date.print("EEEE d MMMM")}, ${counted(day.commitments, "commitment")}, ${counted(day.deadlines, "deadline")}, ${day.completed} done"
     }.padding(vertical = 5.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.sizeIn(minWidth = 26.dp, minHeight = 26.dp)
             .then(if (date == model.today) Modifier.border(2.dp, colors.primary, CircleShape) else Modifier),
@@ -731,7 +731,7 @@ private fun CapacityDays(model: Planner, plan: Plan, custom: Boolean, open: (Loc
                 Column {
                     Spacer(Modifier.height(14.dp))
                     PlanTotals(plan, month = false)
-                    val summary = "${plan.taskCount} tasks · ${plan.commitments} commitments · " +
+                    val summary = "${counted(plan.taskCount, "task")} · ${counted(plan.commitments, "commitment")} · " +
                         if (plan.days.any { it.capacitySet }) "${duration(plan.capacity)} capacity" else "Capacity not set"
                     Text(summary, Modifier.spoken(summary).padding(vertical = 12.dp), style = type.bodySmall, color = colors.secondary)
                 }
