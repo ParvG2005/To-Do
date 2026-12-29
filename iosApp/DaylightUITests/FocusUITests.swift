@@ -161,7 +161,7 @@ final class FocusUITests: XCTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 6))
         for n in 2...11 {
             box.typeText("Step \(n)\n")
-            seen("0 of \(n) complete", in: app)
+            XCTAssertTrue(app.buttons["Complete Step \(n)"].waitForExistence(timeout: 8))
         }
         tap(app.buttons["Stop adding steps"])
         app.buttons["Back"].tap()

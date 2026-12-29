@@ -210,8 +210,13 @@ final class ProjectsUITests: XCTestCase {
             row(parent, in: app).press(forDuration: 1.1)
             pick("Add step", app)
             step(title, in: parent, app)
+            settle(app.buttons["Stop adding steps"], in: app)
             app.buttons["Stop adding steps"].tap()
             parent = title
+            // All of it fits without the keyboard, so nothing stays pushed up.
+            XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 6))
+            RunLoop.current.run(until: Date().addingTimeInterval(1))
+            XCTAssertTrue(app.staticTexts["Placement"].firstMatch.isHittable, "The page stays pushed up after \(title)")
         }
         let deepest = row("Ten questions", in: app)
         XCTAssertEqual(deepest.value as? String, "Level 5, 0 of 1 complete")
@@ -271,7 +276,8 @@ final class ProjectsUITests: XCTestCase {
         // Beside or inside any other step, chosen from a list.
         row("Buy snacks", in: app).press(forDuration: 1.1)
         tap(app.buttons["Move to…"])
-        tap(app.buttons["Book train"].firstMatch)
+        // The list in the sheet: on iPad the project's own row still shows behind it, and a tap there closes the sheet.
+        tap(app.collectionViews.buttons["Book train"])
         tap(app.buttons["Inside “Book train”"])
         XCTAssertTrue(app.buttons["Steps of Book train"].waitForExistence(timeout: 8))
     }
