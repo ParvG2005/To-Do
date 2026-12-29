@@ -366,4 +366,69 @@ class WalkthroughScreenTest : ScreenTest("2026-12-15T10:29:00Z") {
         sheet("DBMS lecture every fri 9am for 1h", day, "Fri 18 Dec 9 AM · 1h", "2026-12-18", "2026-12-25")
         sheet("Gym every fri", "2026-12-17", "Fri 18 Dec", "2026-12-18", "2026-12-25")
     }
+
+    // ---- Smaller things
+
+    @Test fun unsavedCapacityIsAskedAboutBeforeItIsLost() {
+        shell()
+        ui.runOnIdle { planner.open("capacity") }; ui.waitForIdle()
+        val boxes = hasSetTextAction() and hasText("360")
+        reach(boxes)
+        ui.onAllNodes(boxes).onFirst().performTextReplacement("90"); ui.waitForIdle()
+        ui.runOnUiThread { ui.activity.onBackPressedDispatcher.onBackPressed() }; ui.waitForIdle()
+        seen("Discard changes?"); tap("Cancel")
+        assertEquals("capacity", planner.route)
+        press("Back"); seen("Discard changes?"); tap("Discard")
+        assertEquals("today", planner.route)
+        // Nothing was changed, so nothing is asked.
+        ui.runOnIdle { planner.open("capacity") }; ui.waitForIdle()
+        press("Back"); gone("Discard changes?")
+        assertEquals("today", planner.route)
+    }
+
+    @Test fun nameDialogsAreReadyToTypeIn() {
+        val hostel = save(CreateList("Hostel")); val task = save(CreateTask("Pack", listId = hostel))
+        val name = save(CreateTask("Rent"))
+        show("inbox")
+        ui.runOnIdle { planner.selection = setOf(name); planner.sheet("move") }
+        reach(hasText("New list")).performClick()
+        ui.waitForIdle()
+        find(hasSetTextAction() and hasText("Name")).assertIsFocused()
+        tap("Cancel")
+        ui.runOnIdle { planner.dismiss(); planner.selection = emptySet(); planner.sheet("newList") }
+        find(hasSetTextAction() and hasContentDescription("List name")).assertIsFocused()
+        seen("Colour")
+        assertTrue(task.isNotEmpty())
+    }
+
+    @Test fun aRenameStartsAfterTheOldName() {
+        ui.setContent { DaylightTheme("light") { Prompt("Range name", "Exam", close = {}) {} } }
+        ui.waitForIdle()
+        val field = find(hasSetTextAction())
+        field.assertIsFocused()
+        assertEquals(androidx.compose.ui.text.TextRange(4), field.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
+    }
+
+    @Test fun everyTrackerIconHasAName() {
+        assertEquals(com.parvg.daylight.track.glyphs.keys, com.parvg.daylight.track.glyphNames.keys)
+        ui.runOnUiThread { planner.sheet("trackNew") }
+        show("track")
+        reach(hasText("Water")).performClick()
+        tap("Continue")
+        reach(hasContentDescription("Exercise"))
+        assertEquals(0, ui.onAllNodesWithContentDescription("figure.run", useUnmergedTree = true).fetchSemanticsNodes().size)
+    }
+
+    @Test fun theTaskPageSaysWaitsOnAndHowLongIsPlanned() {
+        val id = save(CreateTask("Essay", block = block("17:00", 90)))
+        val first = save(CreateTask("Outline")); save(AddDependency(first, id))
+        show("task/$id")
+        reach(hasText("Waits on 1")); reach(hasText("Waits on"))
+        assertEquals(0, count("Blocked by"))
+        reach(hasText("+ Add a task to wait on")); reach(hasText("+ Add a task this blocks"))
+        reach(hasText("1h 30m planned"))
+        store.setEstimate(id, 60).reply(); planner.refresh(); ui.waitForIdle()
+        reach(hasText("1h"))
+        gone("1h 30m planned")
+    }
 }

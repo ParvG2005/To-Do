@@ -135,7 +135,7 @@ fun DetailScreen(model: Planner, id: String) {
                 if (!readOnly) Chip(folder?.name ?: "Inbox", onClick = ::move)
                 task.tags.forEach { tag -> Text("#$tag", style = type.bodyMedium, color = colors.secondary) }
                 if (rule != null) Text("↻ Repeats", style = type.labelLarge, color = plum)
-                if (task.blockedBy.isNotEmpty()) Text("Blocked by ${task.blockedBy.size}", style = type.labelLarge)
+                if (task.blockedBy.isNotEmpty()) Text("Waits on ${task.blockedBy.size}", style = type.labelLarge)
             }
             if (readOnly) {
                 Panel {
@@ -191,7 +191,8 @@ fun DetailScreen(model: Planner, id: String) {
                             style = type.bodySmall, color = colors.secondary)
                         TextButton(::addWork) { Text("+ Add more work time") }
                     }
-                    Line("Length", task.estimateMin?.let(::duration) ?: "Not set", Icons.Rounded.HourglassEmpty) { if (save()) dialog = "length" }
+                    val planned = blocks.filter { it.time != null }.sumOf { it.durationMin }
+                    Line("Length", task.estimateMin?.let(::duration) ?: if (planned > 0) "${duration(planned)} planned" else "Not set", Icons.Rounded.HourglassEmpty) { if (save()) dialog = "length" }
                 }
             }
             DetailAlerts(model, task, occurrence?.start?.date?.takeIf { rule != null }) { sheet("alerts/$id") }
@@ -368,13 +369,16 @@ private fun DetailAlerts(model: Planner, task: Task, day: String?, edit: () -> U
     }
 }
 
+/** Said as in the new task sheet. */
+private fun linkTitle(incoming: Boolean) = if (incoming) "Add a task to wait on" else "Add a task this blocks"
+
 @Composable
 private fun Dependencies(model: Planner, task: Task, onAdd: (String) -> Unit) {
     val before = model.state.dependencies.filter { it.to == task.id }
     val after = model.state.dependencies.filter { it.from == task.id }
     for ((key, links) in listOf("from" to before, "to" to after)) {
         val incoming = key == "from"
-        Section(if (incoming) "Blocked by" else "Blocks", links.size.toString())
+        Section(if (incoming) "Waits on" else "Blocks", links.size.toString())
         Panel {
             links.forEach { edge ->
                 val other = if (incoming) edge.from else edge.to
@@ -391,7 +395,7 @@ private fun Dependencies(model: Planner, task: Task, onAdd: (String) -> Unit) {
                     }
                 }
             }
-            TextButton({ onAdd(key) }) { Text(if (incoming) "+ Add prerequisite" else "+ Add dependent") }
+            TextButton({ onAdd(key) }) { Text("+ " + linkTitle(incoming)) }
             if (incoming && (before.isNotEmpty() || task.readyToStart)) {
                 HorizontalDivider(color = colors.outlineVariant)
                 Row(Modifier.fillMaxWidth().clickable { model.send(SetReady(task.id, !task.readyToStart), "Alert updated") }
@@ -415,7 +419,7 @@ private fun DependencyPicker(model: Planner, task: Task, incoming: Boolean, clos
                 edges.none { (it.from == item.id && it.to == task.id) || (it.to == item.id && it.from == task.id) }
         }.mapTo(hashSetOf()) { it.id }
     }
-    TaskPicker(model, if (incoming) "Add prerequisite" else "Add dependent", { it.id in open }, close) { other ->
+    TaskPicker(model, linkTitle(incoming), { it.id in open }, close) { other ->
         if (model.send(if (incoming) AddDependency(other, task.id) else AddDependency(task.id, other), "Dependency added")) close()
     }
 }

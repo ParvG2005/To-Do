@@ -74,7 +74,7 @@ internal fun templateOptions(model: Planner, entry: TemplateEntry, rename: () ->
     if (!entry.builtIn) add("Delete" to { if (model.save("Template deleted") { it.deleteTemplate(entry.id) }) gone() })
 }
 @Composable internal fun TemplateNamePrompt(model: Planner, entry: TemplateEntry, close: () -> Unit) =
-    Prompt("Rename template", entry.name, "Rename", close) { name -> model.save("Template renamed") { it.renameTemplate(entry.id, name) } }
+    Prompt("Rename template", entry.name, "Rename", close = close) { name -> model.save("Template renamed") { it.renameTemplate(entry.id, name) } }
 
 @Composable internal fun ChangedMark() = Fact(Icons.Rounded.Edit, "Changed by you", colors.primary)
 

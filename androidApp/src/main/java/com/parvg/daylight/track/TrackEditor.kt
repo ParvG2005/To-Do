@@ -254,8 +254,8 @@ private fun starterCopy(model:Planner,original:Tracker):Tracker {
         }
         Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(4.dp)) {
             glyphs.filterKeys { it!="lock" }.forEach { (icon,vector) ->
-                IconButton({ t=t.copy(icon=icon) },modifier=Modifier.background(if(t.icon==icon) palette.primaryContainer else palette.surfaceVariant,panelShape)) {
-                    Icon(vector,icon,tint=if(t.icon==icon) palette.primary else palette.secondary)
+                IconButton({ t=t.copy(icon=icon) },modifier=Modifier.semantics { selected=t.icon==icon }.background(if(t.icon==icon) palette.primaryContainer else palette.surfaceVariant,panelShape)) {
+                    Icon(vector,glyphNames[icon],tint=if(t.icon==icon) palette.primary else palette.secondary)
                 }
             }
         }

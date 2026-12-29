@@ -139,6 +139,14 @@ internal val glyphs: Map<String,ImageVector> = with(Icons.Rounded) { linkedMapOf
     "creditcard" to Payments, "square.grid.2x2" to GridView, "lock" to Lock, "music.note" to MusicNote,
     "sun.max" to WbSunny, "clock" to Schedule, "heart" to FavoriteBorder, "leaf" to Eco
 ) }
+/** What a screen reader calls each glyph. */
+internal val glyphNames: Map<String,String> = mapOf(
+    "paintpalette" to "Palette", "figure.run" to "Exercise", "drop" to "Water drop", "fork.knife" to "Food",
+    "waterbottle" to "Drink", "bed.double" to "Sleep", "face.smiling" to "Mood", "pills" to "Medicine",
+    "scalemass" to "Weight", "book" to "Book", "brain.head.profile" to "Mind",
+    "creditcard" to "Money", "square.grid.2x2" to "Grid", "lock" to "Lock", "music.note" to "Music",
+    "sun.max" to "Sun", "clock" to "Clock", "heart" to "Heart", "leaf" to "Leaf"
+)
 internal val Tracker.glyph get() = glyphs[icon] ?: Icons.Rounded.GridView
 
 @Composable internal inline fun <reified T:Any> draft(key:String, crossinline initial:()->T): MutableState<T> =

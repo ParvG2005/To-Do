@@ -20,7 +20,11 @@ import daylight.core.*
 import java.time.*
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.font.*
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.graphics.Brush
@@ -144,10 +148,15 @@ private val fonts = Typography(
         Primary(button,action=action)
     }
 }
-@Composable fun Prompt(title:String,initial:String="",submit:String="Save",close:()->Unit,action:(String)->Unit) {
-    var text by rememberSaveable { mutableStateOf(initial) }
-    AlertDialog(onDismissRequest=close,title={Text(title)},text={OutlinedTextField(text,{text=it},singleLine=true)},
-        confirmButton={TextButton({action(text.trim());close()},enabled=text.isNotBlank()){Text(submit)}},
+/** Asks for one name. The field is ready to type in, after the name there is. */
+@Composable fun Prompt(title:String,initial:String="",submit:String="Save",label:String="Name",close:()->Unit,action:(String)->Unit) {
+    var text by rememberSaveable(stateSaver=TextFieldValue.Saver) { mutableStateOf(TextFieldValue(initial,TextRange(initial.length))) }
+    val focus=remember { FocusRequester() }
+    AlertDialog(onDismissRequest=close,title={Text(title)},text={
+        LaunchedEffect(Unit) { focus.requestFocus() }
+        OutlinedTextField(text,{text=it},Modifier.focusRequester(focus),label={Text(label)},singleLine=true)
+    },
+        confirmButton={TextButton({action(text.text.trim());close()},enabled=text.text.isNotBlank()){Text(submit)}},
         dismissButton={TextButton(close){Text("Cancel")}})
 }
 /** How far a dragged row goes sideways to change its level. Its grip is about 44 dp from the edge of the screen, and

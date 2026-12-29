@@ -19,6 +19,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -281,7 +283,7 @@ internal fun TaskLine(
                 }
         }
     }
-    if (newStep) Prompt("Add step", submit = "Add", close = { newStep = false }) {
+    if (newStep) Prompt("Add step", submit = "Add", label = "Step", close = { newStep = false }) {
         model.send(CreateTask(it, parentId = task.id, listId = task.listId), "Step added")
     }
 }
@@ -693,9 +695,12 @@ fun LibrarySheet(model: Planner, route: String) {
             else -> {
                 HoldDraft(model) { isPrivate || edit?.isPrivate == true }
                 Section("Name")
-                OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth(), singleLine = true,
+                val focus = remember { FocusRequester() }
+                // A new list starts with its name.
+                LaunchedEffect(Unit) { if (edit == null) focus.requestFocus() }
+                OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = "List name" }, singleLine = true,
                     placeholder = { Text("List name") }, shape = shape)
-                Section("Color")
+                Section("Colour")
                 Strip {
                     listOf("blue" to colors.primary, "moss" to colors.tertiary, "purple" to plum, "slate" to colors.secondary)
                         .forEach { (name, tint) ->

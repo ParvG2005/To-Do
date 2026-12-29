@@ -52,9 +52,14 @@ private val sections=mapOf("settings" to "Settings","memory" to "Memory","capaci
 @Composable fun SettingsScreen(model:Planner,route:String) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=20.dp).imePadding(),
         verticalArrangement=Arrangement.spacedBy(10.dp)) {
-        Header(sections[route] ?: "Settings",model::back)
+        var changed by remember(route) {mutableStateOf(false)}
+        fun leave() {
+            if(changed) model.ask("Discard changes?","The new capacity hasn’t been saved.","Discard",action=model::back) else model.back()
+        }
+        androidx.activity.compose.BackHandler(changed && model.modal==null,::leave)
+        Header(sections[route] ?: "Settings",::leave)
         when(route) {
-            "capacity" -> CapacityEditor(model)
+            "capacity" -> CapacityEditor(model) {changed=it}
             "archive" -> Archive(model)
             "backup" -> BackupSettings(model)
             "trash" -> TrashSettings(model)
@@ -184,7 +189,7 @@ private fun Planner.saveHours(on:Boolean)=saveHours(if(on)"09:00" else null,if(o
     WorkTimes(model)
 }
 
-@Composable private fun CapacityEditor(model:Planner) {
+@Composable private fun CapacityEditor(model:Planner,changed:(Boolean)->Unit) {
     val prefs=model.state.settings
     TrackSection("Working hours")
     TrackBox {
@@ -196,6 +201,8 @@ private fun Planner.saveHours(on:Boolean)=saveHours(if(on)"09:00" else null,if(o
     TrackSection("Time for planned work")
     val first=model.weekStart().value%7
     var minutes by rememberSaveable {mutableStateOf(ArrayList(prefs.capacities.map {it?.toString().orEmpty()}))}
+    val edited=minutes.map {it.toIntOrNull()}!=prefs.capacities
+    LaunchedEffect(edited) {changed(edited)}
     Hint("Enter minutes for each day. Use 0 for a day off, or leave it empty for no limit.")
     TrackBox {
         repeat(7) { offset ->
