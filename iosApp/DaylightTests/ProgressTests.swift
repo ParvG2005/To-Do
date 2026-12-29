@@ -101,6 +101,18 @@ import Testing
         #expect(library.app.wentRows(r).first { $0.what == "added" }?.note == "Not in the percentage")
     }
 
+    /// "No deadlines this week" stood beside the ones that were coming.
+    @Test func comingDeadlinesAreNotNoDeadlines() async throws {
+        let library = try TestLibrary()
+        try library.task("Essay", ["deadline": ["date": library.day(1)]])
+        try library.done(try library.task("Shopping"))
+        func onTime(_ ask: ProgressRequest) async throws -> String? {
+            let r = try await report(library.app, ask)
+            return library.app.wentRows(r).first { $0.what == "onTime" }?.note
+        }
+        #expect(try await onTime(ProgressRequest(period: "week")) == "No deadlines have passed yet")
+    }
+
     @Test func eachChartIsOneSentenceWithItsNumbers() async throws {
         let app = try sample()
         let week = try await report(app, ProgressRequest(period: "week")).current

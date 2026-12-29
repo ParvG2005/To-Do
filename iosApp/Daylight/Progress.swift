@@ -177,7 +177,7 @@ extension Planner {
         let rows = [
             ProgressRow(what: "finished", label: "Finished", count: p.finished.count, note: note("finished", unplanned > 0 ? "\(unplanned) not planned" : nil)),
             ProgressRow(what: "onTime", label: "On time", count: p.onTime.count,
-                        note: settled == 0 ? "No deadlines \(called(r.period, p.start, p.end))" : note("onTime", "\(p.onTimePercent ?? 0)% of \(counted(settled, "deadline"))")),
+                        note: settled == 0 ? today <= p.end ? "No deadlines have passed yet" : "No deadlines \(called(r.period, p.start, p.end))" : note("onTime", "\(p.onTimePercent ?? 0)% of \(counted(settled, "deadline"))")),
             ProgressRow(what: "late", label: "Late", count: p.late.count, alert: true),
             ProgressRow(what: "postponed", label: "Postponed", count: p.postponed.count, note: note("postponed", p.postponedOften.isEmpty ? nil : "\(p.postponedOften.count) moved twice or more")),
             ProgressRow(what: "carriedOver", label: "Carried over", count: p.carriedOver.count, note: note("carriedOver")),

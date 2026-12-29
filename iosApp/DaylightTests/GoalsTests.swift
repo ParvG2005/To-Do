@@ -97,6 +97,35 @@ import Testing
         #expect(app.standing(all[2]) == nil)
     }
 
+    /// A deadline that is still to come is no reason to say that there are none.
+    @Test func aComingDeadlineIsNotNoDeadline() async throws {
+        let library = try TestLibrary(), app = library.app
+        try library.task("Essay", ["deadline": ["date": library.day(1)]])
+        try #require(app.saveGoal(GoalDraft(metric: "deadlines", target: 90, period: "week")))
+        let goal = try #require(try await goals(library).first)
+        #expect(app.progressText(goal) == "No deadlines have passed yet this week")
+    }
+
+    /// What the note under a goal says is what the shared core counts.
+    @Test func aGoalSaysWhatItCounts() async throws {
+        let library = try TestLibrary(), app = library.app
+        let essay = try library.task("Essay")
+        try library.task("Open step", ["parentId": essay])
+        try library.done(try library.task("Step", ["parentId": essay]))
+        try library.done(try library.task("Dated step", ["parentId": essay, "deadline": ["date": library.day(0)]]))
+        try library.done(try library.task("Shopping"))
+        try library.task("Clean", ["block": WorkBlock(date: library.day(0)).payload])
+        try #require(app.saveGoal(GoalDraft(metric: "finish", target: 5, period: "week")))
+        try #require(app.saveGoal(GoalDraft(metric: "planned", target: 300, period: "week")))
+        let all = try await goals(library)
+        #expect(all[0].result.value == 2, "The step without a date is left out")
+        #expect(Planner.counts("finish") == "A step counts only when it has a date of its own.")
+        #expect(all[1].result.value == 0)
+        #expect(Planner.counts("planned") == "Counts only work with a time of day.")
+        #expect(Planner.counts("deadlines") == "Counts only tasks with a deadline, once it was met or has passed.")
+        #expect(Planner.counts("tracker") == nil)
+    }
+
     @Test func goalsPinPauseArchiveAndMove() async throws {
         let library = try TestLibrary()
         let app = library.app
