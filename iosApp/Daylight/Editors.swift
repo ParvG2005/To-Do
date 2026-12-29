@@ -169,9 +169,10 @@ struct FolderEditor: View {
     @State private var name = ""
     @State private var isPrivate = false
     @State private var color = "blue"
+    @FocusState private var naming: Bool
     var body: some View {
         EditorForm(title:id == nil ? "New list" : "Edit list",enabled:!name.clean.isEmpty,save:save,changed:changed,isPrivate:isPrivate || model.state.folder(id)?.isPrivate == true) {
-            TextField("List name",text:$name)
+            Section("Name") { TextField("List name",text:$name).focused($naming).onAppear { naming = id == nil } }
             Picker("Colour",selection:$color) {
                 ForEach(["blue","moss","plum","slate"],id:\.self) { Text($0.capitalized).tag($0) }
             }

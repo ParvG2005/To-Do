@@ -179,4 +179,19 @@ final class ArrangementUITests: XCTestCase {
         tap(app.buttons["Undo"])
         wait(for: [expectation(for: NSPredicate(format: "value == '0'"), evaluatedWith: sleep)], timeout: 8)
     }
+
+    /// The name of a new list can be typed at once, and it has a heading once the placeholder is gone.
+    @MainActor
+    func testANewListTakesItsNameWithoutATap() {
+        let app = start()
+        tap(app.buttons["Lists"])
+        tap(app.buttons["New list"].firstMatch)
+        XCTAssertTrue(app.textFields["List name"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 8), "The field has the keyboard")
+        app.typeText("Home")
+        XCTAssertEqual(app.textFields["List name"].value as? String, "Home")
+        XCTAssertTrue(app.staticTexts["Name"].exists, app.debugDescription)
+        tap(app.buttons["Save"])
+        seen("Home", in: app)
+    }
 }
