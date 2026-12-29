@@ -64,6 +64,8 @@ private struct ProjectSteps: View {
     @State private var adding: String?
     @State private var moving: Item?
     @State private var drag = StepHold()
+    /// Scrolled past its last row, with empty space below.
+    @State private var pastEnd = false
     var body: some View {
         let project = model.project(root.id), readOnly = model.state.folder(root.listId)?.archived == true
         let rows = (project?.rows ?? []).filter { model.tasksById[$0.id] != nil }
@@ -85,9 +87,18 @@ private struct ProjectSteps: View {
                         if index + 1 == new, adding != root.id { box(shown.first { $0.id == adding }?.depth ?? 0, scroll) }
                     }
                     if !readOnly { end(rows, done, project != nil, scroll).id("end") }
-                    OrbClearance()
+                    OrbClearance().id("tail")
                 }.scrollTargetLayout().padding(.horizontal, 20)
-            }.scrollPosition(id: $place.row, anchor: .top).scrollDismissesKeyboard(.interactively) }
+                    .onGeometryChange(for: Bool.self) { page in
+                        let own = page.frame(in: .scrollView), seen = page.bounds(of: .scrollView)?.height ?? 0
+                        return own.minY < -1 && own.maxY < seen - 1
+                    } action: { pastEnd = $0 }
+            }.scrollPosition(id: $place.row, anchor: .top).scrollDismissesKeyboard(.interactively)
+                // The box for a new step goes with the keyboard, and the page can stay pushed up over empty space.
+                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in
+                    if pastEnd { withAnimation { scroll.scrollTo("tail", anchor: .bottom) } }
+                }
+            }
         }.background(Color.paper)
             .task(id: Reading(change: model.changes, hide: place.hide)) { await model.readProject(root.id) }
             .sheet(item: $moving) { MoveStepSheet(root: root, step: $0, steps: rows.compactMap { model.tasksById[$0.id] }).font(.bodyText()).tint(.blueInk) }
