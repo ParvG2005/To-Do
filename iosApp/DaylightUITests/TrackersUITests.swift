@@ -43,7 +43,8 @@ final class TrackersUITests: XCTestCase {
     @MainActor
     private func entry(_ words: String, in app: XCUIApplication) -> XCUIElement {
         XCTAssertTrue(app.buttons["Log for this day"].waitForExistence(timeout: 8))
-        let found = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", words)).allElementsBoundByIndex.first { $0.isHittable }
+        // One of the page can go away while they are read.
+        let found = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", words)).allElementsBoundByIndex.first { $0.exists && $0.isHittable }
         XCTAssertNotNil(found, "Couldn't find an entry of \(words)")
         return found ?? app.buttons[words]
     }

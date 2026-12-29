@@ -589,9 +589,8 @@ final class DaylightUITests: XCTestCase {
         XCTAssertNotEqual(title.value as? String, "Wash clothes")
         title.typeText("Buy soap")
         XCTAssertEqual(title.value as? String, "Buy soap", "Typing goes on without another tap")
-        settle(app.buttons["Undo"], in: app)
-        tap(app.buttons["Undo"])
-        XCTAssertTrue(app.staticTexts["Undone"].waitForExistence(timeout: 6))
+        // At once: on a slow computer the message is gone by the time its row stands still.
+        tap(app.buttons["Undo"], until: app.staticTexts["Undone"].exists)
         XCTAssertEqual(title.value as? String, "Buy soap")
         // Return adds the task, also right after the last letter.
         title.typeText(" bars\n")
