@@ -60,7 +60,7 @@ class PlanningEngine(
         val done = if (owner == null) task.done else completed == task.total
         val deadline = if (task == owner && occ != null) occ.deadline else task.deadline
         return task.copy(blockedBy = if (done) emptyList() else blocked, warning = warning,
-            reopenedPrerequisite = done && blocked.isNotEmpty(), nextOccurrenceId = occ?.id,
+            reopenedPrerequisite = done && blocked.isNotEmpty(), nextOccurrenceId = occ?.id, nextStart = occ?.start?.takeIf { owner == task },
             done = done, completed = completed, missed = missed, blocks = blocks,
             deadline = deadline, dueSoon = !done && deadline?.isDueSoon(env.now(), zone) == true,
             endsLate = !done && deadline != null && blocks.any { it.endsAfter(deadline, zone) })

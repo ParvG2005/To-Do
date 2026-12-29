@@ -144,7 +144,7 @@ class FirstSetTest {
         assertEquals(12, model.state.tasks.count { it.deletedAt == null })
         model.selection = setOf(ids[0])
         ui.waitForIdle()
-        ui.onNodeWithText("Delete").performScrollTo().performClick()
+        ui.onNodeWithText("Delete").performClick()
         seen("Delete 1 task?")
         ui.onAllNodesWithText("Delete").onLast().performClick()
         assertEquals("Task deleted", model.notice)

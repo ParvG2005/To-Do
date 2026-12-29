@@ -43,6 +43,15 @@ private fun Planner.file(id: String) {
     sheet("move")
 }
 
+/** When a task is worked on next, or else when it last was to be. A repeat without work time has its next date. */
+internal fun Planner.plannedStart(task: Task): Deadline? {
+    if (task.done) return null
+    val zone = kotlinx.datetime.TimeZone.of(now.zone.id)
+    val blocks = task.blocks.sortedBy { it.ends(zone) }
+    val next = blocks.firstOrNull { it.ends(zone) > now.toInstant().toEpochMilli() } ?: blocks.lastOrNull()
+    return next?.start() ?: task.nextStart.takeIf { task.repeatRule != null && task.deadline == null }
+}
+
 private fun Planner.overdue(task: Task): Boolean {
     if (task.done) return false
     val due = task.deadline ?: return false
@@ -216,6 +225,8 @@ internal fun TaskLine(
                 }
                 val blockedBy = if (blocked) "Blocked by " + (model.item(task.blockedBy.first())?.title ?: "Private task") else null
                 val due = task.deadline?.let { model.dueLabel(it, task.dueSoon) }
+                // The day stands alone at the start of the line, and follows another word after it.
+                val planned = model.plannedStart(task)?.let { model.shortDay(it) }?.let { if (blockedBy == null) it.replaceFirstChar(Char::uppercase) else it }
                 val rest = listOfNotNull(
                     if (row.expandable || task.total > 1) "${task.completed} of ${task.total}" else null,
                     (task.tags.firstOrNull { tag -> words.any { it in folded(tag) } } ?: task.tags.firstOrNull())?.let { "#$it" },
@@ -224,19 +235,22 @@ internal fun TaskLine(
                 )
                 // Only the deadline changes colour, and only a late one is red.
                 val dueColor = if (model.overdue(task)) colors.error else if (task.dueSoon) colors.onSurface else colors.secondary
-                val details = buildAnnotatedString {
-                    listOfNotNull(blockedBy, due).plus(rest).forEachIndexed { i, part ->
-                        if (i > 0) append(" · ")
-                        if (part === due) withStyle(SpanStyle(color = dueColor)) { append(part) } else append(part)
-                    }
-                }
-                if (details.isNotBlank() || blocked || task.repeatRule != null || task.alerts.isNotEmpty()) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                if (blockedBy != null || planned != null || due != null || rest.isNotEmpty() || task.repeatRule != null || task.alerts.isNotEmpty()) {
+                    // The time of the work, then the deadline with its flag.
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), itemVerticalAlignment = Alignment.CenterVertically) {
                         if (blocked) Icon(Icons.Rounded.Link, "Blocked", Modifier.iconSize(16.dp), tint = colors.secondary)
                         if (task.repeatRule != null) Icon(Icons.Rounded.Repeat, "Repeats", Modifier.iconSize(16.dp), tint = plum)
                         if (task.alerts.isNotEmpty()) Icon(Icons.Rounded.Notifications, "Reminder", Modifier.iconSize(16.dp), tint = colors.secondary)
-                        if (due != null) Icon(Icons.Rounded.Flag, null, Modifier.iconSize(16.dp), tint = dueColor)
-                        Text(details, Modifier.spoken(details.text), style = type.bodySmall, color = colors.secondary)
+                        val first = (listOfNotNull(blockedBy, planned) + if (due == null) rest else emptyList()).joinToString(" · ")
+                        if (first.isNotEmpty()) Text(first, Modifier.spoken(first), style = type.bodySmall, color = colors.secondary)
+                        if (due != null) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Icon(Icons.Rounded.Flag, null, Modifier.iconSize(16.dp), tint = dueColor)
+                            val last = buildAnnotatedString {
+                                withStyle(SpanStyle(color = dueColor)) { append(due) }
+                                rest.forEach { append(" · $it") }
+                            }
+                            Text(last, Modifier.spoken(last.text), style = type.bodySmall, color = colors.secondary)
+                        }
                     }
                 }
                 DropdownMenu(menu, { menu = false }, containerColor = colors.surface) {

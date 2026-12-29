@@ -49,6 +49,8 @@ data class Deadline(
     val blocks: List<WorkBlock> = emptyList(), val repeatRule: RepeatRule? = null,
     val versions: List<RuleVersion> = emptyList(), val blockedBy: List<String> = emptyList(),
     val reopenedPrerequisite: Boolean = false, val warning: Boolean = false, val nextOccurrenceId: String? = null,
+    /** When the date [nextOccurrenceId] starts, also after only that date was moved. */
+    @EncodeDefault(NEVER) val nextStart: Deadline? = null,
     val missed: Int = 0, val createdAt: Long = 0,
     val alerts: List<Alert> = emptyList(), val readyToStart: Boolean = false,
     val deadlineMoves: List<DeadlineMove> = emptyList(),

@@ -169,4 +169,33 @@ class WalkthroughScreenTest : ScreenTest("2026-12-15T10:29:00Z") {
             }
         }
     }
+
+    // ---- When the work is planned
+
+    @Test fun rowsSayWhenWorkIsPlannedBeforeTheDeadline() {
+        val sat = "2026-12-19"
+        save(CreateTask("Essay", block = block("17:00", date = sat), deadline = Deadline("2026-12-20")))
+        save(CreateTask("Gym", block = block("07:00"), repeatRule = RepeatRule("daily", day)))
+        save(CreateTask("Call mum", repeatRule = RepeatRule("weekly", sat, weekdays = listOf(7))))
+        save(CreateTask("Read", block = block(null, date = "2026-12-29")))
+        val done = save(CreateTask("Laundry", block = block("09:00"))); done(done)
+        val waits = save(CreateTask("Print", block = block("18:00", date = sat))); save(AddDependency(named("Essay").id, waits))
+        // Moved on this date only, so the row must not show the day of the rule.
+        val plants = save(CreateTask("Plants", repeatRule = RepeatRule("weekly", sat, weekdays = listOf(7))))
+        save(EditOccurrence(plants, "$plants@$sat", "postponed", start = Deadline("2026-12-21")))
+        show("inbox")
+        seen("Sat 5 PM"); seen("Due Sun 20 Dec")
+        val time = find(hasText("Sat 5 PM"), true).fetchSemanticsNode().boundsInRoot
+        val due = find(hasText("Due Sun 20 Dec", substring = true), true).fetchSemanticsNode().boundsInRoot
+        assertTrue("the time comes first, on the same line", time.right <= due.left && kotlin.math.abs(time.top - due.top) < 2)
+        // This morning's gym is still to be done.
+        seen("Today 7 AM")
+        assertEquals(1, ui.onAllNodesWithText("Sat", useUnmergedTree = true).fetchSemanticsNodes().size)
+        find(hasText("Mon"), true); seen("Tue 29 Dec")
+        seen("Blocked by Essay · Sat 6 PM")
+        assertEquals(0, count("9 AM"))
+        ui.runOnIdle { planner.open("search") }; follow()
+        ui.onNode(hasSetTextAction()).performTextInput("essay")
+        reach(hasText("Sat 5 PM"))
+    }
 }
