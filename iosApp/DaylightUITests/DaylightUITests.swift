@@ -466,32 +466,38 @@ final class DaylightUITests: XCTestCase {
         XCTAssertEqual(period.frame.minY, top, accuracy: 2)
     }
 
-    /// The end reached while a message made the bar taller is gone afterwards. Going to the top must still count.
+    /// A place that is gone, because the page became shorter, must not pull the page back from its top.
     @MainActor
     func testATabSentToItsTopIsStillThereLater() {
         let app = start()
-        capture(app, "Lock the lab today 11pm")
+        for title in ["Lock the lab today 11pm", "Buy pens", "Buy glue"] { capture(app, title) }
         tap(app.buttons["Plan"])
         let period = app.segmentedControls.firstMatch
         XCTAssertTrue(period.waitForExistence(timeout: 6))
         let top = period.frame.minY
         for _ in 0..<3 { app.swipeUp(velocity: .fast) }
-        XCTAssertTrue(app.buttons["Undo"].firstMatch.exists, "The message is still up at the end of the page")
-        RunLoop.current.run(until: Date().addingTimeInterval(1))
-        tap(app.buttons["Inbox"])
-        XCTAssertTrue(app.buttons["Undo"].firstMatch.waitForNonExistence(timeout: 20))
-        tap(app.buttons["Plan"])
-        XCTAssertTrue(period.waitForExistence(timeout: 6))
         XCTAssertLessThan(period.frame.minY, top - 40)
-        tap(app.buttons["Plan"])
-        RunLoop.current.run(until: Date().addingTimeInterval(1))
-        XCTAssertEqual(period.frame.minY, top, accuracy: 2)
         tap(app.buttons["Inbox"])
-        XCTAssertTrue(app.buttons["Complete Lock the lab"].waitForExistence(timeout: 6))
+        tap(app.buttons["Select"])
+        tap(app.buttons["Select all"])
+        tap(app.buttons["Delete"])
+        XCTAssertTrue(app.staticTexts["Delete 3 tasks?"].waitForExistence(timeout: 6))
+        tap(app.sheets.buttons["Delete"].exists ? app.sheets.buttons["Delete"] : app.buttons.matching(identifier: "Delete").element(boundBy: app.buttons.matching(identifier: "Delete").count - 1))
+        XCTAssertTrue(app.staticTexts["3 tasks deleted"].waitForExistence(timeout: 6))
         tap(app.buttons["Plan"])
         XCTAssertTrue(period.waitForExistence(timeout: 6))
-        RunLoop.current.run(until: Date().addingTimeInterval(1))
-        XCTAssertEqual(period.frame.minY, top, accuracy: 2)
+        tap(app.buttons["Plan"])
+        atTop()
+        tap(app.buttons["Inbox"])
+        XCTAssertTrue(period.waitForNonExistence(timeout: 6))
+        tap(app.buttons["Plan"])
+        atTop()
+
+        func atTop(line: UInt = #line) {
+            let there = NSPredicate { _, _ in MainActor.assumeIsolated { period.exists && abs(period.frame.minY - top) <= 2 } }
+            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: there, object: nil)], timeout: 6), .completed,
+                           "\(period.frame.minY) is not the top, \(top)", line: line)
+        }
     }
 
     @MainActor
