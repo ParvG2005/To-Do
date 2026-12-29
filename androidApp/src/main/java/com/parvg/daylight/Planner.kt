@@ -59,6 +59,15 @@ class Planner @JvmOverloads constructor(val app:Application, val store:daylight.
     internal val book=ProgressBook()
     /** What is folded away in each project and how far it was scrolled, for when it is opened again. */
     internal val projects=mutableMapOf<String,ProjectPlace>()
+    // Belongs to this phone and has only ids, so neither the library nor a backup has it.
+    internal val leftAt=app.getSharedPreferences("places",0)
+    /** The tasks whose steps are folded away on every other page. */
+    internal var folded by mutableStateOf(leftAt.getStringSet("folded",null).orEmpty().toSet())
+        private set
+    internal fun fold(id:String) {
+        folded=if(id in folded)folded-id else folded+id
+        leftAt.edit().putStringSet("folded",folded).apply()
+    }
     /** Reads what a filter finds. It is called away from the main thread; tests put their own in its place. */
     internal var finder:(SearchFilter)->SearchResults=store::found
     // Tests set a fixed clock.

@@ -253,4 +253,34 @@ class WalkthroughScreenTest : ScreenTest("2026-12-15T10:29:00Z") {
         show("today")
         assertEquals(14.5f, ends("Lecture"), .06f)
     }
+
+    // ---- Folded steps
+
+    @Test fun foldedStepsStayFoldedOnEveryPageAndAfterARestart() {
+        val hostel = save(CreateList("Hostel"))
+        save(CreateTask("Pack", listId = hostel, steps = listOf("Clothes", "Books")))
+        show("list/$hostel")
+        press("Hide steps of Pack"); gone("Clothes")
+        val before = store.exportBackup(false, "test")
+        ui.runOnIdle { planner.open("lists") }; follow()
+        ui.runOnIdle { planner.open("list/$hostel") }; follow()
+        seen("Pack"); gone("Clothes")
+        restart(); pages += "list/$hostel"; ui.waitForIdle()
+        seen("Pack"); gone("Clothes")
+        assertEquals(before, store.exportBackup(false, "test"))
+        press("Show steps of Pack"); seen("Clothes")
+    }
+
+    @Test fun aProjectOpensWhereItWasLeftAlsoAfterARestart() {
+        unlock()
+        val hostel = save(CreateList("Private", isPrivate = true))
+        val task = save(CreateTask("Move out", listId = hostel))
+        val pack = save(CreateTask("Pack", parentId = task, listId = hostel))
+        save(CreateTask("Clothes", parentId = pack, listId = hostel))
+        show("project/$task")
+        reach(hasText("Clothes"))
+        tap("Collapse all"); gone("Clothes")
+        restart(); unlock(); pages += "project/$task"; ui.waitForIdle()
+        reach(hasText("Pack")); gone("Clothes")
+    }
 }

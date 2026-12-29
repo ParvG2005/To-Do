@@ -80,23 +80,20 @@ internal fun libraryRows(tasks: List<Task>, collapsed: Set<String>, root: String
 }
 
 @Composable
-fun TaskRow(model: Planner, task: Task, includeChildren: Boolean = true,
-            folds: MutableState<ArrayList<String>> = rememberSaveable(task.id) { mutableStateOf(arrayListOf()) }) {
+fun TaskRow(model: Planner, task: Task, includeChildren: Boolean = true) {
     if (!includeChildren) {
         TaskLine(model, BranchRow(task, 0, false))
         return
     }
-    var folded by folds
+    val folded = model.folded
     val rows = remember(model.state.tasks, task, folded) {
-        libraryRows(model.visible.map { if (it.id == task.id) task else it }.sortedBy { it.order }, folded.toSet(), task.id)
+        libraryRows(model.visible.map { if (it.id == task.id) task else it }.sortedBy { it.order }, folded, task.id)
             .map { row -> if (task.nextOccurrenceId == null) row else
                 row.copy(task = row.task.copy(nextOccurrenceId = task.nextOccurrenceId)) }
     }
     Column {
         for (row in rows) key(row.task.id) {
-            TaskLine(model, row, folded = row.task.id in folded, toggle = {
-                folded = ArrayList(if (row.task.id in folded) folded - row.task.id else folded + row.task.id)
-            })
+            TaskLine(model, row, folded = row.task.id in folded, toggle = { model.fold(row.task.id) })
         }
     }
 }
@@ -306,9 +303,9 @@ fun LibraryScreen(model: Planner, id: String?) {
     }
     val roots = tasks.filter { it.parentId == null }
     var ready by rememberSaveable(id) { mutableStateOf(false) }
-    var collapsed by rememberSaveable(id) { mutableStateOf(arrayListOf<String>()) }
+    val collapsed = model.folded
     val rows = remember(tasks, collapsed, ready) {
-        if (!ready) libraryRows(tasks, collapsed.toSet()) else
+        if (!ready) libraryRows(tasks, collapsed) else
             tasks.filter { !it.done && it.blockedBy.isEmpty() }.map { BranchRow(it, 0, false) }
     }
     // Siblings as they are shown, for the moves in the menu of each.
@@ -420,7 +417,7 @@ fun LibraryScreen(model: Planner, id: String?) {
                     }
                 if (drop == task.id && nesting) Text("Nest here", color = colors.primary, style = type.labelMedium)
                 TaskLine(model, row, folded = task.id in collapsed, readOnly = archived, toggle = {
-                    collapsed = ArrayList(if (task.id in collapsed) collapsed - task.id else collapsed + task.id)
+                    model.fold(task.id)
                 }, reorder = handle, isTarget = drop == task.id, inbox = id == null,
                     places = if (handle == null) null else ({ model.places(task, beside[task.parentId to task.done].orEmpty()) }),
                     branch = if (id != null && row.expandable && !archived) ({ model.open("project/" + task.id) }) else null)
@@ -502,15 +499,13 @@ fun ListsScreen(model: Planner, smart: List<SmartListView>? = null) {
             else -> filter.removePrefix("#") in it.tags
         }
     }
-    val folds = rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     fun roots(list: String) = matches.filter { it.listId == list && (filter.isNotEmpty() || it.parentId == null) }
         .sortedWith(compareBy({ it.done }, { it.order }))
     // Only the open list shows tasks, less the steps folded away inside it.
     fun shownRows(): List<String> {
         val open = model.lists.find { it.id == expanded }?.takeIf { !it.isPrivate || model.state.unlocked } ?: return emptyList()
-        val folded = folds.value.toSet()
         val ordered = visible.sortedBy { it.order }
-        return roots(open.id).flatMap { task -> if (filter.isNotEmpty()) listOf(task) else libraryRows(ordered, folded, task.id).map { it.task } }
+        return roots(open.id).flatMap { task -> if (filter.isNotEmpty()) listOf(task) else libraryRows(ordered, model.folded, task.id).map { it.task } }
             .map { it.id }
     }
     SideEffect { model.openList = expanded }
@@ -582,7 +577,7 @@ fun ListsScreen(model: Planner, smart: List<SmartListView>? = null) {
                     }
                     if (!locked && expanded == list.id) for (task in roots) key(task.id) {
                         HorizontalDivider(color = colors.outlineVariant)
-                        if (filter.isEmpty()) TaskRow(model, task, folds = folds) else TaskLine(model, BranchRow(task, 0, false))
+                        if (filter.isEmpty()) TaskRow(model, task) else TaskLine(model, BranchRow(task, 0, false))
                     }
                 }
             }

@@ -129,9 +129,9 @@ private class ProjectAnswer(val project: ProjectView?)
         Column { Header("Project", model::back); Text("This task is no longer available.", Modifier.padding(20.dp)) }
         return
     }
-    // The planner keeps it while the app is open, the saved text after Android closed it.
-    var saved by rememberSaveable(id) { mutableStateOf("") }
-    val place = remember(id) { model.projects.getOrPut(id) { ProjectPlace.of(saved) } }
+    // The planner keeps it while the app is open, the phone after that.
+    val place = remember(id) { model.projects.getOrPut(id) { ProjectPlace.of(model.leftAt.getString("project/$id", null).orEmpty()) } }
+    fun keep() = model.leftAt.edit().putString("project/$id", place.text()).apply()
     val readOnly = model.folder(root.listId)?.archived == true
     var adding by rememberSaveable { mutableStateOf<String?>(null) }
     var moving by rememberSaveable { mutableStateOf<String?>(null) }
@@ -157,8 +157,8 @@ private class ProjectAnswer(val project: ProjectView?)
         val beside = remember(rows, model.state) { rows.map { model.item(it.id)!! }.sortedBy { it.order }.groupBy { it.parentId } }
         val done = if (place.hide) project.hidden else rows.count { it.done }
         val scroll = rememberLazyListState(place.row, place.offset)
-        DisposableEffect(place) { onDispose { place.row = scroll.firstVisibleItemIndex; place.offset = scroll.firstVisibleItemScrollOffset } }
-        SideEffect { saved = place.text() }
+        DisposableEffect(place) { onDispose { place.row = scroll.firstVisibleItemIndex; place.offset = scroll.firstVisibleItemScrollOffset; keep() } }
+        LaunchedEffect(place.folded, place.hide) { keep() }
         if (model.selecting) SelectionHeading(model, shown.map { it.id })
         else if (folds.isNotEmpty() || done > 0) FlowRow(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (done > 0) Chip(if (place.hide) "Show $done completed" else "Hide $done completed", place.hide) { place.hide = !place.hide }
