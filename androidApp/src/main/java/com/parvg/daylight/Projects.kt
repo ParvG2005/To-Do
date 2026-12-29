@@ -159,7 +159,7 @@ private class ProjectAnswer(val project: ProjectView?)
         val scroll = rememberLazyListState(place.row, place.offset)
         DisposableEffect(place) { onDispose { place.row = scroll.firstVisibleItemIndex; place.offset = scroll.firstVisibleItemScrollOffset } }
         SideEffect { saved = place.text() }
-        if (model.selection.isNotEmpty()) SelectionHeading(model, shown.map { it.id })
+        if (model.selecting) SelectionHeading(model, shown.map { it.id })
         else if (folds.isNotEmpty() || done > 0) FlowRow(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (done > 0) Chip(if (place.hide) "Show $done completed" else "Hide $done completed", place.hide) { place.hide = !place.hide }
             if (folds.any { it !in folded }) Chip("Collapse all") { place.folded = folded + folds }
@@ -174,7 +174,7 @@ private class ProjectAnswer(val project: ProjectView?)
                 val task = model.item(row.id) ?: return@items
                 if (drop?.on == row.id && !drop!!.below.and(!drop!!.into)) DropNote(drop!!)
                 TaskLine(model, BranchRow(task, row.depth - 1, row.id in folds), row.id in folded, { place.folded = if (row.id in folded) folded - row.id else folded + row.id },
-                    readOnly, reorder = if (readOnly || model.selection.isNotEmpty()) null else Modifier.dragRow(row.id, shown, scroll, { drop = it }) { to ->
+                    readOnly, reorder = if (readOnly || model.selecting) null else Modifier.dragRow(row.id, shown, scroll, { drop = it }) { to ->
                         val on = shown.find { it.id == to.on } ?: return@dragRow
                         if (to.into) model.moveStep(row.id, "into", on.id)
                         else if (to.out && on.parentId != id && on.parentId != row.id) model.moveStep(row.id, "after", on.parentId)
@@ -228,7 +228,7 @@ private class ProjectAnswer(val project: ProjectView?)
     val tasks = ids.mapNotNull(model::item)
     Column(Modifier.fillMaxSize()) {
         Header("Ready to start", model::back, counted(tasks.size, "task"))
-        if (model.selection.isNotEmpty()) SelectionHeading(model, tasks.map { it.id })
+        if (model.selecting) SelectionHeading(model, tasks.map { it.id })
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 20.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             items(tasks, { it.id }) { TaskLine(model, BranchRow(it, 0, false)) }
         }

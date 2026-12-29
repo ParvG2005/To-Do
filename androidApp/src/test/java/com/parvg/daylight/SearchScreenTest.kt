@@ -165,7 +165,7 @@ class SearchScreenTest : ScreenTest("2026-12-16T10:29:00Z") {
         seen("Mock test two")
         tap("Select")
         ui.runOnIdle { planner.selection = ids.toSet() }
-        find(hasText("Priority") and hasClickAction() and hasAnyAncestor(hasTestTag("bulk-bar"))).performScrollTo().performClick()
+        find(hasText("Priority") and hasClickAction() and hasAnyAncestor(hasTestTag("bulk-bar"))).performClick()
         ui.waitForIdle()
         find(hasText("High") and hasClickAction()).performClick()
         ui.waitForIdle()

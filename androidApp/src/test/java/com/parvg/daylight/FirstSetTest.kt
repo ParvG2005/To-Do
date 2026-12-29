@@ -134,7 +134,7 @@ class FirstSetTest {
         val ids = (1..12).map { save(CreateTask("Task $it")) }
         model.selection = ids.toSet()
         ui.setContent { DaylightTheme("light") { Column { BulkBar(model); Dialogs(model) } } }
-        ui.onNodeWithText("Delete").performScrollTo().performClick()
+        ui.onNodeWithText("Delete").performClick()
         seen("Delete 12 tasks?")
         ui.onAllNodesWithText("Delete").onLast().performClick()
         ui.waitForIdle()

@@ -264,13 +264,13 @@ private val kinds = mapOf("task" to Icons.Rounded.TaskAlt, "list" to Icons.Round
         model.store.rememberSearch(codec.encodeToString(RecentItem(kind, id, filter.query.trim())))
         if (kind == "tag") tag(id) else model.open("$kind/$id")
     }
-    if (model.selection.isNotEmpty()) SelectionHeading(model, (tasks + unknown).map { it.first.id })
+    if (model.selecting) SelectionHeading(model, (tasks + unknown).map { it.first.id })
     LazyColumn(Modifier.fillMaxSize().testTag("results"), scroll, PaddingValues(start = 20.dp, end = 20.dp, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         item("total") {
             FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
                 if (total > 0) Text(counted(total, "result"), Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }, style = type.bodySmall, color = colors.secondary)
                 if (total > 0 && save != null) TextButton(save) { Text("Save as Smart List") }
-                if (tasks.isNotEmpty() && model.selection.isEmpty()) TextButton({ model.selection = setOf(tasks.first().first.id) }) { Text("Select") }
+                if (tasks.isNotEmpty() && !model.selecting) TextButton({ model.startSelecting() }) { Text("Select") }
             }
         }
         if (total == 0) item("none") {

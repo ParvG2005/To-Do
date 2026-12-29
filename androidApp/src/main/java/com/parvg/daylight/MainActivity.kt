@@ -218,7 +218,7 @@ private val tabs=listOf("today","inbox","lists","plan","track")
             // Hidden on Private lists: the assistant never reads them, and the orb would only cover their rows.
             val privateList = current.startsWith("list/") && model.folder(current.substringAfter('/'))?.isPrivate == true
             val orb = (root || current.startsWith("list/") && !privateList) && model.modal == null && model.error == null &&
-                model.confirmation == null && model.selection.isEmpty() && model.pro.assistantEnabled && !model.pro.hideOrb
+                model.confirmation == null && !model.selecting && model.pro.assistantEnabled && !model.pro.hideOrb
             var pageHeight by remember { mutableIntStateOf(0) }
             // The orb layer spans the page and the capture bar, so a docked orb can rest beside the bar.
             Box(Modifier.weight(1f)){
@@ -229,9 +229,9 @@ private val tabs=listOf("today","inbox","lists","plan","track")
                             composable("page/{page}") { Route(model,it.arguments?.getString("page").orEmpty()) }
                         }
                     }
-                    model.session?.takeIf{current!="focus" && model.selection.isEmpty()}?.let { FocusBar(model,it) }
+                    model.session?.takeIf{current!="focus" && !model.selecting}?.let { FocusBar(model,it) }
                     model.message?.let { MessageBar(model,it) }
-                    if(model.selection.isNotEmpty()) BulkBar(model)
+                    if(model.selecting) BulkBar(model)
                     else if(root || current.startsWith("list/") && model.folder(current.substringAfter('/'))?.let{!it.archived && (!it.isPrivate || model.state.unlocked)}==true) {
                         val slot=orbUsesSlot(model,orb)
                         val left=slot && model.pro.orbPosition.x<.5f
@@ -270,7 +270,7 @@ private val tabs=listOf("today","inbox","lists","plan","track")
         AlertPermissionHost(anotherSheetOpen=model.modal!=null || model.confirmation!=null || model.error!=null || model.welcoming)
         if(model.welcoming)WelcomeScreen(model)
     }
-    BackHandler(enabled=model.selection.isNotEmpty()){model.selection=emptySet()}
+    BackHandler(enabled=model.selecting){model.selection=emptySet()}
     Dialogs(model)
 }
 

@@ -88,11 +88,13 @@ abstract class ScreenTest(start: String) {
         }
         follow()
     }
+    /** The text size of the [shell]. */
+    protected var scale by mutableFloatStateOf(1f)
     /** The whole app, opened with its own navigation. */
     protected fun shell(scale: Float = 1f) {
-        RuntimeEnvironment.setFontScale(scale)
+        this.scale = scale
         ui.setContent {
-            CompositionLocalProvider(LocalDensity provides Density(1f, scale)) {
+            CompositionLocalProvider(LocalDensity provides Density(1f, this.scale)) {
                 DaylightTheme("light") { key(planner) { AppShell(planner) } }
             }
         }

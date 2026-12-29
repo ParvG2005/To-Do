@@ -24,6 +24,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -36,10 +37,6 @@ import java.time.Instant
 import java.time.format.DateTimeFormatter
 import kotlin.math.abs
 import kotlin.math.roundToInt
-
-private fun Planner.select(id: String) {
-    selection = if (id in selection) selection - id else selection + id
-}
 
 private fun Planner.file(id: String) {
     selection = setOf(id)
@@ -120,12 +117,12 @@ internal fun TaskLine(
     var newStep by rememberSaveable { mutableStateOf(false) }
     var offset by remember { mutableFloatStateOf(0f) }
     val limit = with(LocalDensity.current) { 75.dp.toPx() }
-    val selecting = model.selection.isNotEmpty()
+    val selecting = model.selecting
     val chosen = task.id in model.selection
     val blocked = task.blockedBy.isNotEmpty() && !task.done
     val archived = readOnly || model.folder(task.listId)?.archived == true
     fun check() {
-        if (selecting) model.select(task.id)
+        if (selecting) model.tick(task.id)
         else model.toggle(listOf(task.id), !task.done, task.nextOccurrenceId)
     }
     val occurrence = task.nextOccurrenceId?.takeIf { task.repeatRule != null && !task.done }
@@ -201,7 +198,7 @@ internal fun TaskLine(
             }
             Column(Modifier.weight(1f).heightIn(min = 48.dp)
                 .combinedClickable(enabled = !archived,
-                    onClick = { if (selecting) model.select(task.id) else if (open != null) open() else model.open("task/" + task.id) },
+                    onClick = { if (selecting) model.tick(task.id) else if (open != null) open() else model.open("task/" + task.id) },
                     onLongClickLabel = "Show options", onLongClick = { menu = true })
                 .semantics {
                     stateDescription = "Level ${row.depth + 1}, ${task.completed} of ${task.total} complete"
@@ -244,7 +241,7 @@ internal fun TaskLine(
                 }
                 DropdownMenu(menu, { menu = false }, containerColor = colors.surface) {
                     fun run(action: () -> Unit) { menu = false; action() }
-                    DropdownMenuItem({ Text(if (chosen) "Deselect" else "Select") }, { run { model.select(task.id) } })
+                    DropdownMenuItem({ Text(if (chosen) "Deselect" else "Select") }, { run { model.tick(task.id) } })
                     DropdownMenuItem({ Text("Add step") }, { run { if (addStep != null) addStep() else newStep = true } })
                     if (branch != null) DropdownMenuItem({ Text("Show only this branch") }, { run(branch) })
                     if (menu) places?.invoke()?.forEach { (name, move) -> DropdownMenuItem({ Text(name) }, { run(move) }) }
@@ -315,9 +312,9 @@ fun LibraryScreen(model: Planner, id: String?) {
         Header(list?.name ?: "Inbox", if (id != null) model::back else null, summary, model.takeIf { id == null }) {
             if (!archived) {
                 Action(Icons.Rounded.Search, "Search") { model.open("search") }
-                if (rows.isNotEmpty()) TextButton({
-                    model.selection = if (model.selection.isEmpty()) setOf(rows.first().task.id) else emptySet()
-                }) { Text(if (model.selection.isEmpty()) "Select" else "Done") }
+                if (rows.isNotEmpty()) TextButton({ if (model.selecting) model.selection = emptySet() else model.startSelecting() }) {
+                    Text(if (model.selecting) "Done" else "Select")
+                }
             }
             Menu(options = buildList {
                 if (!archived) addAll(model.history())
@@ -336,7 +333,7 @@ fun LibraryScreen(model: Planner, id: String?) {
                 }
             })
         }
-        if (model.selection.isNotEmpty()) {
+        if (model.selecting) {
             SelectionHeading(model, rows.map { it.task.id })
         } else if (!archived) {
             Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically,
@@ -374,7 +371,7 @@ fun LibraryScreen(model: Planner, id: String?) {
                         else -> date.format(DateTimeFormatter.ofPattern("EEE d MMM"))
                     })
                 }
-                val handle = if (ready || archived || id == null || model.selection.isNotEmpty()) null else
+                val handle = if (ready || archived || id == null || model.selecting) null else
                     Modifier.pointerInput(rows, task.id, indent) {
                         var dx = 0f
                         var dy = 0f
@@ -431,37 +428,47 @@ internal fun SelectionHeading(model: Planner, visibleIds: List<String>) {
 @Composable
 fun BulkBar(model: Planner) {
     val ids = model.selection.toList()
-    if (ids.isEmpty()) return
+    // Until something is ticked the actions show what is coming.
+    val ready = ids.isNotEmpty()
     val options = listOf(Icons.Rounded.DriveFileMove to "File", Icons.Rounded.Flag to "Deadline", Icons.Rounded.Schedule to WORK_ON_IT,
         Icons.Rounded.CheckCircleOutline to "Complete", Icons.Rounded.LocalOffer to "Tag", Icons.Rounded.PriorityHigh to "Priority", Icons.Rounded.DeleteOutline to "Delete")
     var priorities by remember { mutableStateOf(false) }
     Panel(Modifier.padding(horizontal = 12.dp, vertical = 6.dp).testTag("bulk-bar")) {
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
-            options.forEachIndexed { i, (icon, name) ->
-                Column(Modifier.widthIn(min = 66.dp).clickable {
-                    when (i) {
-                        0 -> model.sheet("move")
-                        1 -> model.sheet("deadline/bulk")
-                        2 -> { model.selectedDate = model.today; model.sheet("schedule/bulk") }
-                        3 -> model.toggle(ids, true)
-                        4 -> model.sheet("tags")
-                        5 -> priorities = true
-                        else -> model.ask(if (ids.size == 1) "Delete 1 task?" else "Delete ${ids.size} tasks?",
-                            "Tasks and their steps stay in Recently Deleted for 30 days.", "Delete") {
-                            if (model.send(DeleteTasks(ids), if (ids.size == 1) "Task deleted" else "${ids.size} tasks deleted"))
-                                model.selection = emptySet()
+        // One row where every word fits, or more of them. Nothing waits out of sight.
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val fit = (maxWidth / LocalDensity.current.fontScale / 54.dp).toInt()
+            val across = if (fit >= options.size) options.size else fit.coerceIn(2, 4)
+            FlowRow(Modifier.fillMaxWidth(), maxItemsInEachRow = across) {
+                options.forEachIndexed { i, (icon, name) ->
+                    val ink = if (name == "Delete") colors.error else colors.onSurface
+                    val tint = if (ready) ink else ink.copy(alpha = .38f)
+                    Column(Modifier.weight(1f).clickable(ready) {
+                        when (i) {
+                            0 -> model.sheet("move")
+                            1 -> model.sheet("deadline/bulk")
+                            2 -> { model.selectedDate = model.today; model.sheet("schedule/bulk") }
+                            3 -> model.toggle(ids, true)
+                            4 -> model.sheet("tags")
+                            5 -> priorities = true
+                            else -> model.ask(if (ids.size == 1) "Delete 1 task?" else "Delete ${ids.size} tasks?",
+                                "Tasks and their steps stay in Recently Deleted for 30 days.", "Delete") {
+                                if (model.send(DeleteTasks(ids), if (ids.size == 1) "Task deleted" else "${ids.size} tasks deleted"))
+                                    model.selection = emptySet()
+                            }
+                        }
+                    }.padding(horizontal = 1.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(icon, null, tint = tint)
+                        Text(name, style = type.labelSmall, color = tint, textAlign = TextAlign.Center)
+                        if (name == "Priority") DropdownMenu(priorities, { priorities = false }, containerColor = colors.surface) {
+                            for (value in listOf("high", "medium", "low", "none")) DropdownMenuItem({ Text(value.replaceFirstChar { it.uppercase() }) }, {
+                                priorities = false
+                                if (model.setPriority(ids, value)) model.selection = emptySet()
+                            })
                         }
                     }
-                }.padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(icon, null, tint = if (name == "Delete") colors.error else colors.onSurface)
-                    Text(name, style = type.labelSmall, color = if (name == "Delete") colors.error else colors.onSurface)
-                    if (name == "Priority") DropdownMenu(priorities, { priorities = false }, containerColor = colors.surface) {
-                        for (value in listOf("high", "medium", "low", "none")) DropdownMenuItem({ Text(value.replaceFirstChar { it.uppercase() }) }, {
-                            priorities = false
-                            if (model.setPriority(ids, value)) model.selection = emptySet()
-                        })
-                    }
                 }
+                // The last row keeps the places of the first.
+                repeat((across - options.size % across) % across) { Spacer(Modifier.weight(1f)) }
             }
         }
     }
@@ -503,7 +510,7 @@ fun ListsScreen(model: Planner, smart: List<SmartListView>? = null) {
             Menu(options = listOf<Pair<String, () -> Unit>>("Tags" to { model.open("tags") },
                 "Templates" to { model.open("templates") }, "Archived" to { model.open("archive") }) + model.history())
         }
-        if (model.selection.isNotEmpty()) SelectionHeading(model, shownRows())
+        if (model.selecting) SelectionHeading(model, shownRows())
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 20.dp, vertical = 6.dp)) {
             item {
                 Row(Modifier.fillMaxWidth().clip(CircleShape).background(colors.surfaceVariant)

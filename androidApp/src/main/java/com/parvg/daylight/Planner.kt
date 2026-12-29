@@ -67,7 +67,16 @@ class Planner @JvmOverloads constructor(val app:Application, val store:daylight.
     val today get()=now.toLocalDate()
     var secure by mutableStateOf(app.getSystemService(KeyguardManager::class.java).isDeviceSecure)
     var modal by mutableStateOf<String?>(null)
-    var selection by mutableStateOf(setOf<String>())
+    // Null while no one is selecting.
+    private var ticked by mutableStateOf<Set<String>?>(null)
+    /** The ticked tasks. Setting it to none ends the selecting. */
+    var selection:Set<String>
+        get()=ticked.orEmpty()
+        set(value){ticked=value.ifEmpty{null}}
+    val selecting get()=ticked!=null
+    /** Rows can be ticked from now on, and none is yet. */
+    fun startSelecting(){ticked=emptySet()}
+    fun tick(id:String){ticked=if(id in selection)selection-id else selection+id}
     /** The message at the bottom of the screen. Its Undo reverses only the change it reports. */
     var message by mutableStateOf<Notice?>(null)
         private set

@@ -119,4 +119,54 @@ class WalkthroughScreenTest : ScreenTest("2026-12-15T10:29:00Z") {
         tab.performClick(); ui.waitForIdle()
         assertEquals(day, planner.selectedDate.toString())
     }
+
+    // ---- Selecting
+
+    private fun bulk(name: String) = find(hasText(name) and hasClickAction() and hasAnyAncestor(hasTestTag("bulk-bar")))
+
+    @Test fun selectStartsWithNothingTicked() {
+        val hostel = save(CreateList("Hostel"))
+        val ids = listOf("Buy milk", "Call mum").map { save(CreateTask(it)) } + listOf("Rent", "Mess bill").map { save(CreateTask(it, listId = hostel)) }
+        shell()
+        ui.onNodeWithTag("tab-inbox").performClick(); ui.waitForIdle()
+        tap("Select")
+        seen("0 selected")
+        assertTrue(planner.selection.isEmpty())
+        for (name in listOf("File", "Deadline", WORK_ON_IT, "Complete", "Tag", "Priority", "Delete")) bulk(name).assertIsNotEnabled()
+        press("Select Buy milk")
+        seen("1 selected"); bulk("Delete").assertIsEnabled()
+        // Taking the last tick back does not end it; Done and Back do.
+        press("Deselect Buy milk")
+        seen("0 selected")
+        find(hasText("Done") and hasClickAction()).performClick(); ui.waitForIdle()
+        gone("selected"); assertFalse(planner.selecting)
+        tap("Select")
+        ui.runOnUiThread { ui.activity.onBackPressedDispatcher.onBackPressed() }; ui.waitForIdle()
+        assertFalse(planner.selecting); seen("Buy milk")
+        ui.runOnIdle { planner.open("list/$hostel") }; ui.waitForIdle()
+        tap("Select"); seen("0 selected")
+        press("Select Rent"); press("Select Mess bill")
+        bulk("Complete").performClick(); ui.waitForIdle()
+        assertTrue(ids.drop(2).all { planner.item(it)!!.done })
+        assertFalse(planner.selecting)
+    }
+
+    @Test fun everyBulkActionIsReadableWithoutScrolling() {
+        save(CreateTask("Buy milk"))
+        for (scale in listOf(1f, 2f)) {
+            if (scale == 1f) shell() else { ui.runOnUiThread { planner.selection = emptySet() }; this.scale = scale }
+            ui.onNodeWithTag("tab-inbox").performClick(); ui.waitForIdle()
+            tap("Select")
+            val bar = ui.onNodeWithTag("bulk-bar").fetchSemanticsNode().boundsInRoot
+            for (name in listOf("File", "Deadline", WORK_ON_IT, "Complete", "Tag", "Priority", "Delete")) {
+                val word = find(hasText(name) and hasAnyAncestor(hasTestTag("bulk-bar")), true)
+                val at = word.fetchSemanticsNode()
+                assertTrue("$name at $scale: ${at.boundsInRoot} in $bar", at.boundsInRoot.left >= bar.left && at.boundsInRoot.right <= bar.right)
+                assertEquals("$name at $scale", at.size.width.toFloat(), at.boundsInRoot.width, 1f)
+                val shown = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+                word.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(shown) }
+                assertTrue("$name at $scale", shown.single().lineCount <= if (scale == 1f) 1 else name.split(" ").size)
+            }
+        }
+    }
 }
