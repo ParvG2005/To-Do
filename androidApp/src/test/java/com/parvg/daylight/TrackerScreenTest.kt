@@ -136,7 +136,7 @@ class TrackerScreenTest : ScreenTest("2026-12-15T10:29:00Z") {
         assertTrue(quick(meds).sheet && quick(meds).confirm)
         show("tracker/$meds")
         assertEquals(0, ui.onAllNodesWithContentDescription("Log another amount", substring = true).fetchSemanticsNodes().size)
-        ui.onAllNodes(hasText("Taken") and hasClickAction()).onFirst().performClick(); ui.waitForIdle()
+        find(hasText("Taken") and hasClickAction()).performClick(); ui.waitForIdle()
         assertEquals(0, entries().size)
         dialog("Log the 9 AM dose as taken?")
         find(hasText("Log dose") and hasClickAction()).performClick(); ui.waitForIdle()
@@ -147,6 +147,7 @@ class TrackerScreenTest : ScreenTest("2026-12-15T10:29:00Z") {
         // The log sheet asks the same before a second dose.
         find(hasText("Cancel") and hasClickAction()).performClick()
         ui.runOnIdle { planner.sheet("trackLog/$meds") }
+        find(hasText("Save entry") and hasClickAction())
         ui.onAllNodes(hasText("Taken") and hasClickAction()).onLast().performClick(); ui.waitForIdle()
         find(hasText("Save entry") and hasClickAction()).performClick(); ui.waitForIdle()
         assertEquals(1, entries().size)
