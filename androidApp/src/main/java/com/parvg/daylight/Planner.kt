@@ -117,7 +117,7 @@ class Planner @JvmOverloads constructor(val app:Application, val store:daylight.
     var lockAt:Long?=null
     var unlockJob:Job?=null
     var noticeJob:Job?=null
-    var nextId:String?=null
+    var nextId by mutableStateOf<String?>(null)
     var lastId:String?=null
     // What Plan › Day and Lists have open, so a new task that is not in sight can offer "View".
     internal var openDay:(()->Plan)?=null
@@ -199,9 +199,13 @@ class Planner @JvmOverloads constructor(val app:Application, val store:daylight.
         val reply=(if(together.firstOrNull()==change)together else listOf(change)).fold(null as JsonObject?){last,each->
             if(last?.ok==false)last else codec.parseToJsonElement(store.undoChange(each)).jsonObject
         }!!
-        if(reply.ok) saved()
+        if(reply.ok) {saved();leaveIfGone()}
         toast(if(reply.ok)"Undone" else reply.problem)
     }
+    /** The page of a task that is not there any more. */
+    internal fun gone(route:String)=route.substringBefore('/') in setOf("task","project") && item(route.substringAfter('/'))==null
+    // Undo can take away the very task that is open.
+    private fun leaveIfGone(){ if(gone(route))open("back") }
     fun ask(title:String,message:String,button:String,other:Pair<String,()->Unit>?=null,next:Pair<String,()->Unit>?=null,action:()->Unit) {
         confirmation=Confirmation(title,message,button,other,action,next)
     }
@@ -316,6 +320,7 @@ class Planner @JvmOverloads constructor(val app:Application, val store:daylight.
         }
         lastId=reply["id"]?.jsonPrimitive?.contentOrNull
         saved(command)
+        if(command==Undo || command==Redo)leaveIfGone()
         report(reply,message,lastId.takeIf{command is CreateTask && item(it)?.let(::inSight)==false})
         return true
     }

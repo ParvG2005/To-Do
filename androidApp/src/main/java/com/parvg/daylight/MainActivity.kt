@@ -187,7 +187,10 @@ private val tabs=listOf("today","inbox","lists","plan","track")
         for(route in model.destinations) when(route){
             // Never pop the Today start destination (a double-tapped back arrow did), or the
             // Today tab has nothing to return to and system Back leaves the app from a tab.
-            "back"->if(nav.previousBackStackEntry!=null)nav.popBackStack()
+            // Pages of a task that is gone, as after Undo, are passed over.
+            "back"->do {
+                if(nav.previousBackStackEntry==null || !nav.popBackStack())break
+            } while(nav.currentBackStackEntry?.arguments?.getString("page")?.let(model::gone)==true)
             in tabs->{
                 // Screens pushed on a tab close first, so a tab always opens at its own page. Each tab
                 // is a destination of its own: leaving one keeps its scroll position for the way back.
@@ -201,7 +204,8 @@ private val tabs=listOf("today","inbox","lists","plan","track")
             }
             // All pushed screens share the page/{page} destination. Single-top would
             // replace the previous page even when its argument differs.
-            else->nav.navigate("page/"+Uri.encode(route))
+            // The page already on top is not opened again: that was a quick double tap.
+            else->if(nav.currentBackStackEntry?.arguments?.getString("page")!=route)nav.navigate("page/"+Uri.encode(route))
         }
     }
     LaunchedEffect(Unit){

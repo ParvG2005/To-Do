@@ -44,6 +44,12 @@ fun DetailScreen(model: Planner, id: String) {
         mutableStateOf(model.nextId?.takeIf { it.startsWith(rootId + "@") })
     }
     LaunchedEffect(id) { model.nextId = null }
+    // The page that is open already goes to the date it is asked for, as by a reminder.
+    LaunchedEffect(model.nextId) {
+        val next = model.nextId?.takeIf { model.route == "task/$id" && it.startsWith("$rootId@") } ?: return@LaunchedEffect
+        chosen = next
+        model.nextId = null
+    }
     val occurrenceId = chosen ?: task.nextOccurrenceId
     val occurrence = remember(occurrenceId, model.state) {
         occurrenceId?.let { model.store.occurrence(rootId, it) }

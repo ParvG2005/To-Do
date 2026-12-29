@@ -5,7 +5,8 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.test.*
 import com.parvg.daylight.alerts.*
 import daylight.core.*
-import daylight.store.AlarmRow
+import daylight.store.*
+import kotlinx.serialization.json.*
 import org.junit.*
 import org.junit.Assert.*
 import org.junit.runner.RunWith
@@ -282,5 +283,47 @@ class WalkthroughScreenTest : ScreenTest("2026-12-15T10:29:00Z") {
         tap("Collapse all"); gone("Clothes")
         restart(); unlock(); pages += "project/$task"; ui.waitForIdle()
         reach(hasText("Pack")); gone("Clothes")
+    }
+
+    // ---- Pages that open and close
+
+    @Test fun undoOfAnAddedTemplateLeavesItsPages() {
+        shell()
+        ui.runOnIdle { planner.open("templates") }
+        ui.waitForIdle()
+        val reply = store.addFromTemplate(codec.encodeToString(TemplateUse("placement-preparation", start = day, key = java.util.UUID.randomUUID().toString()))).reply()
+        val id = reply.getValue("id").jsonPrimitive.content
+        ui.runOnIdle { planner.refresh(); planner.open("task/$id") }
+        find(hasText("Open project"), true)
+        ui.runOnIdle { planner.open("project/$id") }
+        reach(hasText("Add step"))
+        assertEquals("project/$id", planner.route)
+        ui.runOnIdle { planner.undo(reply.getValue("change").jsonPrimitive.long) }
+        ui.waitForIdle()
+        gone("This task is no longer available.")
+        assertEquals("templates", planner.route)
+        assertEquals("Undone", planner.notice)
+    }
+
+    @Test fun undoElsewhereStaysOnThePage() {
+        val kept = save(CreateTask("Buy milk"))
+        shell()
+        ui.runOnIdle { planner.open("task/$kept") }; ui.waitForIdle()
+        ui.runOnIdle { planner.send(EditTask(kept, priority = "high"), "Priority changed") }
+        ui.runOnIdle { planner.undo(planner.message!!.change!!) }; ui.waitForIdle()
+        assertEquals("task/$kept", planner.route)
+    }
+
+    @Test fun aQuickDoubleTapOpensAPageOnce() {
+        val id = save(CreateTask("Water plants", repeatRule = RepeatRule("daily", day)))
+        shell()
+        ui.onNodeWithTag("tab-inbox").performClick(); ui.waitForIdle()
+        ui.runOnUiThread { planner.nextId = "$id@2026-12-16"; planner.open("task/$id"); planner.open("task/$id") }
+        ui.waitForIdle(); seen("Occurrence · Tomorrow")
+        // The same task on another date changes what the page shows.
+        ui.runOnUiThread { planner.nextId = "$id@2026-12-18"; planner.open("task/$id") }
+        ui.waitForIdle(); seen("Occurrence · Fri")
+        ui.runOnIdle { planner.back() }; ui.waitForIdle()
+        assertEquals("inbox", planner.route)
     }
 }
