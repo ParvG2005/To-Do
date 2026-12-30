@@ -159,15 +159,18 @@ import Testing
         let desk = SearchDesk()
         let work = Task { await desk.find(SearchFilter(query: "mock step 49"), app) }
         // The longest the main thread went without a turn while the search ran.
-        var worst = Duration.zero, last = ContinuousClock.now
+        let began = ContinuousClock.now
+        var worst = Duration.zero, last = began
         while desk.answer == nil {
             await Task.yield()
             worst = max(worst, ContinuousClock.now - last)
             last = .now
         }
+        let whole = ContinuousClock.now - began
         await work.value
         #expect(desk.results(app)?.tasks.count == 150, "49, 149 … 449 and 490 to 499, in ten projects")
-        #expect(worst < .milliseconds(100), "The main thread waited \(worst)")
+        // A search on the main thread would hold it the whole time. A fixed limit would measure the computer.
+        #expect(worst < whole / 2, "The main thread waited \(worst) of \(whole)")
     }
 
     /// The search field reads the filter from the desk, so it never waits for an answer.

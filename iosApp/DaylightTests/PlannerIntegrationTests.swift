@@ -602,7 +602,8 @@ struct FirstSetTests {
         #expect(app.catchUp(app.report(app.now,app.now).overdue,to:next))
         #expect(app.message?.text == "1 moved")
         _ = try add(app,"Client report",["block":WorkBlock(date:Dates.day(past),time:"09:00",zone:TimeZone.current.identifier,durationMin:75).payload])
-        #expect(app.catchUp(app.focus.missed,to:app.now))
+        // With a set time: late in the evening "later today" has no room left, and work without a time adds nothing.
+        #expect(app.catchUp(app.focus.missed,to:app.now,time:"09:00"))
         #expect(app.message?.text == "1 moved · Today is over by 15m")
     }
     /// Only the last date of a repeating task moves, so the ones before it are still open.
@@ -610,8 +611,9 @@ struct FirstSetTests {
         let app = try planner()
         func standup(_ title:String, _ first:Int) throws {
             let past = Dates.day(app.now.daysLater(first))
-            _ = try add(app,title,["block":WorkBlock(date:past,time:"00:00",zone:TimeZone.current.identifier,durationMin:15).payload,"repeatRule":RepeatRule(startDate:past).payload])
+            _ = try add(app,title,["block":WorkBlock(date:past,time:"00:00",zone:TimeZone.current.identifier,durationMin:15).payload,"repeatRule":RepeatRule(startDate:past,until:Dates.day(app.now.daysLater(-1))).payload])
         }
+        // It ended yesterday: a date of today would hide the older ones as soon as it starts.
         try standup("Standup",-3)
         #expect(app.focus.missed.count == 1)
         #expect(app.catchUp(app.focus.missed,to:app.now.daysLater(1)))
